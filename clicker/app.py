@@ -13,7 +13,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import agent, ai, autonomy, automation, localcmd, memory, modes, theme, tutorial, workflows
+from . import agent, ai, autonomy, automation, localcmd, memory, modes, realtime as realtime_mod, theme, tutorial, workflows
 from .bridge import LocalBridge
 from .config import (
     AVATAR_SHAPES,
@@ -456,7 +456,7 @@ class SettingsWindow:
         self.win.title("Clicker Settings")
         self.win.configure(bg=BG)
         self.win.attributes("-topmost", True)
-        self.win.geometry("620x1040")
+        self.win.geometry("620x1090")
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.label_to_key = {info["label"]: key for key, info in PROVIDERS.items()}
         self.key_to_label = {key: info["label"] for key, info in PROVIDERS.items()}
@@ -502,6 +502,7 @@ class SettingsWindow:
         self.custom_var = tk.StringVar(value=cfg.get("custom_instructions", ""))
         self.speak_var = tk.BooleanVar(value=bool(cfg.get("speak", True)))
         self.wake_var = tk.BooleanVar(value=bool(cfg.get("wake_word", False)))
+        self.realtime_var = tk.BooleanVar(value=bool(cfg.get("realtime_voice", False)))
         self.uncensored_var = tk.BooleanVar(value=bool(cfg.get("uncensored", False)))
         self.control_var = tk.BooleanVar(value=bool(cfg.get("allow_control", True)))
         self.files_var = tk.BooleanVar(value=bool(cfg.get("allow_files", True)))
@@ -620,6 +621,7 @@ class SettingsWindow:
         checks = [
             ("Read answers out loud", self.speak_var),
             ("Say \"Hey Clicker\" to start talking (wake word)", self.wake_var),
+            ("Real-time voice mode (talk over Jarvis, say stop to stop)", self.realtime_var),
             ("Uncensored mode (fewer refusals, mature themes, strong language)", self.uncensored_var),
             ("Show the desktop pet beside the mouse", self.pet_var),
             ("Let Clicker use the mouse and keyboard", self.control_var),
@@ -637,8 +639,9 @@ class SettingsWindow:
         tk.Label(form, text="Drive acts with the real mouse and keyboard. Guide explains and points only. Dry-run plans and never acts. "
                             "Background tries Windows accessibility clicks and text without moving the pointer. "
                             "Safety gate asks before sending mail, deleting files, running commands, opening payment pages or typing credentials. "
-                            "Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters. "
-                            "The app keeps its hard limits on serious harm.",
+                            "Real-time voice keeps listening so you can talk over Jarvis. Clear actions like open, click or type start before you finish; say stop to stop speech and the task. "
+                            "It uses your existing voice input (Gemini key or offline Whisper) and screen tools. "
+                            "Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters.",
                  bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
                  anchor="w").grid(row=row, column=1, sticky="w", padx=6, pady=2)
         row += 1
@@ -780,6 +783,7 @@ class SettingsWindow:
             "custom_instructions": self.custom_var.get().strip(),
             "speak": bool(self.speak_var.get()),
             "wake_word": bool(self.wake_var.get()),
+            "realtime_voice": bool(self.realtime_var.get()),
             "uncensored": bool(self.uncensored_var.get()),
             "allow_control": bool(self.control_var.get()),
             "allow_files": bool(self.files_var.get()),
@@ -1137,6 +1141,9 @@ class ClickerApp:
         self._hotkey_error = None
         self._speech_gen = 0
         self.wake_listener = None
+        self.realtime_voice = None
+        self._realtime_queue = []
+        self._last_spoken_text = ""
         self.hotkeys = []
         self.hotkey_thread = None
         self.settings_win = None
@@ -1376,6 +1383,9 @@ class ClickerApp:
         try:
             if self.busy or self.bar.recording:
                 return True
+            running = getattr(self, "realtime_running", None)
+            if callable(running) and running():
+                return True
             if getattr(self, "settings_win", None) is not None:
                 return True
             if getattr(self, "tutorial_step", None):
@@ -1405,6 +1415,209 @@ class ClickerApp:
             self.submit(rest)
         else:
             self.bar.start_talk(wake=True)
+
+    # --- real-time voice mode (talk over Clicker) ---
+    def realtime_running(self):
+        listener = getattr(self, "realtime_voice", None)
+        if listener is None:
+            return False
+        try:
+            return bool(listener.running())
+        except Exception:
+            return False
+
+    def set_realtime_voice(self, enabled, save=True, quiet=False):
+        """Turn continuous talk-over voice mode on or off."""
+        enabled = bool(enabled)
+        old = getattr(self, "realtime_voice", None)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+            self.realtime_voice = None
+        if enabled and hasattr(ai, "can_transcribe") and not ai.can_transcribe(self.cfg):
+            if save:
+                self.cfg["realtime_voice"] = False
+                try:
+                    save_config(self.cfg)
+                except Exception:
+                    pass
+            msg = ("Real-time voice needs voice input. Add a Google Gemini key in Settings, "
+                   "or install offline Whisper (pip install faster-whisper).")
+            if not quiet:
+                self.show_status(msg)
+                try:
+                    self.livebar.show(msg)
+                    if not getattr(self, "busy", False):
+                        self.root.after(3200, self.livebar.hide)
+                except Exception:
+                    pass
+                if getattr(self, "jarvis_win", None) is not None:
+                    try:
+                        self.jarvis_win.show_status(msg)
+                    except Exception:
+                        pass
+            return False
+        if save:
+            self.cfg["realtime_voice"] = enabled
+            try:
+                save_config(self.cfg)
+            except Exception:
+                pass
+        if enabled:
+            def on_command(text, early=False, continuation=False):
+                self.post(lambda t=text, e=early, c=continuation: self._realtime_command(t, e, c))
+
+            def on_stop(text=""):
+                self.post(lambda t=text: self._realtime_stop(t))
+
+            listener = realtime_mod.RealtimeVoiceMode(
+                transcribe=lambda wav: ai.transcribe(wav, dict(self.cfg)),
+                on_command=on_command,
+                on_stop=on_stop,
+                status=self._realtime_status,
+                echo_check=self._realtime_echo,
+            )
+            self.realtime_voice = listener
+            listener.start()
+            msg = "Real-time voice is on. Talk over Clicker. Say stop to stop."
+        else:
+            msg = "Real-time voice is off."
+        if not quiet:
+            self.show_status(msg)
+            if getattr(self, "bar", None) is not None and getattr(self.bar, "visible", False):
+                self.bar.set_status(msg)
+            try:
+                self.livebar.show(msg)
+                if not getattr(self, "busy", False):
+                    self.root.after(2600, self.livebar.hide)
+            except Exception:
+                pass
+            if getattr(self, "jarvis_win", None) is not None:
+                try:
+                    self.jarvis_win.show_status(msg)
+                except Exception:
+                    pass
+        return enabled
+
+    def _realtime_status(self, text):
+        def apply():
+            try:
+                if getattr(self, "bar", None) is not None and getattr(self.bar, "visible", False):
+                    self.bar.set_status(text)
+                if getattr(self, "jarvis_win", None) is not None:
+                    self.jarvis_win.show_status(text)
+                if getattr(self, "busy", False):
+                    self.livebar.show(text)
+            except Exception:
+                pass
+        try:
+            self.post(apply)
+        except Exception:
+            pass
+
+    def _realtime_echo(self, text):
+        try:
+            if self.speaker.is_active():
+                return realtime_mod.looks_like_echo(text, getattr(self, "_last_spoken_text", ""))
+        except Exception:
+            pass
+        return False
+
+    def _handle_realtime_phrase(self, text):
+        if realtime_mod.is_mode_off_command(text):
+            self.set_realtime_voice(False)
+            return True
+        if realtime_mod.is_mode_on_command(text):
+            self.set_realtime_voice(True)
+            return True
+        return False
+
+    def _realtime_stop(self, text=""):
+        """Stop speech and the running task. Keep listening unless the user said to stop listening."""
+        if realtime_mod.is_mode_off_command(text or ""):
+            self.set_realtime_voice(False)
+            return
+        self._realtime_queue = []
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
+        if getattr(self.bar, "hands_free", False):
+            try:
+                self.bar.stop_hands_free()
+            except Exception:
+                pass
+        was_busy = bool(getattr(self, "busy", False))
+        if was_busy:
+            self.cancel_running()
+        try:
+            self.set_pet("idle")
+        except Exception:
+            pass
+        msg = "Stopped. Real-time voice is still on. Talk when ready." if self.realtime_running() else "Stopped."
+        try:
+            if getattr(self, "bar", None) is not None and getattr(self.bar, "visible", False):
+                self.bar.set_status(msg)
+            if getattr(self, "jarvis_win", None) is not None:
+                self.jarvis_win.show_status(msg)
+            if not was_busy:
+                self.livebar.show(msg)
+                self.root.after(1800, self.livebar.hide)
+        except Exception:
+            pass
+
+    def _realtime_command(self, text, early=False, continuation=False):
+        """Start a command heard by real-time voice. New talk cancels the old task and starts the new one."""
+        text = " ".join(str(text or "").split()).strip()
+        if not text:
+            return
+        if self._handle_realtime_phrase(text):
+            return
+        if realtime_mod.is_stop_command(text):
+            self._realtime_stop(text)
+            return
+        self.closed_by_user = False
+        queue = list(getattr(self, "_realtime_queue", []) or [])
+        if continuation:
+            if self.busy:
+                queue.append(text)
+                self._realtime_queue = queue
+                try:
+                    self.livebar.show("Queued the rest of your request...")
+                except Exception:
+                    pass
+                return
+            self._realtime_queue = queue
+            self.submit(text)
+            return
+        if self.busy:
+            self._realtime_queue = [text]
+            try:
+                self.speaker.stop()
+                self.livebar.show("Switching to your new request...")
+            except Exception:
+                pass
+            self.cancel_running()
+            return
+        self._realtime_queue = queue
+        self.submit(text)
+
+    def _next_realtime(self):
+        """Run the next real-time voice follow-up once the current task is done."""
+        if getattr(self, "busy", False):
+            return
+        queue = list(getattr(self, "_realtime_queue", []) or [])
+        if not queue:
+            return
+        text = queue.pop(0)
+        self._realtime_queue = queue
+        self.closed_by_user = False
+        try:
+            self.submit(text)
+        except Exception:
+            pass
 
     def apply_config(self, cfg):
         old_hotkey = self.cfg.get("hotkey")
@@ -1444,6 +1657,13 @@ class ClickerApp:
         starter = getattr(self, "restart_wake_listener", None)
         if starter is not None:
             starter()
+        if hasattr(self, "set_realtime_voice") and hasattr(self, "realtime_running"):
+            want = bool(cfg.get("realtime_voice", False))
+            if want != self.realtime_running():
+                try:
+                    self.set_realtime_voice(want, save=False, quiet=True)
+                except Exception:
+                    pass
         return None
 
     def after_settings_saved(self, first_run):
@@ -1666,6 +1886,12 @@ class ClickerApp:
     def quit_app(self):
         self.closed_by_user = True
         self.cancel_event.set()
+        listener = getattr(self, "realtime_voice", None)
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception:
+                pass
         self.pet.alive = False
         try:
             self.recorder.cancel()
@@ -1714,6 +1940,13 @@ class ClickerApp:
                 self.root.after(250, on_done)
             return
         voice = speaker or self.speaker
+        self._last_spoken_text = spoken
+        listener = getattr(self, "realtime_voice", None)
+        if listener is not None:
+            try:
+                listener.set_spoken(spoken)
+            except Exception:
+                pass
         edge_id, vrate, vpitch = voice_settings(self.cfg)
         extra = {"pitch": vpitch} if vpitch else {}
         if on_done is not None:
@@ -1924,6 +2157,8 @@ class ClickerApp:
         if getattr(self, "tutorial_step", None):
             self._tutorial_answer(question)
             return
+        if hasattr(self, "_handle_realtime_phrase") and self._handle_realtime_phrase(question):
+            return
         try:
             local = localcmd.try_local(question, self.cfg, annotate=self.show_marks)
         except Exception:
@@ -2023,6 +2258,8 @@ class ClickerApp:
             elif kind == "workflow":
                 self._workflow_cancelled()
             self._next_routine()
+            if hasattr(self, "_next_realtime"):
+                self._next_realtime()
             return
         mission_state = None
         workflow_state = None
@@ -2052,6 +2289,8 @@ class ClickerApp:
         elif kind == "workflow":
             self._workflow_round_done(workflow_state, text)
         self._next_routine()
+        if hasattr(self, "_next_realtime"):
+            self._next_realtime()
 
     def fail_answer(self, message, routine_id=None, kind=None):
         if getattr(self.bar, "hands_free", False):
@@ -2077,12 +2316,16 @@ class ClickerApp:
             self._workflow_round_failed(message)
         if self.closed_by_user:
             self._next_routine()
+            if hasattr(self, "_next_realtime"):
+                self._next_realtime()
             return
         self.bar.show()
         self.bar.set_busy(False)
         self.bar.set_error("Problem: " + message)
         self.bar.focus_entry()
         self._next_routine()
+        if hasattr(self, "_next_realtime"):
+            self._next_realtime()
 
     # --- self-running missions ---
     def _maybe_resume_mission(self):

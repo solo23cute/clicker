@@ -1288,6 +1288,7 @@ def _run_checks():
     test_jarvis_core()
     test_skydive_heyclicky_freefall()
     test_jarvis_screen_and_controls()
+    test_realtime_voice_mode()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -2450,7 +2451,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.1"' in manifest)
+          and 'android:versionName="3.5.2"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3719,7 +3720,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.1"' in manifest)
+          and 'android:versionName="3.5.2"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3847,7 +3848,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.1"' in manifest)
+          and 'android:versionName="3.5.2"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4321,7 +4322,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.1"' in manifest and 'android:versionCode="9"' in manifest
+          'android:versionName="3.5.2"' in manifest and 'android:versionCode="10"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4958,6 +4959,175 @@ def test_jarvis_screen_and_controls():
             else:
                 os.environ[key] = value
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_realtime_voice_mode():
+    import time
+    from types import SimpleNamespace
+    from clicker import app as app_mod, config as config_mod, realtime as rt_mod
+
+    check("real-time voice recognizes stop and cancel words",
+          rt_mod.is_stop_command("Stop.") and rt_mod.is_stop_command("Stop clicker")
+          and rt_mod.is_stop_command("clicker stop now") and rt_mod.is_stop_command("cancel")
+          and rt_mod.is_stop_command("wait")
+          and not rt_mod.is_stop_command("stop music") and not rt_mod.is_stop_command("open notepad"))
+    check("real-time voice finds clear early action words",
+          rt_mod.is_actionable_partial("open notepad") and rt_mod.is_actionable_partial("please click Start")
+          and rt_mod.is_actionable_partial("scroll down") and rt_mod.is_actionable_partial("type hello")
+          and not rt_mod.is_actionable_partial("open the") and not rt_mod.is_actionable_partial("open")
+          and not rt_mod.is_actionable_partial("what is the weather"))
+    tracker = rt_mod.PartialCommandTracker()
+    first = tracker.consider_partial("open notepad")
+    second = tracker.consider_partial("open notepad")
+    follow = tracker.finish("open notepad and type hello")
+    check("real-time tracker starts an early action once and sends the rest as a follow-up",
+          first[0] == "ignore" and second == ("early", "open notepad")
+          and follow == ("continue", "type hello") and tracker.finish("open notepad")[0] == "ignore",
+          str((first, second, follow)))
+    stop_tracker = rt_mod.PartialCommandTracker()
+    check("real-time tracker stops at once on a stop partial without repeating it",
+          stop_tracker.consider_partial("stop")[0] == "stop" and stop_tracker.finish("stop")[0] == "ignore")
+    check("real-time echo filter ignores Jarvis speaker words",
+          rt_mod.looks_like_echo("give me my daily briefing", "Give me my daily briefing. Weather, plans and workflows.")
+          and not rt_mod.looks_like_echo("open notepad", "Give me my daily briefing. Weather, plans and workflows."))
+
+    app_src = open("clicker/app.py", encoding="utf-8").read()
+    readme = open("README.md", encoding="utf-8").read()
+    prompt_src = open("clicker/prompt.py", encoding="utf-8").read()
+    jarvis_src = open("clicker/jarvis.py", encoding="utf-8").read()
+    cfg_default = config_mod.default_config()
+    check("real-time voice uses existing voice and screen tools with stop and talk-over",
+          cfg_default.get("realtime_voice") is False
+          and all(s in app_src for s in ("set_realtime_voice", "_realtime_command", "_realtime_stop",
+                                          "_next_realtime", "ai.transcribe(wav, dict(self.cfg))",
+                                          "self.speaker.stop()", "self.cancel_running()", "self.submit(text)",
+                                          "realtime_var", '"realtime_voice": bool(self.realtime_var.get())',
+                                          "Real-time voice mode (talk over Jarvis, say stop to stop)"))
+          and "48. Real-time voice mode" in prompt_src
+          and "Real-time voice mode (Skydive and Freefall style)" in readme
+          and "toggle_live_voice" in jarvis_src and "Live voice" in jarvis_src)
+    paused = SimpleNamespace(cfg={"wake_word": True}, busy=False, bar=SimpleNamespace(recording=False, visible=False),
+                             realtime_running=lambda: True, settings_win=None, tutorial_step=None,
+                             speaker=SimpleNamespace(is_active=lambda: False))
+    check("wake listener pauses while real-time voice mode is on",
+          app_mod.ClickerApp._wake_paused(paused) is True)
+
+    class FakeVoiceApp:
+        def __init__(self):
+            self.busy = False
+            self.closed_by_user = False
+            self._realtime_queue = []
+            self.submitted = []
+            self.cancelled = 0
+            self.stopped_speech = 0
+            self.pet_state = ""
+            self.livebar = SimpleNamespace(show=lambda t: None, hide=lambda: None)
+            self.bar = SimpleNamespace(visible=False, hands_free=False, stop_hands_free=lambda: None,
+                                       set_status=lambda t: None)
+            self.speaker = SimpleNamespace(stop=self._stop_speech)
+            self.jarvis_win = None
+            self.root = SimpleNamespace(after=lambda ms, fn: None)
+
+        def _stop_speech(self):
+            self.stopped_speech += 1
+
+        def realtime_running(self):
+            return True
+
+        def submit(self, text):
+            self.submitted.append(text)
+
+        def cancel_running(self):
+            self.cancelled += 1
+            self.busy = False
+
+        def set_pet(self, state):
+            self.pet_state = state
+
+        _handle_realtime_phrase = app_mod.ClickerApp._handle_realtime_phrase
+
+    fake = FakeVoiceApp()
+    app_mod.ClickerApp._realtime_command(fake, "open notepad", early=True, continuation=False)
+    check("early clear action starts before the user finishes speaking", fake.submitted == ["open notepad"])
+    fake.busy = True
+    fake.submitted.clear()
+    app_mod.ClickerApp._realtime_command(fake, "type hello", early=False, continuation=True)
+    check("rest of sentence queues while the first action runs",
+          fake._realtime_queue == ["type hello"] and fake.submitted == [])
+    fake.busy = False
+    app_mod.ClickerApp._next_realtime(fake)
+    check("queued rest runs after the first action", fake.submitted == ["type hello"] and not fake._realtime_queue)
+    fake.busy = True
+    fake.submitted.clear()
+    fake._realtime_queue = []
+    app_mod.ClickerApp._realtime_command(fake, "open calculator", early=False, continuation=False)
+    check("new talk-over command cancels the old task and queues the new one",
+          fake.cancelled == 1 and fake._realtime_queue == ["open calculator"] and fake.submitted == [])
+    fake._realtime_queue = []
+    fake.cancelled = 0
+    fake.stopped_speech = 0
+    fake.busy = True
+    app_mod.ClickerApp._realtime_stop(fake, "stop")
+    check("saying stop stops speech and the running task",
+          fake.stopped_speech == 1 and fake.cancelled == 1 and fake.busy is False)
+    off = []
+    fake.set_realtime_voice = lambda enabled, **kw: off.append(enabled)
+    handled = app_mod.ClickerApp._handle_realtime_phrase(fake, "voice mode off")
+    check("voice mode off phrase turns real-time voice off", handled and off == [False])
+
+    try:
+        import numpy as np
+    except Exception:
+        np = None
+    if np is not None:
+        loud = np.full((1600, 1), 2000, dtype=np.int16)
+        quiet = np.zeros((1600, 1), dtype=np.int16)
+        stop_events = []
+        rt_stop = rt_mod.RealtimeVoiceMode(
+            transcribe=lambda wav: "stop",
+            on_command=lambda t, early=False, continuation=False: stop_events.append(("cmd", t)),
+            on_stop=lambda t="": stop_events.append(("stop", t)),
+            partial_start=0.0, partial_every=0.01, silence_end=0.4, min_speech=0.2, block_duration=0.1)
+        now = 0.0
+        for _ in range(5):
+            rt_stop.feed_block(loud, now=now)
+            now += 0.1
+            time.sleep(0.04)
+        deadline = time.time() + 2.0
+        while not stop_events and time.time() < deadline:
+            time.sleep(0.02)
+        check("saying stop stops during speech from a partial transcript",
+              any(e[0] == "stop" for e in stop_events), str(stop_events))
+
+        early_events = []
+        spoken = {"text": "open notepad"}
+        rt_early = rt_mod.RealtimeVoiceMode(
+            transcribe=lambda wav: spoken["text"],
+            on_command=lambda t, early=False, continuation=False: early_events.append((t, early, continuation)),
+            on_stop=lambda t="": early_events.append(("STOP", t, False)),
+            partial_start=0.0, partial_every=0.01, silence_end=0.4, min_speech=0.2, block_duration=0.1)
+        now = 0.0
+        for _ in range(5):
+            rt_early.feed_block(loud, now=now)
+            now += 0.1
+            time.sleep(0.05)
+        deadline = time.time() + 2.0
+        while not early_events and time.time() < deadline:
+            time.sleep(0.02)
+        check("early action starts while the user is still speaking",
+              ("open notepad", True, False) in early_events, str(early_events))
+        spoken["text"] = "open notepad and type hello"
+        for _ in range(8):
+            rt_early.feed_block(quiet, now=now)
+            now += 0.1
+            time.sleep(0.02)
+        deadline = time.time() + 2.0
+        while ("type hello", False, True) not in early_events and time.time() < deadline:
+            time.sleep(0.02)
+        check("final words queue the rest after an early start without repeating the command",
+              ("type hello", False, True) in early_events
+              and not any(e[1] is False and e[2] is False for e in early_events),
+              str(early_events))
 
 
 def test_downloads_and_mac():

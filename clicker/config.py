@@ -171,6 +171,7 @@ def default_config(provider="free"):
         "anywhere": True,
         "speak": True,
         "wake_word": False,
+        "realtime_voice": False,
         "uncensored": False,
         "speech_rate": 1.0,
         "voice": "auto",

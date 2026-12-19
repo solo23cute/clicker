@@ -75,6 +75,7 @@ class JarvisWindow:
         self.talk_btn.pack(side="left", padx=(0, 4))
         self.stop_btn = self._button(self.action_row, "Stop", self.stop)
         self.stop_btn.pack(side="left", padx=4)
+        self._button(self.action_row, "Live voice", self.toggle_live_voice).pack(side="left", padx=4)
         self._button(self.action_row, "Agents", lambda: self.app.open_panel(tab="Agents")).pack(side="left", padx=4)
         self._button(self.action_row, "Suggestions", lambda: self.app.open_panel(tab="Suggestions")).pack(side="left", padx=4)
         self._button(self.action_row, "Phone link", lambda: self.app.show_phone_link(copy=True)).pack(side="right", padx=2)
@@ -173,6 +174,15 @@ class JarvisWindow:
         else:
             self.app.bar.start_talk()
         self.show_status("Use the small ask bar to talk. Your words show here.")
+
+    def toggle_live_voice(self):
+        running = False
+        try:
+            running = bool(self.app.realtime_running())
+        except Exception:
+            running = False
+        self.app.set_realtime_voice(not running)
+        self.show_status("Real-time voice is off." if running else "Real-time voice is on. Say stop to stop.")
 
     def stop(self):
         self.app.cancel_running()
