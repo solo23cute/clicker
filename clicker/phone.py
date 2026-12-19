@@ -1148,7 +1148,8 @@ $('callBtn').addEventListener('click', startCall);
 $('jarvisBtn').addEventListener('click', startCall);
 $('hangBtn').addEventListener('click', endCall);
 async function loadVoices(){
-  if(!code) askCode();
+  if(!code){ try{ code = localStorage.getItem('clickerCode') || ''; }catch(e){} }
+  if(!code) return;
   try{
     const res = await fetch('/api/voices?code=' + encodeURIComponent(code));
     const d = await res.json();
@@ -1162,7 +1163,7 @@ async function loadVoices(){
     const personaOpt = base.querySelector('option[value="auto"]'); if(personaOpt) base.value = 'auto';
   }catch(e){ $('voiceMsg').textContent = 'Voices: ' + e.message; }
 }
-$('voiceBtn').addEventListener('click', function(){ $('voicePanel').hidden = false; $('voiceMsg').textContent = ''; loadVoices(); });
+$('voiceBtn').addEventListener('click', function(){ $('voicePanel').hidden = false; $('voiceMsg').textContent = ''; if(!code) askCode(); if(code) loadVoices(); });
 $('voiceClose').addEventListener('click', function(){ $('voicePanel').hidden = true; });
 $('voiceSave').addEventListener('click', async function(){
   try{
