@@ -39,6 +39,8 @@ def main():
         "--hidden-import", "pystray._win32",
         "--hidden-import", "clicker.anywhere",
         "--hidden-import", "clicker.phoneinstall",
+        "--hidden-import", "clicker.bt_audio",
+        "--hidden-import", "clicker.github_tools",
         "--collect-all", "sounddevice",
         "--collect-all", "edge_tts",
         "--distpath", os.path.join(BASE, "dist"),

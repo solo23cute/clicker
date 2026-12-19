@@ -284,6 +284,19 @@ Google Gemini key for vision and voice input. Web search, weather, images,
   choose your headphones as the default sound device in Windows to hear
   Clicker in them. A headset that only uses a special LE Audio mode may not
   show a normal Bluetooth audio connection; Windows Settings can connect it.
+- **Bluetooth check, repair and radio control.** If Bluetooth has pairing or
+  connection trouble, ask Clicker to **check Bluetooth** or **fix my Bluetooth**.
+  It checks the Bluetooth services, radio, adapter, Windows device errors and
+  paired devices. **Repair** starts stopped Bluetooth services, turns Bluetooth
+  on or restarts the radio, restarts a problem adapter when Clicker has
+  administrator rights, and reconnects the named or only paired headset, then
+  checks the answer. You can also say **turn Bluetooth on**, **turn Bluetooth
+  off** or **restart Bluetooth**. If a pairing is stale, ask Clicker to
+  **forget my <name> Bluetooth device**; then it opens Bluetooth settings. Put
+  the device in pairing mode, click **Add device** and accept the code or PIN.
+  Windows needs you to approve a new pairing on screen, so Clicker cannot enter
+  the PIN or silently pair a brand-new device. Clicker says plainly when a fix
+  still needs administrator rights or a step from you.
 - **Daily tasks that run by themselves.** Set a task name, time and repeat
   (every day, weekdays, weekly or once) in one place:
   - On the phone page, tap **Schedule tasks**. Fill in what Clicker should do,

@@ -7,8 +7,11 @@ A brand-new headset must be paired once in Windows Settings; Windows keeps that 
 
 import ctypes
 import ctypes.wintypes as wt
+import json
 import os
 import re
+import shutil
+import subprocess
 import time
 import winreg
 
@@ -414,6 +417,456 @@ def open_bluetooth_settings():
     """Open the Windows Bluetooth settings page for pairing a new headset."""
     try:
         os.startfile("ms-settings:bluetooth")
-        return True, "Opened Windows Bluetooth settings. Pair your headphones there once, then ask Clicker to connect them."
+        return True, ("Opened Bluetooth settings. To pair a new device: turn Bluetooth on, put the device in "
+                      "pairing mode (hold its pairing button until the light blinks fast), click Add device, "
+                      "pick the device, and accept the code or PIN on the screen. If the device is already listed, "
+                      "choose Remove device first, then Add device again. Windows needs you to approve the pairing "
+                      "on screen, so Clicker cannot enter the PIN for you.")
     except Exception as exc:
         return False, "Could not open Bluetooth settings: %s" % exc
+
+
+# --- Bluetooth checks, radio control and repair helpers ---
+
+_CREATE_NO_WINDOW = 0x08000000
+_SERVICES_PS = ("Get-Service bthserv,BluetoothUserService* -ErrorAction SilentlyContinue | "
+                "Select-Object Name,@{n='Status';e={[string]$_.Status}},@{n='StartType';e={[string]$_.StartType}} | "
+                "ConvertTo-Json -Compress")
+_DEVICES_PS = ("Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | ForEach-Object { "
+               "$code=$null; try { $code=(Get-PnpDeviceProperty -InstanceId $_.InstanceId "
+               "-KeyName 'DEVPKEY_Device_ProblemCode' -ErrorAction Stop).Data } catch {}; "
+               "[pscustomobject]@{Name=$_.FriendlyName; Status=[string]$_.Status; InstanceId=$_.InstanceId; "
+               "Problem=$code; Present=[bool]$_.Present} } | ConvertTo-Json -Compress")
+_RADIO_PS_PREFIX = (
+    "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+    "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+    "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+    "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+    "function Await($op, $type) { $task = $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op)); "
+    "$task.Wait(10000) | Out-Null; if($task.IsCompleted){ $task.Result } }; "
+    "[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null; "
+    "$radios = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) "
+    "([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]); "
+    "$bt = $radios | Where-Object { $_.Kind.ToString() -eq 'Bluetooth' } | Select-Object -First 1; ")
+
+
+def _run_powershell(script, timeout=30):
+    """Run a short read/fix PowerShell script hidden and return (ok, stdout, stderr)."""
+    exe = shutil.which("powershell.exe") or shutil.which("powershell")
+    if not exe:
+        return False, "", "PowerShell was not found."
+    try:
+        proc = subprocess.run(
+            [exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + script],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+            creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0)
+        return proc.returncode == 0, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except Exception as exc:
+        return False, "", str(exc)
+
+
+def _json_list(text):
+    text = str(text or "").strip()
+    if not text:
+        return []
+    data = None
+    try:
+        data = json.loads(text)
+    except Exception:
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("{") or line.startswith("["):
+                try:
+                    data = json.loads(line)
+                    break
+                except Exception:
+                    continue
+    if isinstance(data, dict):
+        return [data]
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return []
+
+
+def bluetooth_services():
+    """Status of the Windows Bluetooth services (bthserv and per-user services)."""
+    ok, out, _err = _run_powershell(_SERVICES_PS, timeout=15)
+    if not ok:
+        return []
+    services = []
+    for item in _json_list(out):
+        name = str(item.get("Name") or "").strip()
+        if name:
+            services.append({"name": name, "status": str(item.get("Status") or "").strip(),
+                             "start_type": str(item.get("StartType") or "").strip()})
+    return services
+
+
+def start_bluetooth_service(name):
+    """Try to start one Bluetooth service. Returns (ok, message)."""
+    clean = str(name or "").strip()
+    if not re.match(r"^[A-Za-z0-9_\-]+$", clean):
+        return False, "Unknown Bluetooth service."
+    script = ("try { Start-Service -Name '%s' -ErrorAction Stop; 'ok' } "
+              "catch { 'error: ' + $_.Exception.Message }" % clean)
+    ok, out, err = _run_powershell(script, timeout=20)
+    last = (out.splitlines()[-1].strip() if out else "")
+    if ok and last == "ok":
+        return True, "Started service %s." % clean
+    msg = last or err or out or "Windows refused to start the service."
+    if any(word in msg.lower() for word in ("denied", "access", "permission", "administrator")):
+        msg += (" This needs administrator rights. Close Clicker, right-click Clicker and choose Run as "
+                "administrator, or start the service in Windows Services.")
+    return False, "Could not start service %s: %s" % (clean, msg[:240])
+
+
+def pnp_bluetooth_devices():
+    """Windows Bluetooth devices and adapters with status and problem codes."""
+    ok, out, _err = _run_powershell(_DEVICES_PS, timeout=20)
+    if not ok:
+        return []
+    out_list = []
+    for item in _json_list(out):
+        out_list.append({
+            "name": str(item.get("Name") or "").strip(),
+            "status": str(item.get("Status") or "").strip(),
+            "instance_id": str(item.get("InstanceId") or "").strip(),
+            "problem": item.get("Problem"),
+            "present": bool(item.get("Present", True)),
+        })
+    return out_list
+
+
+def _device_has_problem(device):
+    if not device or not device.get("present", True):
+        return False
+    status = str(device.get("status") or "").strip().lower()
+    if status and status != "ok":
+        return True
+    problem = device.get("problem")
+    try:
+        code = int(problem) if problem is not None and str(problem).strip() != "" else 0
+    except (TypeError, ValueError):
+        code = 0
+    return code not in (0, 22)  # 22 is a normal disabled/unused PnP node
+
+
+def _adapter_candidates(devices):
+    skip = ("enumerator", "protocol", "service", "transport", "profile", "rfcomm", "avrcp", "gatt",
+            "generic access", "device information", "hands-free", "headset")
+    out = []
+    for device in devices or []:
+        name = str(device.get("name") or "").strip()
+        low = name.lower()
+        if not name or not device.get("present", True):
+            continue
+        if "bluetooth" in low and not any(word in low for word in skip):
+            out.append(device)
+    return out
+
+
+def radio_status():
+    """Read the Bluetooth radio on/off state through Windows WinRT."""
+    script = _RADIO_PS_PREFIX + ("if($null -eq $bt){ 'none' } else { "
+                                 "[pscustomobject]@{State=[string]$bt.State; Name=$bt.Name} | ConvertTo-Json -Compress }")
+    ok, out, err = _run_powershell(script, timeout=20)
+    items = _json_list(out)
+    if items:
+        state = str(items[0].get("State") or "").strip().lower()
+        if state in ("on", "off", "disabled"):
+            return {"available": True, "state": state, "name": str(items[0].get("Name") or "Bluetooth"), "error": ""}
+    if out.strip() == "none":
+        return {"available": False, "state": "none", "name": "", "error": "No Bluetooth radio was found."}
+    return {"available": False, "state": "unknown", "name": "",
+            "error": (err or out or "Could not read the Bluetooth radio.")[:200]}
+
+
+def set_bluetooth_radio(on):
+    """Turn the Bluetooth radio on or off. Returns (ok, message)."""
+    state = "On" if on else "Off"
+    script = _RADIO_PS_PREFIX + (
+        "if($null -eq $bt){ Write-Output 'NoBluetooth'; exit }; "
+        "try { $access = Await ($bt.SetStateAsync([Windows.Devices.Radios.RadioState]::%s)) "
+        "([Windows.Devices.Radios.RadioAccessStatus]); [string]$access } catch { 'error: ' + $_.Exception.Message }" % state)
+    ok, out, err = _run_powershell(script, timeout=25)
+    last = (out.splitlines()[-1].strip() if out else "")
+    if last == "Allowed":
+        return True, "Bluetooth is %s now." % ("on" if on else "off")
+    if last == "NoBluetooth":
+        return False, "No Bluetooth radio was found. Check that Bluetooth is on or the adapter is plugged in."
+    if "DeniedByUser" in last:
+        return False, ("Windows denied radio control. Turn on Settings > Privacy & security > Radios > "
+                       "Let apps control radios, or use the Windows Bluetooth toggle.")
+    if "DeniedBySystem" in last:
+        return False, "Windows policy blocked radio control. Use the Windows Bluetooth toggle or ask your administrator."
+    return False, "Could not turn Bluetooth %s: %s" % ("on" if on else "off", (last or err or out or "Windows did not allow it.")[:240])
+
+
+def toggle_bluetooth_radio():
+    """Flip the Bluetooth radio on or off. Returns (ok, message)."""
+    status = radio_status()
+    state = status.get("state")
+    if state == "on":
+        return set_bluetooth_radio(False)
+    if state == "off":
+        return set_bluetooth_radio(True)
+    if state == "disabled":
+        return False, "Bluetooth is disabled by a hardware switch or Windows policy. Turn it on with the switch or in Settings."
+    if state == "none":
+        return False, "No Bluetooth radio was found. Check that Bluetooth is on or the adapter is plugged in."
+    return False, "Could not read the Bluetooth radio state: %s" % (status.get("error") or "unknown")
+
+
+def is_admin():
+    """True when Clicker can restart devices and services as administrator."""
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _ps_quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def restart_pnp_device(instance_id):
+    """Disable and re-enable one PnP device. Needs administrator rights."""
+    clean = str(instance_id or "").strip()
+    if not clean or len(clean) > 400:
+        return False, "Invalid Bluetooth device id."
+    if not is_admin():
+        return False, ("Restarting a Bluetooth device needs administrator rights. Close Clicker, right-click Clicker and "
+                       "choose Run as administrator (or open Device Manager), then ask me to repair again.")
+    quoted = _ps_quote(clean)
+    script = ("try { Disable-PnpDevice -InstanceId %s -Confirm:$false -ErrorAction Stop; "
+              "Start-Sleep -Milliseconds 900; Enable-PnpDevice -InstanceId %s -Confirm:$false -ErrorAction Stop; "
+              "'ok' } catch { 'error: ' + $_.Exception.Message }" % (quoted, quoted))
+    ok, out, err = _run_powershell(script, timeout=35)
+    last = (out.splitlines()[-1].strip() if out else "")
+    if ok and last == "ok":
+        return True, "Restarted Bluetooth device."
+    return False, "Could not restart the Bluetooth device: %s" % ((last or err or out or "Windows refused.")[:240])
+
+
+def restart_bluetooth_adapter(devices=None):
+    """Restart the Bluetooth adapter by disabling and enabling it. Needs admin."""
+    devices = pnp_bluetooth_devices() if devices is None else devices
+    candidates = _adapter_candidates(devices)
+    if not candidates:
+        return False, "No Bluetooth adapter was found to restart."
+    ok, msg = restart_pnp_device(candidates[0].get("instance_id"))
+    if ok:
+        return True, "Restarted the Bluetooth adapter (%s)." % (candidates[0].get("name") or "adapter")
+    return False, msg
+
+
+def _address_from_mac(mac):
+    clean = re.sub(r"[^0-9A-Fa-f]", "", str(mac or ""))
+    if len(clean) != 12:
+        return None
+    address = _BLUETOOTH_ADDRESS()
+    address.ullLong = int(clean, 16)
+    return address
+
+
+def _remove_bluetooth_address(mac):
+    address = _address_from_mac(mac)
+    if address is None:
+        return False
+    try:
+        dll = ctypes.WinDLL("BluetoothApis.dll", use_last_error=True)
+        dll.BluetoothRemoveDevice.argtypes = [ctypes.POINTER(_BLUETOOTH_ADDRESS)]
+        dll.BluetoothRemoveDevice.restype = wt.DWORD
+        return int(dll.BluetoothRemoveDevice(ctypes.byref(address))) == 0
+    except Exception:
+        return False
+
+
+def forget_bluetooth_device(query):
+    """Remove one paired Bluetooth device so it can be paired cleanly again."""
+    wanted = str(query or "").strip()
+    if not wanted:
+        return False, "Tell me the Bluetooth device name to forget, like 'forget my V60044BT Bluetooth device'."
+    devices = paired_devices() + list_headphones()
+    compact = re.sub(r"[^a-z0-9]", "", wanted.lower())
+    match = None
+    for device in devices:
+        name = str(device.get("name") or "").strip()
+        mac = str(device.get("mac") or "").strip()
+        low = name.lower()
+        compact_name = re.sub(r"[^a-z0-9]", "", low)
+        compact_mac = re.sub(r"[^a-z0-9]", "", mac.lower())
+        if (compact and (compact == compact_name or compact in compact_name or compact_mac.startswith(compact)
+                         or compact in compact_mac)) or (low and (low == wanted.lower() or wanted.lower() in low
+                                                                  or low in wanted.lower())):
+            match = device
+            break
+    if match is None:
+        names = sorted({str(item.get("name") or "") for item in devices if item.get("name")})
+        return False, "No paired Bluetooth device matches '%s'. Paired devices: %s" % (wanted, ", ".join(names) or "none found")
+    name = str(match.get("name") or "Bluetooth device")
+    mac = str(match.get("mac") or "")
+    if not mac:
+        return False, "Could not read the Bluetooth address for %s." % name
+    if not _remove_bluetooth_address(mac):
+        return False, ("Windows did not remove the pairing for %s. Open Settings > Bluetooth & devices, tap the "
+                       "three dots next to it and choose Remove device; then pair it again." % name)
+    return True, ("Forgot %s. Open Bluetooth settings, put the device in pairing mode, then click Add device "
+                  "and choose %s. Accept the code or PIN on screen." % (name, name))
+
+
+def diagnose_bluetooth():
+    """Read-only Bluetooth check: services, radio, adapter, errors and paired devices."""
+    services = bluetooth_services()
+    radio = radio_status()
+    devices = pnp_bluetooth_devices()
+    paired = paired_devices()
+    headsets = list_headphones()
+    problems = [item for item in devices if _device_has_problem(item)]
+    adapters = _adapter_candidates(devices)
+    lines = ["Bluetooth check:"]
+    state = str(radio.get("state") or "")
+    if state == "on":
+        lines.append("- Bluetooth radio: on" + (" (%s)" % radio.get("name") if radio.get("name") else ""))
+    elif state == "off":
+        lines.append("- Bluetooth radio: OFF. Turn it on to connect or pair.")
+    elif state == "disabled":
+        lines.append("- Bluetooth radio: disabled by a hardware switch or Windows policy.")
+    elif state == "none":
+        lines.append("- Bluetooth radio: no Bluetooth hardware was found.")
+    else:
+        lines.append("- Bluetooth radio: could not read the state (%s)." % (radio.get("error") or "unknown"))
+    if services:
+        for service in services:
+            lines.append("- Service %s: %s" % (service.get("name"), service.get("status") or "unknown"))
+        main = next((s for s in services if str(s.get("name")).lower() == "bthserv"), None)
+        if main and str(main.get("status")).lower() != "running":
+            lines.append("  The Bluetooth Support Service (bthserv) is stopped. Ask me to repair Bluetooth to start it.")
+    else:
+        lines.append("- Bluetooth services: could not check (PowerShell may be blocked).")
+    if adapters:
+        lines.append("- Adapter: " + ", ".join(str(a.get("name")) for a in adapters))
+    elif devices:
+        lines.append("- Adapter: not clearly found in the Bluetooth device list.")
+    else:
+        lines.append("- Adapter: no Bluetooth devices found. Check that Bluetooth is on or the adapter is plugged in.")
+    if problems:
+        lines.append("- Windows reports problems with:")
+        for item in problems[:6]:
+            lines.append("  - %s: %s (problem code %s)" % (item.get("name") or "Bluetooth device",
+                                                           item.get("status") or "unknown", item.get("problem")))
+    else:
+        lines.append("- No Bluetooth device errors reported by Windows.")
+    if paired:
+        lines.append("- Paired Bluetooth devices:")
+        for item in paired[:15]:
+            lines.append("  - %s: %s%s" % (item.get("name") or "Device",
+                                           "connected" if item.get("connected") else "not connected",
+                                           (" (MAC %s)" % item["mac"]) if item.get("mac") else ""))
+    else:
+        lines.append("- Paired Bluetooth devices: none found (or Windows did not answer).")
+    if headsets:
+        lines.append("- Headphones and speakers: " + "; ".join(
+            "%s: %s" % (item.get("name") or "Headphones", "connected" if item.get("connected") else "not connected")
+            for item in headsets))
+    lines.append("Ask me to repair Bluetooth to try automatic fixes.")
+    return "\n".join(lines)
+
+
+def repair_bluetooth(query="", wait=6.0):
+    """Try safe automatic fixes for Bluetooth pairing and connection issues."""
+    target = str(query or "").strip()
+    done = []
+    needs = []
+    services = bluetooth_services()
+    if not services:
+        done.append("Could not check Bluetooth services (PowerShell may be blocked).")
+    else:
+        for service in services:
+            name = str(service.get("name") or "")
+            if str(service.get("status") or "").lower() != "running":
+                ok, msg = start_bluetooth_service(name)
+                (done if ok else needs).append(msg)
+        if all(str(service.get("name") or "").lower() != "bthserv" for service in services):
+            ok, msg = start_bluetooth_service("bthserv")
+            (done if ok else needs).append(msg)
+    radio = radio_status()
+    state = str(radio.get("state") or "")
+    if state == "off":
+        ok, msg = set_bluetooth_radio(True)
+        (done if ok else needs).append(msg)
+        if ok:
+            time.sleep(1.5)
+    elif state == "on":
+        ok, msg = set_bluetooth_radio(False)
+        if ok:
+            time.sleep(1.2)
+            ok2, msg2 = set_bluetooth_radio(True)
+            if ok2:
+                done.append("Restarted the Bluetooth radio (off, then on).")
+                time.sleep(2.0)
+            else:
+                needs.append("Turned Bluetooth off to restart it, but could not turn it back on: " + msg2)
+        else:
+            needs.append("Could not restart the Bluetooth radio: " + msg)
+    elif state == "disabled":
+        needs.append("Bluetooth is disabled by a hardware switch or Windows policy. Turn it on with the switch or in Settings.")
+    elif state == "none":
+        needs.append("No Bluetooth hardware was found. Check that a Bluetooth adapter is plugged in or enabled.")
+    else:
+        done.append("Could not read the Bluetooth radio state, so skipped the radio restart.")
+    devices = pnp_bluetooth_devices()
+    problems = [item for item in devices if _device_has_problem(item)]
+    if problems:
+        if is_admin():
+            for item in problems[:2]:
+                ok, msg = restart_pnp_device(item.get("instance_id"))
+                (done if ok else needs).append(msg)
+        else:
+            needs.append("Windows shows a device error for: %s. Restarting it needs administrator rights: close "
+                         "Clicker, right-click it and choose Run as administrator, then ask me to repair again."
+                         % ", ".join(str(d.get("name") or "Bluetooth device") for d in problems[:4]))
+    else:
+        adapters = _adapter_candidates(devices)
+        if adapters:
+            if is_admin():
+                ok, msg = restart_bluetooth_adapter(devices)
+                if ok:
+                    done.append(msg)
+                    time.sleep(2.0)
+                else:
+                    needs.append(msg)
+            else:
+                done.append("Bluetooth adapter looks OK. Restarting it needs administrator rights, so I skipped it.")
+    headsets = list_headphones()
+    if not target and headsets:
+        if len(headsets) == 1:
+            target = str(headsets[0].get("name") or "")
+        else:
+            connected = [item for item in headsets if item.get("connected")]
+            if connected:
+                target = str(connected[0].get("name") or "")
+    if target:
+        ok, msg = connect_headphone(target, wait=wait)
+        if ok and ("connected now" in msg or "already connected" in msg):
+            done.append(msg)
+        else:
+            needs.append(msg)
+    elif not headsets:
+        done.append("No paired Bluetooth headphones or speakers were found to reconnect.")
+    lines = ["Bluetooth repair finished.", "What I did:"]
+    if done:
+        lines.extend("- " + item for item in done)
+    else:
+        lines.append("- No automatic fix could be applied.")
+    if needs:
+        lines.append("Still needs you:")
+        lines.extend("- " + item for item in needs)
+        lines.append("If it still will not pair: forget the device, put it in pairing mode, then open Bluetooth settings "
+                     "and click Add device. Windows needs you to enter the PIN or approve the pairing on screen, so "
+                     "Clicker cannot do that part alone. You can say 'forget my <name> Bluetooth device' and then "
+                     "'open Bluetooth settings'.")
+    else:
+        lines.append("Bluetooth looks OK now. If a device still fails, ask me to check again and I will show the next step.")
+    return "\n".join(lines)

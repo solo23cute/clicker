@@ -187,8 +187,8 @@ def tool_schemas():
          _obj({"url": _STR, "max_chars": _INT}, ["url"])),
         ("get_weather", "Get today's weather for a city: temperature, feels like, humidity, wind, rain chance and high and low. This is free and needs no key.",
          _obj({"city": _STR}, ["city"])),
-        ("bluetooth_audio", "List paired Bluetooth headphones and speakers, connect or disconnect Bluetooth headphones, or open Bluetooth settings to pair a new one. action is list, connect, disconnect or settings. name is the headset name or part of it (for example V60044BT or AirPods); optional when only one headset is paired. Works for headphones already paired with Windows. Clicker talks and listens through the default Windows speaker and microphone, so the headphones should also be the default audio device if the user wants to hear Clicker through them.",
-         _obj({"action": {"type": "string", "enum": ["list", "connect", "disconnect", "settings"]}, "name": _STR}, ["action"])),
+        ("bluetooth_audio", "List paired Bluetooth devices, connect or disconnect paired Bluetooth headphones/speakers, control the Bluetooth radio, check for Bluetooth problems, or fix pairing and connection issues on this Windows PC. action: 'list' shows paired headphones/speakers and the default speaker/mic; 'connect' or 'disconnect' by name (optional when only one headset is paired); 'diagnose' checks Bluetooth services, radio state, adapter, Windows device errors and paired devices (read-only); 'repair' tries safe fixes: starts Bluetooth services, turns Bluetooth on or restarts the radio, restarts a problem adapter (needs administrator rights) and reconnects the named or only paired headset, then checks the result; 'radio' with state on, off or toggle turns Bluetooth on or off; 'forget' removes the pairing for name so it can be paired cleanly again (only when the user asks to unpair or remove it); 'settings' or 'pair' opens Windows Bluetooth settings with pairing steps. name is the device name or part of it (for example V60044BT or AirPods). Pairing a brand-new device needs the user to click Add device and approve the code or PIN on screen; Clicker cannot enter the PIN or silently pair a new device. Clicker talks and listens through the default Windows speaker and microphone, so pick the headphones as the default audio device to hear Clicker through them. Never claim a device is connected or fixed unless the tool result says so.",
+         _obj({"action": {"type": "string", "enum": ["list", "connect", "disconnect", "diagnose", "repair", "radio", "forget", "settings", "pair"]}, "name": _STR, "state": {"type": "string", "enum": ["on", "off", "toggle"]}}, ["action"])),
         ("add_reminder", "Add a reminder for the user. due is local time like 2026-12-19 15:00. repeat is none, daily, weekdays, weekly, hourly, or like 'every 30 minutes'.",
          _obj({"text": _STR, "due": _STR, "repeat": _STR}, ["text", "due"])),
         ("add_routine", "Schedule a task that Clicker does by itself like Google Gemini tasks: a one-time or repeating prompt. prompt is full instructions for the future run, like 'Read my unread Gmail for ada@gmail.com, summarize what needs a reply and draft answers'. due is local time like 2026-12-19 08:00. repeat is none, daily, weekdays, weekly, hourly, or like 'every 30 minutes'. The task can use all tools (Gmail, files, web, weather, code, art).",
@@ -1031,7 +1031,21 @@ def execute_tool(name, args, cfg, hooks=None):
                 return bt_audio.disconnect_headphone(target)[1]
             if action in ("settings", "pair", "open"):
                 return bt_audio.open_bluetooth_settings()[1]
-            return "Unknown Bluetooth action '%s'. Use list, connect, disconnect or settings." % action
+            if action in ("diagnose", "check", "test"):
+                return bt_audio.diagnose_bluetooth()
+            if action in ("repair", "fix"):
+                return bt_audio.repair_bluetooth(target)
+            if action in ("forget", "unpair", "remove"):
+                return bt_audio.forget_bluetooth_device(target)[1]
+            if action == "radio":
+                state = str(args.get("state", "toggle") or "toggle").strip().lower()
+                if state in ("on", "true", "1", "enable"):
+                    return bt_audio.set_bluetooth_radio(True)[1]
+                if state in ("off", "false", "0", "disable"):
+                    return bt_audio.set_bluetooth_radio(False)[1]
+                return bt_audio.toggle_bluetooth_radio()[1]
+            return ("Unknown Bluetooth action '%s'. Use list, connect, disconnect, diagnose, repair, radio, "
+                    "forget, settings or pair." % action)
         if name == "add_reminder":
             entry = store.add_reminder(args.get("text", ""), args.get("due", ""), args.get("repeat", "none"))
             return "Added reminder id=%s for %s. %s" % (entry["id"], entry["due"].replace("T", " "), entry["text"])

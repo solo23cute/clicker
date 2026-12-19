@@ -1250,6 +1250,7 @@ def _run_checks():
     test_daily_schedule()
     test_stability_fixes()
     test_bluetooth_audio()
+    test_bluetooth_repair()
     test_game_remake()
     test_projects_and_more()
     test_free_colors_voices()
@@ -2943,6 +2944,103 @@ def test_bluetooth_audio():
     readme = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md"), encoding="utf-8").read()
     check("README explains Bluetooth headphones", "Bluetooth headphones" in readme
           and "Bluetooth & devices" in readme and "default sound device" in readme)
+
+
+def test_bluetooth_repair():
+    from clicker import bt_audio, prompt, tools
+
+    saved = (bt_audio.bluetooth_services, bt_audio.start_bluetooth_service, bt_audio.radio_status,
+             bt_audio.set_bluetooth_radio, bt_audio.toggle_bluetooth_radio, bt_audio.pnp_bluetooth_devices,
+             bt_audio.is_admin, bt_audio.restart_bluetooth_adapter, bt_audio.restart_pnp_device,
+             bt_audio.list_headphones, bt_audio.paired_devices, bt_audio.connect_headphone,
+             bt_audio.forget_bluetooth_device, bt_audio.open_bluetooth_settings,
+             bt_audio.diagnose_bluetooth, bt_audio.repair_bluetooth)
+    try:
+        bt_audio.bluetooth_services = lambda: [
+            {"name": "bthserv", "status": "Running", "start_type": "Manual"},
+            {"name": "BluetoothUserService_1", "status": "Running", "start_type": "Manual"},
+        ]
+        bt_audio.radio_status = lambda: {"available": True, "state": "on", "name": "Bluetooth", "error": ""}
+        bt_audio.pnp_bluetooth_devices = lambda: [
+            {"name": "Qualcomm Bluetooth", "status": "OK", "instance_id": "USB\\BT", "problem": 0, "present": True},
+            {"name": "Broken Buds", "status": "Error", "instance_id": "BTH\\BROKEN", "problem": 43, "present": True},
+        ]
+        bt_audio.paired_devices = lambda: [{"name": "Test Buds", "mac": "AA:BB:CC:DD:EE:FF", "connected": False,
+                                            "remembered": True, "audio": True}]
+        bt_audio.list_headphones = lambda: [{"name": "Test Buds", "mac": "AA:BB:CC:DD:EE:FF", "connected": False,
+                                             "paired": True, "filters": ["p"], "profiles": ["stereo"]}]
+        diag = tools.execute_tool("bluetooth_audio", {"action": "diagnose"}, {"allow_control": True}, None)
+        check("bluetooth diagnose shows radio, services, device errors and paired devices",
+              all(s in diag for s in ("Bluetooth radio: on", "Service bthserv: Running", "Qualcomm Bluetooth",
+                                      "Broken Buds", "problem code 43", "Test Buds", "not connected")), diag[:260])
+
+        calls = []
+        bt_audio.bluetooth_services = lambda: [{"name": "bthserv", "status": "Stopped", "start_type": "Manual"}]
+        bt_audio.start_bluetooth_service = lambda name: (calls.append(("service", name)) or
+                                                          (True, "Started service %s." % name))
+        def fake_set_radio(on):
+            calls.append(("radio", on))
+            return True, "Bluetooth is %s now." % ("on" if on else "off")
+        bt_audio.set_bluetooth_radio = fake_set_radio
+        bt_audio.is_admin = lambda: False
+        bt_audio.connect_headphone = lambda query="", wait=6.0: (calls.append(("connect", query)) or
+                                                                 (True, "%s is connected now." % (query or "Test Buds")))
+        bt_audio.pnp_bluetooth_devices = lambda: [
+            {"name": "Qualcomm Bluetooth", "status": "OK", "instance_id": "USB\\BT", "problem": 0, "present": True}]
+        out = tools.execute_tool("bluetooth_audio", {"action": "repair"}, {"allow_control": True}, None)
+        check("bluetooth repair starts services, restarts radio and reconnects the only headset",
+              "Started service bthserv" in out and "Restarted the Bluetooth radio" in out
+              and "Test Buds is connected now" in out and "Bluetooth looks OK now" in out
+              and ("service", "bthserv") in calls and ("radio", False) in calls and ("radio", True) in calls
+              and ("connect", "Test Buds") in calls, str((out, calls))[:300])
+
+        bt_audio.bluetooth_services = lambda: [{"name": "bthserv", "status": "Running", "start_type": "Manual"}]
+        bt_audio.radio_status = lambda: {"available": True, "state": "off", "name": "Bluetooth", "error": ""}
+        radio_calls = []
+        bt_audio.set_bluetooth_radio = lambda on: (radio_calls.append(on) or (True, "Bluetooth is on now."))
+        bt_audio.pnp_bluetooth_devices = lambda: [{"name": "Qualcomm Bluetooth", "status": "Error",
+                                                   "instance_id": "USB\\BT", "problem": 43, "present": True}]
+        fail_out = bt_audio.repair_bluetooth("Test Buds")
+        check("bluetooth repair reports admin and pairing limits honestly",
+              "turned" not in fail_out.lower().split("still needs you")[0]
+              and "Still needs you" in fail_out and "needs administrator rights" in fail_out
+              and "Bluetooth looks OK now" not in fail_out and radio_calls == [True], fail_out[:260])
+
+        bt_audio.forget_bluetooth_device = lambda query: (True, "Forgot %s." % query)
+        bt_audio.open_bluetooth_settings = lambda: (True, "Opened Bluetooth settings. Add device and approve the PIN.")
+        toggle_calls = []
+        bt_audio.set_bluetooth_radio = lambda on: (toggle_calls.append(on) or (True, "Bluetooth is %s now." % ("on" if on else "off")))
+        bt_audio.toggle_bluetooth_radio = lambda: (toggle_calls.append("toggle") or (True, "Toggled Bluetooth."))
+        f = tools.execute_tool("bluetooth_audio", {"action": "forget", "name": "Test Buds"}, {"allow_control": True}, None)
+        s = tools.execute_tool("bluetooth_audio", {"action": "settings"}, {"allow_control": True}, None)
+        r1 = tools.execute_tool("bluetooth_audio", {"action": "radio", "state": "off"}, {"allow_control": True}, None)
+        r2 = tools.execute_tool("bluetooth_audio", {"action": "radio", "state": "on"}, {"allow_control": True}, None)
+        r3 = tools.execute_tool("bluetooth_audio", {"action": "radio", "state": "toggle"}, {"allow_control": True}, None)
+        check("bluetooth tool exposes forget, settings and radio control",
+              "Forgot Test Buds" in f and "Opened Bluetooth settings" in s and "Add device" in s
+              and "Bluetooth is off now" in r1 and "Bluetooth is on now" in r2 and "Toggled Bluetooth" in r3
+              and toggle_calls == [False, True, "toggle"], str((f, s, r1, r2, r3, toggle_calls))[:260])
+    finally:
+        (bt_audio.bluetooth_services, bt_audio.start_bluetooth_service, bt_audio.radio_status,
+         bt_audio.set_bluetooth_radio, bt_audio.toggle_bluetooth_radio, bt_audio.pnp_bluetooth_devices,
+         bt_audio.is_admin, bt_audio.restart_bluetooth_adapter, bt_audio.restart_pnp_device,
+         bt_audio.list_headphones, bt_audio.paired_devices, bt_audio.connect_headphone,
+         bt_audio.forget_bluetooth_device, bt_audio.open_bluetooth_settings,
+         bt_audio.diagnose_bluetooth, bt_audio.repair_bluetooth) = saved
+    check("bluetooth forget helper checks the device name",
+          bt_audio.forget_bluetooth_device("")[0] is False and "Tell me the Bluetooth device name" in bt_audio.forget_bluetooth_device("")[1])
+    schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "bluetooth_audio"), {})
+    desc = schema.get("function", {}).get("description", "")
+    enum = schema.get("function", {}).get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+    check("bluetooth tool and prompt explain diagnose, repair, radio and PIN limits",
+          all(a in enum for a in ("diagnose", "repair", "radio", "forget", "settings"))
+          and all(word in desc for word in ("diagnose", "repair", "radio", "forget", "PIN"))
+          and "action diagnose" in prompt.SYSTEM_PROMPT and "action repair" in prompt.SYSTEM_PROMPT
+          and "action forget" in prompt.SYSTEM_PROMPT and "cannot silently pair" in prompt.SYSTEM_PROMPT)
+    readme = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md"), encoding="utf-8").read()
+    check("README explains Bluetooth check, repair and radio control",
+          "Bluetooth check, repair and radio control" in readme and "forget my <name> Bluetooth device" in readme
+          and "administrator rights" in readme)
 
 
 def test_game_remake():
