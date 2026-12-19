@@ -1292,6 +1292,7 @@ def _run_checks():
     test_jarvis_pc_mini_and_speed()
     test_chrome_extension()
     test_downloads_and_mac()
+    test_ai_accounts()
     print("\nAll %d checks passed." % len(PASSED))
 
 
@@ -2454,7 +2455,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.6"' in manifest)
+          and 'android:versionName="3.5.7"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3723,7 +3724,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.6"' in manifest)
+          and 'android:versionName="3.5.7"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3851,7 +3852,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.6"' in manifest)
+          and 'android:versionName="3.5.7"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4325,7 +4326,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.6"' in manifest and 'android:versionCode="14"' in manifest
+          'android:versionName="3.5.7"' in manifest and 'android:versionCode="15"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -5500,6 +5501,132 @@ def test_downloads_and_mac():
           and "MAC.md" in readme and "github.com/solo23cute/clicker" in prompt.SYSTEM_PROMPT
           and "Share > Add to Home Screen" in prompt.SYSTEM_PROMPT
           and "Windows only" in prompt.SYSTEM_PROMPT)
+
+
+def test_ai_accounts():
+    import shutil
+    from clicker import ai, ai_accounts, config as config_mod, phone as phone_mod
+
+    folder = tempfile.mkdtemp(prefix="clicker_ai_accounts_")
+    old_env = {}
+    env_keys = ("CLICKER_CONFIG", "CODEX_HOME", "CLICKER_GEMINI_HOME", "CLICKER_CODEX_BIN", "CLICKER_AGY_BIN",
+                "CLICKER_GEMINI_BIN", "GEMINI_API_KEY", "GOOGLE_AI_STUDIO_API_KEY")
+    for key in env_keys:
+        old_env[key] = os.environ.get(key)
+    try:
+        codex_dir = os.path.join(folder, "codex_home")
+        os.makedirs(codex_dir, exist_ok=True)
+        with open(os.path.join(codex_dir, "models_cache.json"), "w", encoding="utf-8") as f:
+            json.dump({"models": [
+                {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "priority": 1},
+                {"slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "description": "Fast and affordable", "visibility": "list", "priority": 2},
+                {"slug": "gpt-5.6-luna", "display_name": "GPT-5.6-Luna", "description": "Legacy fast model", "visibility": "list", "priority": 4},
+            ]}, f)
+        fake_codex = os.path.join(folder, "fake_codex.py")
+        with open(fake_codex, "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                "import sys, json",
+                "args = sys.argv[1:]",
+                "if args[:2] == ['login', 'status']:",
+                "    print('Logged in using ChatGPT'); sys.exit(0)",
+                "if args and args[0] == 'exec':",
+                "    try: sys.stdin.read()",
+                "    except Exception: pass",
+                "    print(json.dumps({'type':'thread.started','thread_id':'t1'}))",
+                "    print(json.dumps({'type':'item.completed','item':{'id':'i1','type':'agent_message','text':'fake codex reply'}}))",
+                "    print(json.dumps({'type':'turn.completed'})); sys.exit(0)",
+                "sys.exit(0 if args and args[0] == 'login' else 1)",
+            ]))
+        fake_codex_cmd = os.path.join(folder, "codex.cmd")
+        with open(fake_codex_cmd, "w", encoding="utf-8") as f:
+            f.write('@echo off\n"%s" "%s" %%*\n' % (sys.executable, fake_codex))
+        fake_agy = os.path.join(folder, "fake_agy.py")
+        with open(fake_agy, "w", encoding="utf-8") as f:
+            f.write("\n".join([
+                "import sys, json",
+                "args = sys.argv[1:]",
+                "if args[:2] == ['login', '--status']:",
+                "    print('Signed in as test@example.com (Google OAuth).'); sys.exit(0)",
+                "if args and args[0] == 'login': sys.exit(0)",
+                "if args and args[0] == 'models':",
+                "    print('Fetching available models...')",
+                "    print('gemini-helium-high\\tGemini Helium (High)')",
+                "    print('gemini-helium-low\\tGemini Helium (Low)')",
+                "    sys.exit(0)",
+                "if '-p' in args:",
+                "    print(json.dumps({'status':'SUCCESS','response':'fake gemini reply'})); sys.exit(0)",
+                "sys.exit(1)",
+            ]))
+        fake_agy_cmd = os.path.join(folder, "agy.cmd")
+        with open(fake_agy_cmd, "w", encoding="utf-8") as f:
+            f.write('@echo off\n"%s" "%s" %%*\n' % (sys.executable, fake_agy))
+        os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+        os.environ["CODEX_HOME"] = codex_dir
+        os.environ["CLICKER_GEMINI_HOME"] = os.path.join(folder, "gemini_home")
+        os.environ["CLICKER_CODEX_BIN"] = fake_codex_cmd
+        os.environ["CLICKER_AGY_BIN"] = fake_agy_cmd
+        os.environ.pop("CLICKER_GEMINI_BIN", None)
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ.pop("GOOGLE_AI_STUDIO_API_KEY", None)
+        cfg = config_mod.default_config("ollama")
+        cfg.update({"api_key": "ollama-keep", "base_url": "http://localhost:11434/v1", "model": "test"})
+        catalog = ai_accounts.model_catalog(cfg)
+        by = {a["provider"]: a for a in catalog.get("accounts", [])}
+        check("account catalog finds ChatGPT and Google sign-ins and recommends phone and PC models",
+              by.get("chatgpt", {}).get("connected") is True
+              and by.get("chatgpt", {}).get("phone_model") == "gpt-6-luna"
+              and by.get("chatgpt", {}).get("pc_model") == "gpt-6-luna"
+              and [m["id"] for m in by.get("chatgpt", {}).get("models", [])] == ["gpt-6-luna", "gpt-5.6-luna"]
+              and by.get("gemini_cli", {}).get("connected") is True
+              and by.get("gemini_cli", {}).get("phone_model") == "gemini-helium-low"
+              and by.get("gemini_cli", {}).get("pc_model") == "gemini-helium-high",
+              str(catalog)[:300])
+        r1 = ai_accounts.switch_model(cfg, "chatgpt", "", surface="phone")
+        saved1 = json.load(open(os.environ["CLICKER_CONFIG"], encoding="utf-8"))
+        r2 = ai_accounts.switch_model(cfg, "gemini_cli", "gemini-helium-high", surface="pc")
+        saved2 = json.load(open(os.environ["CLICKER_CONFIG"], encoding="utf-8"))
+        r3 = ai_accounts.switch_model(cfg, "chatgpt", "", surface="pc")
+        bad = ai_accounts.switch_model(cfg, "gemini_cli", "not-a-model")
+        check("both sign-ins stay saved and model switching works for PC and phone",
+              r1.get("ok") and saved1.get("provider") == "chatgpt" and saved1.get("model") == "gpt-6-luna"
+              and saved1.get("base_url") == "" and saved1.get("api_key") == ""
+              and saved1.get("provider_profiles", {}).get("ollama", {}).get("api_key") == "ollama-keep"
+              and r2.get("ok") and saved2.get("provider") == "gemini_cli" and saved2.get("model") == "gemini-helium-high"
+              and saved2.get("base_url") == "" and saved2.get("api_key") == ""
+              and saved2.get("provider_profiles", {}).get("chatgpt", {}).get("model") == "gpt-6-luna"
+              and saved2.get("provider_profiles", {}).get("ollama", {}).get("api_key") == "ollama-keep"
+              and r3.get("ok") and cfg.get("provider") == "chatgpt" and cfg.get("model") == "gpt-6-luna"
+              and not bad.get("ok"),
+              str({"r3": r3, "bad": bad, "s1": {"p": saved1.get("provider"), "m": saved1.get("model"),
+                  "url": saved1.get("base_url"), "key": saved1.get("api_key"), "profiles": saved1.get("provider_profiles")},
+                  "s2": {"p": saved2.get("provider"), "m": saved2.get("model"), "url": saved2.get("base_url"),
+                  "key": saved2.get("api_key"), "profiles": saved2.get("provider_profiles")}})[:900])
+        r_codex = ai.chat([{"role": "user", "content": "hi"}], dict(cfg, provider="chatgpt", model="gpt-6-luna"), timeout=20)
+        r_gem = ai.chat([{"role": "user", "content": "hi"}], dict(cfg, provider="gemini_cli", model="gemini-helium-low"), timeout=20)
+        check("chat routes ChatGPT accounts to Codex and Gemini accounts to Antigravity CLI",
+              r_codex.get("content") == "fake codex reply" and r_gem.get("content") == "fake gemini reply",
+              str((r_codex, r_gem))[:220])
+        login_g = ai_accounts.start_login("gemini_cli")
+        check("Gemini sign-in button launches Antigravity CLI login", login_g.get("ok") and "Google sign-in" in login_g.get("message", ""), str(login_g))
+        phone_src = open("clicker/phone.py", encoding="utf-8").read()
+        page = phone_mod.PHONE_PAGE
+        app_src = open("clicker/app.py", encoding="utf-8").read()
+        standalone_src = open("android/assets/standalone.html", encoding="utf-8").read()
+        check("phone and PC have AI account sign-in and model switch controls",
+              all(s in page for s in ('id="jsAiBtn"', 'id="jaAiPanel"', 'id="jaAiProvider"', 'id="jaAiModel"',
+                                      'id="jaAiApply"', 'id="jaAiSignChatGPT"', 'id="jaAiSignGemini"',
+                                      "function loadJarvisAi", "function jarvisAiSelect", "/api/ai/select"))
+              and all(s in phone_src for s in ('"/api/ai"', '"/api/ai/select"', '"/api/ai/login"', '"/api/ai/key"'))
+              and all(s in app_src for s in ("class AccountsWindow", "Sign in with ChatGPT", "Sign in with Google",
+                                              "Use phone pick", "Use PC pick", "AI Accounts"))
+              and "sign in to your ChatGPT or Google Gemini account" in standalone_src)
+    finally:
+        for key, value in old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":

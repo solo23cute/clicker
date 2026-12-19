@@ -4,7 +4,7 @@ import math
 import tkinter as tk
 from tkinter import scrolledtext
 
-from . import theme
+from . import ai_accounts, theme
 from .config import PROVIDERS
 from .overlay import TRANSPARENT
 from .personas import persona_name, voice_choices
@@ -352,9 +352,11 @@ class JarvisWindow:
         self.q_save_btn.grid(row=5, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 8))
         self.q_full_btn = self._button(self.settings_frame, "Open full Settings", self._open_full_settings)
         self.q_full_btn.grid(row=5, column=2, columnspan=2, sticky="w", padx=8, pady=(2, 8))
+        self.q_accounts_btn = self._button(self.settings_frame, "AI Accounts & models (ChatGPT + Gemini)", self._open_ai_accounts)
+        self.q_accounts_btn.grid(row=6, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
         self.settings_msg = tk.Label(self.settings_frame, text="", bg=pal["dark"], fg=pal["gold"],
                                      font=("Segoe UI", -9), wraplength=620, justify="left")
-        self.settings_msg.grid(row=6, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 6))
+        self.settings_msg.grid(row=7, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 6))
         try:
             self.settings_frame.columnconfigure(1, weight=1)
             self.settings_frame.columnconfigure(3, weight=1)
@@ -396,11 +398,21 @@ class JarvisWindow:
     def _quick_provider_changed(self, _label=None):
         key = self._label_to_key.get(self.q_provider_var.get(), "free")
         info = PROVIDERS.get(key) or PROVIDERS["free"]
-        self.q_url_var.set(info["base_url"])
-        self.q_model_var.set(info["model"])
+        cfg = self.app.cfg
+        saved = ai_accounts._profile(cfg, key) if key in ("chatgpt", "gemini_cli", "gemini") else {}
+        if key in ("chatgpt", "gemini_cli"):
+            self.q_url_var.set("")
+            self.q_key_var.set("")
+        else:
+            self.q_url_var.set(saved.get("base_url") or info["base_url"])
+            if saved.get("api_key") is not None and (saved.get("api_key") or str(cfg.get("provider") or "") != key):
+                self.q_key_var.set(saved.get("api_key") or "")
+        self.q_model_var.set(saved.get("model") or info["model"])
         note = info.get("note") or ""
         if info.get("needs_key"):
             note = (info.get("key_hint") or "Get a key") + ": " + info.get("key_url", "") + (" " + note if note else "")
+        if key in ("chatgpt", "gemini_cli"):
+            note = "Sign in and pick models with AI Accounts & models below."
         self.settings_msg.config(text=note)
 
     def _quick_save(self):
@@ -408,11 +420,15 @@ class JarvisWindow:
         info = PROVIDERS.get(key) or PROVIDERS["free"]
         cfg = dict(self.app.cfg)
         chosen_voice = next((k for k, v in self.q_voice_choices.items() if v == self.q_voice_var.get()), cfg.get("voice", "auto"))
+        ai_accounts.remember_profile(cfg, cfg.get("provider"), api_key=cfg.get("api_key", ""),
+                                     base_url=cfg.get("base_url", ""), model=cfg.get("model", ""))
+        account_provider = key in ("chatgpt", "gemini_cli")
+        model = self.q_model_var.get().strip() or (ai_accounts.default_model(key) if account_provider else "")
         cfg.update({
             "provider": key,
-            "api_key": self.q_key_var.get().strip(),
-            "base_url": self.q_url_var.get().strip() or info["base_url"],
-            "model": self.q_model_var.get().strip(),
+            "api_key": "" if account_provider else self.q_key_var.get().strip(),
+            "base_url": "" if account_provider else (self.q_url_var.get().strip() or info["base_url"]),
+            "model": model,
             "voice": chosen_voice,
             "speak": bool(self.q_speak_var.get()),
             "realtime_voice": bool(self.q_live_var.get()),
@@ -423,9 +439,11 @@ class JarvisWindow:
         if not cfg["model"]:
             self.settings_msg.config(text="Add a model name.")
             return
-        if not cfg["base_url"]:
+        if not cfg["base_url"] and not account_provider:
             self.settings_msg.config(text="Add the API address.")
             return
+        ai_accounts.remember_profile(cfg, key, api_key=cfg.get("api_key", ""),
+                                     base_url=cfg.get("base_url", ""), model=cfg.get("model", ""))
         problem = self.app.apply_config(cfg)
         if problem:
             self.settings_msg.config(text=str(problem))
@@ -433,6 +451,10 @@ class JarvisWindow:
         self.settings_msg.config(text="Saved. Jarvis uses these settings now.")
         self._update_live_button()
         self.show_status("Settings saved.")
+
+    def _open_ai_accounts(self):
+        from .app import AccountsWindow
+        AccountsWindow(self.app)
 
     def _open_full_settings(self):
         self.app.open_settings()

@@ -247,6 +247,14 @@ def chat(messages, cfg, tools=None, timeout=120, on_text=None):
     """Send messages to the model and return its raw message dict."""
     provider = str(cfg.get("provider") or "").lower()
     model = (cfg.get("model") or "").strip()
+    if provider in ("chatgpt", "gemini_cli"):
+        from . import ai_accounts
+        if not model:
+            model = ai_accounts.default_model(provider)
+        try:
+            return ai_accounts.chat_via_provider(provider, messages, model, cfg, timeout=timeout, on_text=on_text)
+        except Exception as exc:
+            raise AIError(str(exc))
     if not model:
         raise AIError("No model is set. Open Settings and add one.")
     url = chat_url(cfg.get("base_url"))

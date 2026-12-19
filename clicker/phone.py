@@ -1150,7 +1150,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <label style="display:flex;align-items:center;gap:8px;color:#e6fbff;font-size:15px"><input type="checkbox" id="uncensoredChk" style="width:auto;margin:0"> Uncensored mode (adult, direct answers)</label>
   <div id="modeStatus"></div>
   <div><button id="modeSave" type="button">Save mode</button><button id="modeClose" type="button" class="alt">Close</button></div>
-  <p>To change the AI provider, open Clicker Settings on your PC. Uncensored mode cannot remove a provider's own filter or bypass Android permissions.</p>
+  <p>To change the AI provider, use AI model in Jarvis or AI Accounts in Clicker Settings on your PC. Uncensored mode cannot remove a provider's own filter or bypass Android permissions.</p>
 </div>
 <div id="jarvisScreen" class="jscreen" hidden>
   <div class="jshead"><h2>J A R V I S</h2><small id="jsWho">tap the character to talk</small><button id="jsCloseBtn" type="button">Close</button></div>
@@ -1158,7 +1158,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <div id="jsState">Ready</div><div id="jsHint" class="jshint">Tap the character or Talk to speak. Speak anytime to interrupt Jarvis. This page controls your PC.</div></div>
   <div id="jsLog"></div>
   <div class="jsinput"><textarea id="jsInput" rows="2" placeholder="Type to Jarvis... (Shift+Enter for a new line)" autocomplete="off" enterkeyhint="send"></textarea><div class="jsbtns"><button id="jsSendBtn" type="button">Send</button><button id="jsTalkBtn" type="button">Talk</button><button id="jsConvoBtn" type="button" class="alt">Hands-free: Off</button></div></div>
-  <div class="jsrow"><button id="jsVoiceBtn" type="button">Voice</button><button id="jsPcBtn" type="button">Control PC</button><button id="jsSettingsBtn" type="button">Settings</button><button id="jsAgentsBtn" type="button">Agents</button><button id="jsSuggestBtn" type="button">Suggestions</button><button id="jsCallBtn" type="button">Call Jarvis</button><button id="jsStopBtn" type="button">Stop</button></div>
+  <div class="jsrow"><button id="jsVoiceBtn" type="button">Voice</button><button id="jsPcBtn" type="button">Control PC</button><button id="jsSettingsBtn" type="button">Settings</button><button id="jsAiBtn" type="button">AI model</button><button id="jsAgentsBtn" type="button">Agents</button><button id="jsSuggestBtn" type="button">Suggestions</button><button id="jsCallBtn" type="button">Call Jarvis</button><button id="jsStopBtn" type="button">Stop</button></div>
 </div>
 <div id="jaSettingsPanel" class="panel" hidden>
   <h2>Jarvis settings</h2>
@@ -1175,6 +1175,23 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <p>Guide and Dry-run never click or type. The safety gate asks before deleting files, running commands, sending mail, payment pages and credentials.</p>
   <div id="jaSettingsMsg"></div>
   <div><button id="jaSettingsSave" type="button">Save settings</button><button id="jaSettingsClose" type="button" class="alt">Close</button></div>
+</div>
+<div id="jaAiPanel" class="panel" hidden>
+  <h2>AI accounts and models</h2>
+  <p>Sign in to ChatGPT and to Google Gemini on your PC. Both sign-ins stay saved. Pick a model here to use the same model on your PC and this phone.</p>
+  <div id="jaAiNow"></div>
+  <label>Account / provider</label>
+  <select id="jaAiProvider"></select>
+  <div id="jaAiStatus"></div>
+  <label>Model (good picks are marked)</label>
+  <select id="jaAiModel"></select>
+  <div><button id="jaAiApply" type="button">Use this model on PC and phone</button><button id="jaAiPhonePick" type="button" class="alt">Use good phone model</button><button id="jaAiPcPick" type="button" class="alt">Use good PC model</button></div>
+  <div><button id="jaAiSignChatGPT" type="button" class="alt">Sign in with ChatGPT on PC</button><button id="jaAiSignGemini" type="button" class="alt">Sign in with Google on PC</button><button id="jaAiRefresh" type="button" class="alt">Refresh accounts</button></div>
+  <label>Gemini API key (optional, if you do not use Gemini CLI)</label>
+  <input id="jaAiKey" type="password" placeholder="Google AI Studio key" autocomplete="off">
+  <div><button id="jaAiSaveKey" type="button" class="alt">Save Gemini key</button></div>
+  <div id="jaAiMsg"></div>
+  <div><button id="jaAiClose" type="button" class="alt">Close</button></div>
 </div>
 <div id="jsPcPanel" class="panel" hidden>
   <h2>Control your PC from this phone</h2>
@@ -2180,6 +2197,89 @@ async function loadJarvisVoices(){
     if(!sel.value && sel.options.length) sel.selectedIndex = 0;
   }catch(e){}
 }
+let jarvisAiCatalog = null;
+async function loadJarvisAi(keepMsg){
+  if(!code){ try{ code = localStorage.getItem('clickerCode') || ''; }catch(e){} }
+  if(!code) return;
+  const oldMsg = keepMsg && $('jaAiMsg') ? $('jaAiMsg').textContent : '';
+  try{
+    const r = await fetch('/api/ai?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if(!d || !d.ok) throw new Error((d && d.error) || 'Could not load AI accounts');
+    jarvisAiCatalog = d;
+    const sel = $('jaAiProvider');
+    const prev = sel ? sel.value : '';
+    if(sel){
+      sel.innerHTML = '';
+      (d.accounts || []).forEach(function(a){
+        const o = document.createElement('option');
+        o.value = a.provider;
+        o.textContent = a.name + (a.connected ? ' (signed in)' : ' (not signed in)');
+        sel.appendChild(o);
+      });
+      if(prev && Array.from(sel.options).some(function(o){ return o.value === prev; })) sel.value = prev;
+    }
+    renderJarvisAi();
+    if($('jaAiMsg')) $('jaAiMsg').textContent = oldMsg;
+  }catch(e){ if($('jaAiMsg')) $('jaAiMsg').textContent = 'Problem: ' + e.message; }
+}
+function jarvisAiAccount(){
+  if(!jarvisAiCatalog) return null;
+  const p = $('jaAiProvider') ? $('jaAiProvider').value : '';
+  return (jarvisAiCatalog.accounts || []).find(function(a){ return a.provider === p; }) || null;
+}
+function renderJarvisAi(){
+  if(!jarvisAiCatalog) return;
+  const d = jarvisAiCatalog, cur = d.current || {};
+  if($('jaAiNow')) $('jaAiNow').textContent = 'Now using on PC and phone: ' + (cur.label || cur.provider || 'free') + ' - ' + (cur.model || 'default');
+  const acc = jarvisAiAccount();
+  if(!acc) return;
+  if($('jaAiStatus')) $('jaAiStatus').textContent = (acc.status || '') + ' ' + (acc.help || '');
+  const msel = $('jaAiModel');
+  if(!msel) return;
+  const old = msel.value;
+  msel.innerHTML = '';
+  const models = acc.models || [];
+  if(!models.length){
+    const o = document.createElement('option'); o.value = ''; o.textContent = 'No models yet - connect this account first';
+    msel.appendChild(o); msel.value = ''; return;
+  }
+  models.forEach(function(m){
+    const o = document.createElement('option'); o.value = m.id;
+    let note = m.label || m.id;
+    if(m.id === acc.phone_model && m.id === acc.pc_model) note += ' (good for phone and PC)';
+    else if(m.id === acc.phone_model) note += ' (good for phone)';
+    else if(m.id === acc.pc_model) note += ' (good for PC)';
+    o.textContent = note;
+    msel.appendChild(o);
+  });
+  let pick = old && models.some(function(m){ return m.id === old; }) ? old : '';
+  if(!pick && cur.provider === acc.provider && cur.model) pick = cur.model;
+  if(!pick) pick = acc.pc_model || models[0].id;
+  msel.value = pick;
+}
+async function jarvisAiSelect(model, surface){
+  const acc = jarvisAiAccount(); if(!acc){ $('jaAiMsg').textContent = 'Pick an account first.'; return; }
+  if(!model){ $('jaAiMsg').textContent = 'Connect this account first, then pick a model.'; return; }
+  try{
+    const d = await api('/api/ai/select', {provider: acc.provider, model: model, surface: surface || 'pc'});
+    $('jaAiMsg').textContent = d.message || 'Model switched.';
+    await loadJarvisAi(true);
+  }catch(e){ $('jaAiMsg').textContent = 'Problem: ' + e.message; }
+}
+function jarvisAiPick(surface){
+  const acc = jarvisAiAccount(); if(!acc){ $('jaAiMsg').textContent = 'Pick an account first.'; return; }
+  const model = surface === 'phone' ? acc.phone_model : acc.pc_model;
+  if(!model){ $('jaAiMsg').textContent = 'Connect this account first, then pick a model.'; return; }
+  jarvisAiSelect(model, surface);
+}
+async function jarvisAiLogin(provider){
+  try{
+    const d = await api('/api/ai/login', {provider: provider});
+    $('jaAiMsg').textContent = d.message || 'Opened sign-in on your PC.';
+    await loadJarvisAi(true);
+  }catch(e){ $('jaAiMsg').textContent = 'Problem: ' + e.message; }
+}
 function renderJarvisAgents(){
   const list = $('jaAgentsList'); if(!list) return;
   list.innerHTML = '';
@@ -2264,7 +2364,26 @@ if($('jsInput')){
   $('jsCloseBtn').addEventListener('click', function(){ jarvisConvo = false; updateConvoBtn(); jarvisTurn++; stopBarge(); stopListening(); stopSpeaking(); $('jarvisScreen').hidden = true; waveOn(false); jsSetState('ready'); });
   $('jsStopBtn').addEventListener('click', async function(){ jarvisConvo = false; updateConvoBtn(); jarvisTurn++; sendSeq++; stopBarge(); stopListening(); stopSpeaking(); try{ await api('/api/stop', {}); jsAdd('work', 'Stopped.'); }catch(e){ jsAdd('work', 'Problem: ' + e.message); } jsSetState('ready'); waveOn(false); });
   $('jsCallBtn').addEventListener('click', function(){ $('jarvisScreen').hidden = true; startCall(); });
-  $('jsSettingsBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaSettingsMsg').textContent = ''; $('jaVoiceMsg').textContent = ''; if(!code) askCode(); loadJarvis(); loadJarvisVoices(); });
+  $('jsSettingsBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaAiPanel').hidden = true; $('jaSettingsMsg').textContent = ''; $('jaVoiceMsg').textContent = ''; if(!code) askCode(); loadJarvis(); loadJarvisVoices(); });
+  if($('jsAiBtn')) $('jsAiBtn').addEventListener('click', function(){ $('jaAiPanel').hidden = false; $('jaSettingsPanel').hidden = true; $('jaAiMsg').textContent = ''; if(!code) askCode(); loadJarvisAi(); });
+  if($('jaAiClose')) $('jaAiClose').addEventListener('click', function(){ $('jaAiPanel').hidden = true; });
+  if($('jaAiRefresh')) $('jaAiRefresh').addEventListener('click', function(){ $('jaAiMsg').textContent = ''; loadJarvisAi(); });
+  if($('jaAiProvider')) $('jaAiProvider').addEventListener('change', function(){ renderJarvisAi(); });
+  if($('jaAiApply')) $('jaAiApply').addEventListener('click', function(){ jarvisAiSelect($('jaAiModel').value, 'pc'); });
+  if($('jaAiPhonePick')) $('jaAiPhonePick').addEventListener('click', function(){ jarvisAiPick('phone'); });
+  if($('jaAiPcPick')) $('jaAiPcPick').addEventListener('click', function(){ jarvisAiPick('pc'); });
+  if($('jaAiSignChatGPT')) $('jaAiSignChatGPT').addEventListener('click', function(){ jarvisAiLogin('chatgpt'); });
+  if($('jaAiSignGemini')) $('jaAiSignGemini').addEventListener('click', function(){ jarvisAiLogin('gemini_cli'); });
+  if($('jaAiSaveKey')) $('jaAiSaveKey').addEventListener('click', async function(){
+    const key = ($('jaAiKey') && $('jaAiKey').value || '').trim();
+    if(!key){ $('jaAiMsg').textContent = 'Paste a Google Gemini API key first.'; return; }
+    try{
+      const d = await api('/api/ai/key', {api_key: key});
+      $('jaAiMsg').textContent = d.message || 'Gemini key saved.';
+      if($('jaAiKey')) $('jaAiKey').value = '';
+      await loadJarvisAi(true);
+    }catch(e){ $('jaAiMsg').textContent = 'Problem: ' + e.message; }
+  });
   $('jsVoiceBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaSettingsMsg').textContent = ''; $('jaVoiceMsg').textContent = ''; if(!code) askCode(); loadJarvis(); loadJarvisVoices(); setTimeout(function(){ try{ $('jaVoice').focus(); }catch(e){} }, 200); });
   $('jsPcBtn').addEventListener('click', function(){ $('jsPcPanel').hidden = false; });
   $('jsPcClose').addEventListener('click', function(){ $('jsPcPanel').hidden = true; });
@@ -2760,6 +2879,11 @@ class PhoneServer:
                     cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
                     self._json(200, {"ok": True, "uncensored": bool(cfg_now.get("uncensored", False)),
                                       "provider": str(cfg_now.get("provider") or "free")})
+                    return
+                if url.path == "/api/ai":
+                    from . import ai_accounts
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None) or {}
+                    self._json(200, ai_accounts.model_catalog(cfg_now))
                     return
                 if url.path == "/api/jarvis":
                     from . import agents as agents_mod, modes as modes_mod, suggestions as sug_mod
@@ -3298,6 +3422,54 @@ class PhoneServer:
                         self._json(500, {"ok": False, "message": "Publish problem: %s" % str(exc)[:200]})
                         return
                     self._json(200 if result.get("ok") else 400, result)
+                    return
+                if url.path == "/api/ai/select":
+                    from . import ai_accounts
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    cfg_now = getattr(app_obj, "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready.", "message": "Clicker config is not ready."})
+                        return
+                    provider = str(body.get("provider") or "").strip().lower()
+                    model = str(body.get("model") or "").strip()
+                    surface = str(body.get("surface") or "pc").strip().lower()
+                    if surface not in ("pc", "phone"):
+                        surface = "pc"
+                    result = ai_accounts.switch_model(cfg_now, provider, model, surface=surface)
+                    if not result.get("ok"):
+                        msg = result.get("message") or "Could not switch the model."
+                        self._json(400, {"ok": False, "error": msg, "message": msg})
+                        return
+                    try:
+                        catalog = ai_accounts.model_catalog(cfg_now)
+                    except Exception:
+                        catalog = {}
+                    self._json(200, {"ok": True, "provider": result.get("provider"), "model": result.get("model"),
+                                      "message": result.get("message"), "catalog": catalog})
+                    return
+                if url.path == "/api/ai/login":
+                    from . import ai_accounts
+                    provider = str(body.get("provider") or "").strip().lower()
+                    result = ai_accounts.start_login(provider)
+                    msg = result.get("message") or ""
+                    if not result.get("ok"):
+                        self._json(400, {"ok": False, "error": msg, "message": msg})
+                        return
+                    self._json(200, {"ok": True, "message": msg})
+                    return
+                if url.path == "/api/ai/key":
+                    from . import ai_accounts
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    cfg_now = getattr(app_obj, "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready.", "message": "Clicker config is not ready."})
+                        return
+                    result = ai_accounts.save_gemini_key(cfg_now, body.get("api_key", ""))
+                    msg = result.get("message") or ""
+                    if not result.get("ok"):
+                        self._json(400, {"ok": False, "error": msg, "message": msg})
+                        return
+                    self._json(200, {"ok": True, "message": msg})
                     return
                 if url.path == "/api/jarvis/settings":
                     from . import modes as modes_mod

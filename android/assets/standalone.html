@@ -182,6 +182,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     <button id="keyLink" style="display:none">Open key page</button>
   </div>
   <p class="small">Your key stays on this phone. Clicker Free needs no key and works when the free online service is not busy. Freebuff AI and Clicker Free are plain chat here. Phone actions still work without any AI key.</p>
+  <p class="small">To sign in to your ChatGPT or Google Gemini account, connect this phone to your PC (Connect PC) and use AI model in Jarvis, or AI Accounts in Clicker Settings on your PC. Both sign-ins stay saved on the PC, and you can switch between their models for phone and PC there. On this phone alone, use an API key below.</p>
 </div>
 
 <div class="panel" id="appsPanel">
@@ -226,13 +227,13 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     freebuff: {label:'Freebuff AI (free API key)', base:'https://api.freebuff.page/v1', model:'deepseek/deepseek-v4-flash-fast', needsKey:true,
       keyUrl:'https://freebuff.com/account/api', hint:'Free API key from Freebuff. Freebuff is plain chat on the phone. Get a key at freebuff.com/account/api.'},
     openai: {label:'ChatGPT / OpenAI (paid API key)', base:'https://api.openai.com/v1', model:'gpt-4.1-mini', needsKey:true,
-      keyUrl:'https://platform.openai.com/api-keys', hint:'Paid API key from OpenAI. ChatGPT plans do not include API credit. Get a key at platform.openai.com/api-keys.'},
+      keyUrl:'https://platform.openai.com/api-keys', hint:'Paid API key from OpenAI. ChatGPT plans do not include API credit. Get a key at platform.openai.com/api-keys. To use your ChatGPT account sign-in, connect to your PC and pick a ChatGPT model in Jarvis > AI model.'},
     anthropic: {label:'Claude / Anthropic (paid API key)', base:'https://api.anthropic.com/v1/', model:'claude-sonnet-5-5', needsKey:true,
       keyUrl:'https://platform.claude.com/settings/keys', hint:'Paid API key from Anthropic. Claude plans do not include API credit. Get a key at platform.claude.com/settings/keys.'},
     deepseek: {label:'DeepSeek (paid API key)', base:'https://api.deepseek.com/v1', model:'deepseek-flash', needsKey:true,
       keyUrl:'https://platform.deepseek.com/api_keys', hint:'Paid API key from DeepSeek. Get a key at platform.deepseek.com/api_keys.'},
     gemini: {label:'Google Gemini (free API key)', base:'https://generativelanguage.googleapis.com/v1beta/openai/', model:'gemini-3.8-flash', needsKey:true,
-      keyUrl:'https://aistudio.google.com/apikey', hint:'Free API key from Google AI Studio. Get a key at aistudio.google.com/apikey.'},
+      keyUrl:'https://aistudio.google.com/apikey', hint:'Free API key from Google AI Studio. Get a key at aistudio.google.com/apikey. To use your Google account sign-in, connect to your PC and pick a Gemini model in Jarvis > AI model.'},
     openrouter: {label:'OpenRouter (free key)', base:'https://openrouter.ai/api/v1', model:'qwen/qwen2.5-vl-72b-instruct:free', needsKey:true,
       keyUrl:'https://openrouter.ai/keys', hint:'Free models with an OpenRouter API key. Get a key at openrouter.ai/keys.'},
     custom: {label:'Any AI (OpenAI-compatible API)', base:'', model:'', needsKey:false,

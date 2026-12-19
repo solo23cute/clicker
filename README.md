@@ -12,7 +12,9 @@ Skydive's ideas. Every Clicker feature is free with no subscription, no paywall
 and no paid tier. Clicker works with no key by default: **Clicker Free** gives
 free online chat with no key, and **Ollama on this PC** gives unlimited free
 chat and PC tools with no key and no internet. The free online service allows
-about one reply every 45 seconds when busy. You can also pick **Freebuff AI**
+about one reply every 45 seconds when busy. You can also sign in to a
+**ChatGPT account** through Codex or a **Google Gemini account** through the
+official Antigravity CLI with **AI Accounts**, or pick **Freebuff AI**
 (free key, plain chat), **ChatGPT / OpenAI** (paid key), **Claude / Anthropic**
 (paid key), **DeepSeek** (paid key), **Google Gemini** (free key, vision and
 voice input), **OpenRouter**, or **Any AI** (any OpenAI-compatible API address,
@@ -44,6 +46,13 @@ images, 3D, games and voices need no key.
   `python make_downloads.py`.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
+
+## Clicker 3.5.7: ChatGPT and Google Gemini account sign-in with model switching
+
+- **Sign in to both accounts and switch without signing out.** Clicker Settings now has an **AI Accounts** button (also Jarvis > AI Accounts & models, and phone Jarvis > AI model). **Sign in with ChatGPT** opens the official Codex CLI browser login; **Sign in with Google** opens the official Google Antigravity CLI (`agy`) browser login, or Gemini CLI if that is installed. The Google Gemini API key option is still there as a backup. Both sign-ins stay saved when you switch between them, and each provider keeps its own saved key, address and model.
+- **Good models picked for phone and PC.** The panel reads models from the signed-in Codex and Antigravity accounts, marks a fast, good pick for the phone and a stronger pick for the PC, and has **Use phone pick** and **Use PC pick** buttons. On the phone page, Jarvis > AI model lets you switch the same ChatGPT or Gemini models for your PC and phone together. Switching updates both; it is not two separate settings. On this PC, the current picks were `gpt-6-luna` for ChatGPT and `gemini-helium-low` (phone) / `gemini-helium-high` (PC) for Gemini.
+- **Tested here:** ChatGPT chat through Codex sign-in, Google Gemini chat through Antigravity CLI sign-in, switching ChatGPT to Gemini and back while keeping the previous provider's key, and both fake-CLI and phone-UI checks in `selfcheck.py`. The ChatGPT and Gemini account options are plain chat only (no screen tools); simple local PC actions still run locally. The Android app alone cannot use the PC's account sign-ins; connect it to the PC phone page, or use an API key on the phone alone.
+- **Builds:** `Clicker.apk` (version 3.5.7, versionCode 15) and `Clicker.exe` are rebuilt for this release.
 
 ## Clicker 3.5.6: Background mode fixes for real Windows apps
 

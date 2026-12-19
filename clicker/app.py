@@ -13,7 +13,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import agent, ai, autonomy, automation, localcmd, memory, modes, realtime as realtime_mod, theme, tutorial, workflows
+from . import agent, ai, ai_accounts, autonomy, automation, localcmd, memory, modes, realtime as realtime_mod, theme, tutorial, workflows
 from .bridge import LocalBridge
 from .config import (
     AVATAR_SHAPES,
@@ -446,6 +446,191 @@ class InputBar:
         self.focus_entry()
 
 
+class AccountsWindow:
+    """Sign in to ChatGPT and Gemini accounts and switch models for PC and phone."""
+
+    def __init__(self, app):
+        self.app = app
+        self.win = tk.Toplevel(app.root)
+        self.win.title("Clicker AI Accounts and Models")
+        self.win.configure(bg=BG)
+        self.win.attributes("-topmost", True)
+        self.win.geometry("640x690")
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        tk.Label(self.win, text="AI Accounts and Models", bg=BG, fg=TEXT,
+                 font=("Segoe UI", -20, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
+        tk.Label(self.win, text="Sign in to ChatGPT with Codex and to Google Gemini with the official Antigravity CLI (agy) or a Google AI Studio key. "
+                                "Both sign-ins stay saved when you switch. The model you pick works on your PC and on the phone page.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=600, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
+        self.current_label = tk.Label(self.win, text="", bg=BG, fg="#fde68a", font=("Segoe UI", -11, "bold"),
+                                      wraplength=600, justify="left")
+        self.current_label.pack(anchor="w", padx=16, pady=(0, 6))
+        self.body = tk.Frame(self.win, bg=BG)
+        self.body.pack(fill="both", expand=True, padx=16, pady=2)
+        self.msg = tk.Label(self.win, text="", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10),
+                            wraplength=600, justify="left")
+        self.msg.pack(anchor="w", padx=16, pady=(4, 2))
+        row = tk.Frame(self.win, bg=BG)
+        row.pack(fill="x", padx=16, pady=(4, 10))
+        self._button(row, "Refresh accounts", self.refresh).pack(side="left")
+        self._button(row, "Close", self.close, accent=True).pack(side="right")
+        self.sections = {}
+        self.refresh()
+        try:
+            self.win.focus_force()
+        except Exception:
+            pass
+
+    def _button(self, parent, text, command, accent=False):
+        return tk.Button(parent, text=text, command=command, bg="#0e7490" if accent else PANEL, fg=TEXT,
+                         activebackground="#22d3ee", activeforeground=BG, relief="flat", bd=0,
+                         font=("Segoe UI", -10, "bold" if accent else "normal"), padx=10, pady=5,
+                         cursor="hand2", highlightthickness=0)
+
+    def _model_menu(self, parent, var, models):
+        labels = []
+        for m in models or []:
+            labels.append("%s (%s)" % (m.get("label") or m.get("id"), m.get("id")))
+        if not labels:
+            labels = ["No models yet"]
+        menu = tk.OptionMenu(parent, var, *labels)
+        menu.config(bg=PANEL, fg=TEXT, activebackground="#22d3ee", activeforeground=BG, relief="flat", bd=0,
+                    highlightthickness=0, font=("Segoe UI", -10))
+        try:
+            menu["menu"].config(bg=PANEL, fg=TEXT, activebackground="#22d3ee", activeforeground=BG,
+                                font=("Segoe UI", -10))
+        except Exception:
+            pass
+        return menu
+
+    @staticmethod
+    def _model_id(var_value, models):
+        value = str(var_value or "")
+        if value.endswith(")") and " (" in value:
+            return value.rsplit(" (", 1)[1].rstrip(")")
+        for m in models or []:
+            if value in (m.get("label"), m.get("id")):
+                return m.get("id")
+        return ""
+
+    def refresh(self):
+        for child in self.body.winfo_children():
+            child.destroy()
+        self.sections = {}
+        cat = ai_accounts.model_catalog(self.app.cfg)
+        cur = cat.get("current", {})
+        self.current_label.config(text="Now using on PC and phone: %s — %s" % (cur.get("label") or cur.get("provider") or "free", cur.get("model") or "default"))
+        for acc in cat.get("accounts", []):
+            provider = acc.get("provider")
+            box = tk.Frame(self.body, bg=PANEL, highlightthickness=1, highlightbackground="#12324d")
+            box.pack(fill="x", pady=4)
+            top = tk.Frame(box, bg=PANEL)
+            top.pack(fill="x", padx=10, pady=(8, 2))
+            tk.Label(top, text=acc.get("name") or provider, bg=PANEL, fg=TEXT,
+                     font=("Segoe UI", -12, "bold")).pack(side="left")
+            state = "Connected" if acc.get("connected") else "Not connected"
+            tk.Label(top, text=state, bg=PANEL, fg="#86efac" if acc.get("connected") else "#fca5a5",
+                     font=("Segoe UI", -10, "bold")).pack(side="right")
+            status = tk.Label(box, text=acc.get("status", "") + " " + acc.get("help", ""), bg=PANEL, fg="#9fd8ea",
+                              font=("Segoe UI", -9), wraplength=580, justify="left")
+            status.pack(anchor="w", padx=10, pady=(0, 3))
+            models = acc.get("models") or []
+            var = tk.StringVar()
+            chosen = (self.sections.get(provider) or {}).get("var")
+            entries = []
+            if models:
+                rec_pc = acc.get("pc_model") or ""
+                rec_phone = acc.get("phone_model") or ""
+                choose = ""
+                if cur.get("provider") == provider and cur.get("model"):
+                    choose = str(cur.get("model"))
+                elif rec_pc:
+                    choose = rec_pc
+                for m in models:
+                    tags = []
+                    if m["id"] == rec_phone:
+                        tags.append("good for phone")
+                    if m["id"] == rec_pc:
+                        tags.append("good for PC")
+                    entries.append({"id": m["id"], "label": (m.get("label") or m["id"]) + (" - " + ", ".join(tags) if tags else "")})
+                for e in entries:
+                    if e["id"] == choose:
+                        var.set("%s (%s)" % (e["label"], e["id"]))
+                        break
+                else:
+                    var.set("%s (%s)" % (entries[0]["label"], entries[0]["id"]))
+                pick_row = tk.Frame(box, bg=PANEL)
+                pick_row.pack(fill="x", padx=10, pady=(0, 4))
+                tk.Label(pick_row, text="Model", bg=PANEL, fg="#9fd8ea", font=("Segoe UI", -9)).pack(side="left", padx=(0, 4))
+                self._model_menu(pick_row, var, entries).pack(side="left", fill="x", expand=True)
+                btn_row = tk.Frame(box, bg=PANEL)
+                btn_row.pack(fill="x", padx=10, pady=(0, 4))
+                self._button(btn_row, "Use selected", lambda p=provider, v=var, ms=models: self.apply(p, self._model_id(v.get(), [{"id": e["id"]} for e in ms]), "pc")).pack(side="left")
+                if rec_phone:
+                    self._button(btn_row, "Use phone pick: %s" % rec_phone, lambda p=provider, m=rec_phone: self.apply(p, m, "phone")).pack(side="left", padx=(6, 0))
+                if rec_pc:
+                    self._button(btn_row, "Use PC pick: %s" % rec_pc, lambda p=provider, m=rec_pc: self.apply(p, m, "pc")).pack(side="left", padx=(6, 0))
+            else:
+                tk.Label(box, text="No models yet. Connect this account first.", bg=PANEL, fg="#fca5a5",
+                         font=("Segoe UI", -9)).pack(anchor="w", padx=10, pady=(0, 4))
+            act = tk.Frame(box, bg=PANEL)
+            act.pack(fill="x", padx=10, pady=(0, 8))
+            if provider == "chatgpt":
+                self._button(act, "Sign in with ChatGPT", lambda: self.login("chatgpt")).pack(side="left")
+            elif provider == "gemini_cli":
+                self._button(act, "Sign in with Google", lambda: self.login("gemini_cli")).pack(side="left")
+                self._button(act, "Check accounts", self.refresh).pack(side="left", padx=(6, 0))
+            elif provider == "gemini":
+                key_var = tk.StringVar(value=str(ai_accounts._profile(self.app.cfg, "gemini").get("api_key") or ""))
+                ent = tk.Entry(act, textvariable=key_var, show="\u2022", bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                               relief="flat", font=("Segoe UI", -10), width=28)
+                ent.pack(side="left", ipady=3)
+                self._button(act, "Save Gemini key", lambda v=key_var: self.save_key(v.get())).pack(side="left", padx=(6, 0))
+            self.sections[provider] = {"var": var}
+        self.msg.config(text="")
+
+    def login(self, provider):
+        result = ai_accounts.start_login(provider)
+        self.msg.config(text=result.get("message", ""))
+
+    def save_key(self, key):
+        result = ai_accounts.save_gemini_key(self.app.cfg, key)
+        self.msg.config(text=result.get("message", ""))
+        if result.get("ok"):
+            problem = self.app.apply_config(self.app.cfg)
+            if problem:
+                self.msg.config(text=str(problem))
+            self.refresh()
+
+    def apply(self, provider, model, surface="pc"):
+        result = ai_accounts.switch_model(self.app.cfg, provider, model, surface=surface)
+        if not result.get("ok"):
+            self.msg.config(text=result.get("message", "Could not switch the model."))
+            return
+        problem = self.app.apply_config(self.app.cfg)
+        if problem:
+            self.msg.config(text=str(problem))
+            return
+        self.msg.config(text=result.get("message", "Saved."))
+        try:
+            sw = getattr(self.app, "settings_win", None)
+            if sw is not None and hasattr(sw, "refresh_provider_fields"):
+                sw.refresh_provider_fields()
+            jw = getattr(self.app, "jarvis_win", None)
+            if jw is not None and hasattr(jw, "_load_settings_vars"):
+                jw._load_settings_vars()
+        except Exception:
+            pass
+        self.refresh()
+        self.msg.config(text=result.get("message", "Saved."))
+
+    def close(self):
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
+
+
 class SettingsWindow:
     """Edit provider, key, model, hotkeys, safety switches and the pet."""
 
@@ -467,9 +652,9 @@ class SettingsWindow:
         tk.Label(
             self.win,
             text="Clicker works with no key by default: Clicker Free gives free online chat, and Ollama on this PC "
-                 "is free and unlimited for chat and PC tools. You can also pick Freebuff AI, ChatGPT / OpenAI, "
-                 "Claude / Anthropic, DeepSeek, Google Gemini, OpenRouter, or Any AI (OpenAI-compatible) and paste your own key. "
-                 "Images, voices, games and projects need no key.",
+                 "is free and unlimited for chat and PC tools. You can also sign in to a ChatGPT account or a Google Gemini account with the AI Accounts button, "
+                 "or pick Freebuff AI, ChatGPT / OpenAI, Claude / Anthropic, DeepSeek, Google Gemini, OpenRouter, "
+                 "or Any AI (OpenAI-compatible) and paste your own key. Images, voices, games and projects need no key.",
             bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=580, justify="left",
         ).pack(anchor="w", padx=16, pady=(0, 4))
         if note:
@@ -657,6 +842,10 @@ class SettingsWindow:
                   activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
                   bd=0, font=("Segoe UI", -12), padx=14, pady=7, cursor="hand2",
                   highlightthickness=0).pack(side="left")
+        tk.Button(buttons, text="AI Accounts", command=self.open_accounts, bg="#0e7490", fg=TEXT,
+                  activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
+                  bd=0, font=("Segoe UI", -12, "bold"), padx=14, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="left", padx=(8, 0))
         tk.Button(buttons, text="Save", command=self.save, bg="#0e7490", fg=TEXT,
                   activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
                   bd=0, font=("Segoe UI", -13, "bold"), padx=18, pady=7, cursor="hand2",
@@ -724,18 +913,44 @@ class SettingsWindow:
         self.new_voice_var.set("")
         self.error("")
 
+    def open_accounts(self):
+        AccountsWindow(self.app)
+
+    def refresh_provider_fields(self):
+        cfg = self.app.cfg
+        self.provider_var.set(self.key_to_label.get(cfg.get("provider"), PROVIDERS["free"]["label"]))
+        self.key_var.set(cfg.get("api_key", ""))
+        self.url_var.set(cfg.get("base_url", ""))
+        self.model_var.set(cfg.get("model", ""))
+        self.provider_changed()
+        self.error("")
+
     def provider_changed(self, _label=None):
         key = self.label_to_key.get(self.provider_var.get(), "free")
         info = PROVIDERS[key]
-        self.url_var.set(info["base_url"])
-        self.model_var.set(info["model"])
+        cfg = self.app.cfg
+        saved = ai_accounts._profile(cfg, key) if key in ("chatgpt", "gemini_cli", "gemini") else {}
+        self.url_var.set(saved.get("base_url") or info["base_url"] if key not in ("chatgpt", "gemini_cli") else "")
+        self.model_var.set(saved.get("model") or info["model"])
+        if key in ("chatgpt", "gemini_cli"):
+            self.key_var.set("")
+        elif saved.get("api_key"):
+            self.key_var.set(saved.get("api_key"))
+        elif str(cfg.get("provider") or "") != key:
+            self.key_var.set("")
         if info["needs_key"]:
             hint = info.get("key_hint") or "Get a key"
             note = (" " + info["note"]) if info.get("note") else ""
             self.hint.config(text="%s: %s%s" % (hint, info["key_url"], note))
             self.key_link.pack(side="left")
         else:
-            if key == "free":
+            if key == "chatgpt":
+                self.hint.config(text="Use your ChatGPT account through Codex CLI. Press AI Accounts to sign in with ChatGPT, "
+                                       "check the account, and pick a good model for your PC or phone. No API key is needed.")
+            elif key == "gemini_cli":
+                self.hint.config(text="Use your Google account through the official Antigravity CLI (agy) or Gemini CLI. Press AI Accounts to sign in with Google, "
+                                       "check the account, and pick a good model for your PC or phone. No API key is needed.")
+            elif key == "free":
                 self.hint.config(text="No key is needed. Clicker Free uses a free online AI service (about one reply every 45 seconds when busy). "
                                        "For unlimited free chats with PC tools, pick Ollama on this PC. Voice input needs Gemini.")
             elif key == "ollama_uncensored":
@@ -748,6 +963,8 @@ class SettingsWindow:
                                        "and model name, plus a key if the service needs one. PC tools work only if that model supports them.")
             else:
                 self.hint.config(text="No key is needed. Start Ollama first, then ask. Voice input needs Gemini.")
+            self.key_link.pack_forget()
+        if key in ("gemini_cli", "chatgpt"):
             self.key_link.pack_forget()
 
     def open_key_page(self):
@@ -769,10 +986,12 @@ class SettingsWindow:
             return
         chosen_accent = own_color or theme.PALETTE_LABELS.get(self.accent_var.get(), theme.DEFAULT)
         chosen_voice = voice_key_for_label(cfg, self.voice_var.get())
+        ai_accounts.remember_profile(cfg, cfg.get("provider"), api_key=cfg.get("api_key", ""),
+                                     base_url=cfg.get("base_url", ""), model=cfg.get("model", ""))
         cfg.update({
             "provider": key,
-            "api_key": self.key_var.get().strip(),
-            "base_url": self.url_var.get().strip(),
+            "api_key": "" if key in ("chatgpt", "gemini_cli") else self.key_var.get().strip(),
+            "base_url": "" if key in ("chatgpt", "gemini_cli") else self.url_var.get().strip(),
             "model": self.model_var.get().strip(),
             "hotkey": (self.hotkey_var.get().strip().lower() or "ctrl+alt+space"),
             "voice_hotkey": self.voice_hotkey_var.get().strip().lower(),
@@ -800,12 +1019,14 @@ class SettingsWindow:
         if cfg["base_dir"] and os.path.isfile(cfg["base_dir"]):
             self.error("The Clicker folder path is a file. Pick a folder instead.")
             return
-        if not cfg["base_url"]:
+        if not cfg["base_url"] and key not in ("chatgpt", "gemini_cli"):
             self.error("Add the API address.")
             return
         if not cfg["model"]:
             self.error("Add a model name.")
             return
+        ai_accounts.remember_profile(cfg, key, api_key=cfg.get("api_key", ""),
+                                     base_url=cfg.get("base_url", ""), model=cfg.get("model", ""))
         if info["needs_key"] and not cfg["api_key"]:
             self.error(info.get("key_error") or "Paste your API key first.")
             return

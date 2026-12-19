@@ -23,6 +23,26 @@ PROVIDERS = {
         "note": "Freebuff AI is OpenAI-compatible and chats fast in text. Simple PC actions like playing games, opening apps, screenshots and music still run right away on the PC. For full PC tools, screen vision and voice input, use Ollama on this PC or Google Gemini.",
         "plain_chat": True,
     },
+    "chatgpt": {
+        "label": "ChatGPT account (Codex sign-in)",
+        "base_url": "",
+        "model": "gpt-6-luna",
+        "needs_key": False,
+        "key_url": "https://chatgpt.com/",
+        "key_hint": "Sign in with your ChatGPT account through the official Codex CLI. No API key needed.",
+        "note": "Uses the Codex CLI sign-in already on this PC. Counts toward your ChatGPT plan. Plain chat only; simple PC actions still run locally.",
+        "plain_chat": True,
+    },
+    "gemini_cli": {
+        "label": "Google Gemini account (Google sign-in)",
+        "base_url": "",
+        "model": "auto",
+        "needs_key": False,
+        "key_url": "https://antigravity.google/docs/cli",
+        "key_hint": "Sign in with your Google account through the official Antigravity CLI (agy) or Gemini CLI. No API key needed.",
+        "note": "Uses Google sign-in through the official Antigravity CLI (agy), or Gemini CLI when that is installed. Plain chat only; simple PC actions still run locally.",
+        "plain_chat": True,
+    },
     "openai": {
         "label": "ChatGPT / OpenAI (paid API key)",
         "base_url": "https://api.openai.com/v1",
@@ -153,6 +173,7 @@ def default_config(provider="free"):
     provider = provider if provider in PROVIDERS else "free"
     return {
         "provider": provider,
+        "provider_profiles": {},
         "api_key": "",
         "base_url": preset["base_url"],
         "model": preset["model"],
