@@ -45,7 +45,11 @@ images, 3D, games and voices need no key.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
 
-Clicker 3.5.0 adds original equivalents of the main features from OpenAI Skydive, HeyClicky (Pro and Max) and the open-source Freefall project. Clicker is independent and does not copy code, logos or cloud services from them.
+Clicker 3.5.1 adds original equivalents of the main features from OpenAI Skydive, HeyClicky (Pro and Max) and the open-source Freefall project. Clicker is independent and does not copy code, logos or cloud services from them.
+
+- **Jarvis screen on Windows and on your phone.** Open the Jarvis screen from the Clicker tray icon, the PC panel or your phone page. You see a big Jarvis orb that shows when Jarvis is ready, listening, thinking, working or speaking. Type or talk to Jarvis in the same screen. The screen loads your recent chat history. Buttons open Settings, named Agents, Suggestions, Phone link and Stop. On the phone, tap the big Jarvis button for the same screen with chat, Talk, Call Jarvis, Settings, Agents and Suggestions.
+- **Settings on one page.** Clicker Settings has controls for Action mode (Drive, Guide, Dry-run, Background), Action speed (Deliberate, Balanced, Fast) and the safety gate (Ask before risky actions). Save applies them at once. On the phone, open Jarvis > Settings for the same three controls.
+- **Agents and Suggestions in the PC panel and on the phone.** The PC panel has Agents and Suggestions tabs. Make, ask, remember for and open the folder of each named agent without typing commands. For suggestions, click Do it, Adjust, Dismiss, Refresh or Reset. The phone Jarvis screen has the same Agents and Suggestions buttons.
 
 - **Action modes (Freefall-style).** Switch with the `computer_mode` tool or quick commands `guide mode`, `dry run`, `background mode`, `drive mode`.
   - **Drive:** normal Clicker mouse and keyboard control.

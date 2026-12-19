@@ -117,12 +117,18 @@ def generate(store=None, cfg=None, now=None, use_cache=False):
     data = _load()
     dismissed = set(data.get("dismissed") or [])
     accepted = set(data.get("accepted") or [])
+    adjusted = data.get("adjusted") or {}
     seen = set()
     out = []
     for item in items:
         if item["id"] in dismissed or item["id"] in seen:
             continue
         seen.add(item["id"])
+        change = str(adjusted.get(item["id"]) or "").strip()
+        if change:
+            item["prompt"] = item["prompt"] + " Change: " + change[:300]
+            item["description"] = change[:160]
+            item["adjusted"] = True
         item["accepted"] = item["id"] in accepted
         out.append(item)
         if len(out) >= 6:
@@ -185,6 +191,9 @@ def adjust(sid, change):
         return None
     change = " ".join(str(change or "").split())
     if change:
+        data = _load()
+        data.setdefault("adjusted", {})[item["id"]] = change[:300]
+        _save(data)
         item["prompt"] = item["prompt"] + " Change: " + change[:300]
         item["description"] = change[:160]
         item["adjusted"] = True
@@ -220,6 +229,7 @@ def execute_suggestions(args, cfg=None, hooks=None):
         data = _load()
         data["dismissed"] = []
         data["accepted"] = []
+        data["adjusted"] = {}
         _save(data)
-        return "Reset all dismissed and accepted suggestions."
+        return "Reset all dismissed, accepted and adjusted suggestions."
     return "Unknown suggestions action. Use list, do, dismiss, adjust or reset."

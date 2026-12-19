@@ -25,6 +25,7 @@ from .config import (
     save_config,
 )
 from .hotkey import HotkeyThread, parse_hotkey
+from .jarvis import JarvisWindow
 from . import overlay as overlay_mod
 from .overlay import LiveBar, Overlay
 from . import panel as panel_mod
@@ -507,6 +508,13 @@ class SettingsWindow:
         self.commands_var = tk.BooleanVar(value=bool(cfg.get("allow_commands", True)))
         self.ask_cmd_var = tk.BooleanVar(value=bool(cfg.get("ask_commands", True)))
         self.pet_var = tk.BooleanVar(value=bool(cfg.get("show_pet", True)))
+        self.mode_labels = {modes.MODE_LABELS[key].split(" (")[0]: key for key in modes.MODES}
+        self.speed_labels = {modes.SPEED_LABELS[key].split(" (")[0]: key for key in modes.SPEEDS}
+        self.action_mode_var = tk.StringVar(value=next(label for label, key in self.mode_labels.items()
+                                                       if key == modes.current_mode(cfg)))
+        self.action_speed_var = tk.StringVar(value=next(label for label, key in self.speed_labels.items()
+                                                        if key == modes.current_speed(cfg)))
+        self.safety_gate_var = tk.BooleanVar(value=bool(cfg.get("safety_gate", True)))
 
         row = 0
         self._label(form, "Provider", row)
@@ -593,6 +601,21 @@ class SettingsWindow:
                   activebackground="#22d3ee", activeforeground=BG, relief="flat", bd=0,
                   font=("Segoe UI", -10, "bold"), padx=8, pady=3, cursor="hand2").pack(side="left", padx=(6, 0))
         row += 1
+        self._label(form, "Mode / speed", row)
+        mf = tk.Frame(form, bg=BG)
+        mf.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
+        mode_menu = tk.OptionMenu(mf, self.action_mode_var, *self.mode_labels.keys())
+        self._style(mode_menu, bg=PANEL)
+        mode_menu.config(width=9, font=("Segoe UI", -10))
+        mode_menu.pack(side="left")
+        speed_menu = tk.OptionMenu(mf, self.action_speed_var, *self.speed_labels.keys())
+        self._style(speed_menu, bg=PANEL)
+        speed_menu.config(width=10, font=("Segoe UI", -10))
+        speed_menu.pack(side="left", padx=(6, 0))
+        tk.Checkbutton(mf, text="Ask before risky actions", variable=self.safety_gate_var, bg=BG, fg=TEXT,
+                       selectcolor=PANEL, activebackground=BG, activeforeground=TEXT,
+                       font=("Segoe UI", -10), anchor="w", highlightthickness=0).pack(side="left", padx=(8, 0))
+        row += 1
 
         checks = [
             ("Read answers out loud", self.speak_var),
@@ -611,9 +634,11 @@ class SettingsWindow:
                            anchor="w", highlightthickness=0).grid(row=row, column=1, sticky="w", pady=1, padx=6)
             row += 1
         self._label(form, "", row)
-        tk.Label(form, text="Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters. "
-                            "For a free local model pick the Ollama abliterated choice: it supports screen vision and PC tools. "
-                            "Voice input still needs Gemini. The app keeps its hard limits on serious harm.",
+        tk.Label(form, text="Drive acts with the real mouse and keyboard. Guide explains and points only. Dry-run plans and never acts. "
+                            "Background tries Windows accessibility clicks and text without moving the pointer. "
+                            "Safety gate asks before sending mail, deleting files, running commands, opening payment pages or typing credentials. "
+                            "Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters. "
+                            "The app keeps its hard limits on serious harm.",
                  bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
                  anchor="w").grid(row=row, column=1, sticky="w", padx=6, pady=2)
         row += 1
@@ -761,6 +786,9 @@ class SettingsWindow:
             "allow_commands": bool(self.commands_var.get()),
             "ask_commands": bool(self.ask_cmd_var.get()),
             "show_pet": bool(self.pet_var.get()),
+            "action_mode": self.mode_labels.get(self.action_mode_var.get(), "drive"),
+            "action_speed": self.speed_labels.get(self.action_speed_var.get(), "balanced"),
+            "safety_gate": bool(self.safety_gate_var.get()),
             "avatar": (self.avatar_var.get().strip().lower() if self.avatar_var.get().strip().lower() in AVATAR_SHAPES else "orb"),
             "base_dir": os.path.expanduser(self.base_dir_var.get().strip()),
         })
@@ -1113,6 +1141,7 @@ class ClickerApp:
         self.hotkey_thread = None
         self.settings_win = None
         self.panel_win = None
+        self.jarvis_win = None
         self.tray_icon = None
         self.bridge = None
         self.phone = None
@@ -1391,6 +1420,12 @@ class ClickerApp:
         overlay_mod.apply_theme(pal)
         panel_mod.apply_theme(pal)
         self.bar.apply_theme(pal)
+        if getattr(self, "jarvis_win", None) is not None:
+            try:
+                self.jarvis_win.apply_theme(pal)
+                self.jarvis_win.persona_label.config(text=persona_name(cfg))
+            except Exception:
+                pass
         if self.panel_win is not None:
             try:
                 self.panel_win.close()
@@ -1595,11 +1630,35 @@ class ClickerApp:
         """Copy the phone link and code, and show them in a window (useful when Clicker.exe has no console)."""
         return self.show_phone_link(copy=True)
 
-    def open_panel(self):
+    def open_panel(self, tab=None):
         if self.panel_win is not None:
             self.panel_win.lift()
+            if tab:
+                self.panel_win.show_tab(tab)
+                self.panel_win.refresh()
             return
         self.panel_win = PanelWindow(self)
+        if tab:
+            self.panel_win.show_tab(tab)
+            self.panel_win.refresh()
+
+    def open_jarvis(self):
+        if getattr(self, "jarvis_win", None) is not None:
+            self.jarvis_win.lift()
+            return
+        self.jarvis_win = JarvisWindow(self)
+
+    def jarvis_ask(self, text):
+        """Ask from the Jarvis screen without showing the small ask bar."""
+        text = (text or "").strip()
+        if not text:
+            return
+        if self.busy:
+            if getattr(self, "jarvis_win", None) is not None:
+                self.jarvis_win.show_status("Still working on the last task. Press Stop first or wait.")
+            return
+        self.closed_by_user = False
+        self.start_task(text, prompt_bar=False, kind="ask")
 
     def open_bar(self):
         self.bar.show()
@@ -1848,6 +1907,8 @@ class ClickerApp:
             self.bar.set_status(text)
         if self.busy:
             self.livebar.show(text)
+        if getattr(self, "jarvis_win", None) is not None:
+            self.jarvis_win.show_status(text)
 
     def show_marks(self, marks):
         self.overlay.show_marks(marks)
@@ -1868,12 +1929,16 @@ class ClickerApp:
         except Exception:
             local = None
         if local:
+            if getattr(self, "jarvis_win", None) is not None:
+                self.jarvis_win.add_user(question)
             self._finish_local(question, local)
             return
         self.start_task(question, prompt_bar=True, kind="ask")
 
     def _finish_local(self, question, text):
         _record_turn(self, question, text, "local")
+        if getattr(self, "jarvis_win", None) is not None:
+            self.jarvis_win.show_reply(text)
         self.overlay.show(text, [])
         self.bar.set_busy(False)
         self.bar.clear_text()
@@ -1909,6 +1974,10 @@ class ClickerApp:
         self.pause_event.clear()
         self.overlay.clear_marks()
         self.livebar.show("Thinking\u2026")
+        if kind == "ask" and self.jarvis_win is not None:
+            self.jarvis_win.add_user(question)
+            self.jarvis_win.set_busy(True)
+            self.jarvis_win.show_status("Thinking...")
         history = list(self.history)
         cfg = dict(self.cfg)
         hooks = _Hooks(self)
@@ -1934,6 +2003,9 @@ class ClickerApp:
                 self.bar.stop_hands_free()
             self.set_pet("idle")
             self.speaker.stop()
+            if getattr(self, "jarvis_win", None) is not None:
+                self.jarvis_win.set_busy(False)
+                self.jarvis_win.show_status("Stopped.")
             self._notify_remote("Stopped.")
             if routine_id:
                 try:
@@ -1960,6 +2032,8 @@ class ClickerApp:
             workflow_state, raw = workflows.parse_result(raw)
         text, points = split_response(raw)
         _record_turn(self, question, text, kind, routine_id)
+        if getattr(self, "jarvis_win", None) is not None and kind in ("ask", "mission", "workflow"):
+            self.jarvis_win.show_reply(text)
         self.overlay.show(text, points)
         if not self.closed_by_user and (self.restore_bar or self.bar.visible):
             self.bar.show()
@@ -1987,6 +2061,8 @@ class ClickerApp:
         self.pause_event.clear()
         self.livebar.hide()
         self.set_pet("idle")
+        if getattr(self, "jarvis_win", None) is not None:
+            self.jarvis_win.show_error(message)
         self._notify_remote("Problem: " + message)
         if routine_id:
             try:

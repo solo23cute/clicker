@@ -1287,6 +1287,7 @@ def _run_checks():
     test_personal_assistant_features()
     test_jarvis_core()
     test_skydive_heyclicky_freefall()
+    test_jarvis_screen_and_controls()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -2449,7 +2450,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.0"' in manifest)
+          and 'android:versionName="3.5.1"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3718,7 +3719,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.0"' in manifest)
+          and 'android:versionName="3.5.1"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3846,7 +3847,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.0"' in manifest)
+          and 'android:versionName="3.5.1"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4320,7 +4321,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.0"' in manifest and 'android:versionCode="8"' in manifest
+          'android:versionName="3.5.1"' in manifest and 'android:versionCode="9"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4834,6 +4835,123 @@ def test_skydive_heyclicky_freefall():
               str((server_tools[:120], server_call[:180], server_removed))[:260])
     finally:
         memory.reset_store()
+        for key, value in old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_jarvis_screen_and_controls():
+    import shutil
+    from clicker import phone as phone_mod
+
+    app_src = open("clicker/app.py", encoding="utf-8").read()
+    panel_src = open("clicker/panel.py", encoding="utf-8").read()
+    jarvis_src = open("clicker/jarvis.py", encoding="utf-8").read()
+    tray_src = open("clicker/tray.py", encoding="utf-8").read()
+    check("Settings has action mode, action speed and safety gate controls", all(s in app_src for s in (
+        "self.action_mode_var", "self.action_speed_var", "self.safety_gate_var",
+        '"action_mode": self.mode_labels', '"action_speed": self.speed_labels',
+        '"safety_gate": bool(self.safety_gate_var.get())', "Ask before risky actions")))
+    check("Jarvis has its own PC screen with talk view and controls", all(s in jarvis_src for s in (
+        "class JarvisWindow", "def add_user", "def show_reply", "def show_error", "def send", "def talk",
+        "def stop", "def apply_theme", "def _load_history", '"J A R V I S"', "Agents", "Suggestions"))
+          and all(s in app_src for s in ("from .jarvis import JarvisWindow", "self.jarvis_win = None",
+                                           "def open_jarvis", "def jarvis_ask", "JarvisWindow(self)",
+                                           "self.jarvis_win.show_reply", "self.jarvis_win.show_error"))
+          and "Open Jarvis screen" in tray_src)
+    check("PC panel has Agents and Suggestions tabs with buttons", all(s in panel_src for s in (
+        '"Agents", "Suggestions"', "self.agents_page", "self.suggestions_page", "def new_agent_click",
+        "def ask_agent_click", "def remember_agent_click", "def do_suggestion", "def adjust_suggestion",
+        "def dismiss_suggestion", "def reset_suggestions", '"New agent"', '"Do it"')))
+    check("phone Jarvis screen has chat, talk, settings, agents and suggestions", all(s in phone_mod.PHONE_PAGE for s in (
+        'id="jarvisScreen"', 'id="jsOrb"', 'id="jsInput"', 'id="jsTalkBtn"', 'id="jsSettingsBtn"',
+        'id="jsAgentsBtn"', 'id="jsSuggestBtn"', 'id="jaSettingsPanel"', 'id="jaAgentsPanel"',
+        'id="jsSuggestPanel"', '/api/jarvis/settings', '/api/jarvis/agents', '/api/jarvis/suggestions',
+        "function openJarvis", "function renderJarvisAgents", "function renderJarvisSuggestions")))
+
+    folder = tempfile.mkdtemp(prefix="clicker_jarvis_ui_")
+    keys = ("CLICKER_AGENTS", "CLICKER_AGENTS_DIR", "CLICKER_SUGGESTIONS", "CLICKER_CONFIG")
+    old_env = {k: os.environ.get(k) for k in keys}
+    os.environ["CLICKER_AGENTS"] = os.path.join(folder, "agents.json")
+    os.environ["CLICKER_AGENTS_DIR"] = os.path.join(folder, "Agents")
+    os.environ["CLICKER_SUGGESTIONS"] = os.path.join(folder, "suggestions.json")
+    os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+
+    class Stub:
+        def __init__(self):
+            self.cfg = {"action_mode": "drive", "action_speed": "balanced", "safety_gate": True,
+                        "allow_files": True, "allow_control": True, "allow_commands": True}
+            self.busy = False
+            self.started = []
+            self.asks = []
+
+        def post(self, fn):
+            fn()
+
+        def start_task(self, prompt, prompt_bar=True):
+            self.started.append(prompt)
+
+        def remote_ask(self, text, speaker=None):
+            self.asks.append(text)
+            return "Hello from Nova."
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sport = sock.getsockname()[1]
+    sock.close()
+    stub = Stub()
+    ph = phone_mod.PhoneServer(stub, port=sport, code="JARV1", bind="127.0.0.1", https_port=0)
+    ph.start()
+    try:
+        base = "http://127.0.0.1:%d" % sport
+
+        def get_json(path):
+            return json.loads(urllib.request.urlopen(base + path + "?code=JARV1", timeout=10).read().decode("utf-8"))
+
+        def post_json(path, payload):
+            data = dict(payload, code="JARV1")
+            req = urllib.request.Request(base + path, data=json.dumps(data).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                return json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                return json.loads(exc.read().decode("utf-8", "replace"))
+
+        initial = get_json("/api/jarvis")
+        check("phone loads Jarvis settings, agents and suggestions", initial.get("ok") and initial.get("settings", {}).get("action_mode") == "drive"
+              and any(s.get("title") == "Plan my day" for s in initial.get("suggestions", [])), str(initial)[:220])
+        saved = post_json("/api/jarvis/settings", {"action_mode": "guide", "action_speed": "fast", "safety_gate": False})
+        check("phone saves action mode, action speed and safety gate", saved.get("ok") and stub.cfg.get("action_mode") == "guide"
+              and stub.cfg.get("action_speed") == "fast" and stub.cfg.get("safety_gate") is False, str(saved))
+        bad = post_json("/api/jarvis/settings", {"action_speed": "warp"})
+        check("phone rejects a bad action speed", not bad.get("ok") and "deliberate" in bad.get("error", "").lower(), str(bad))
+        made = post_json("/api/jarvis/agents", {"action": "create", "name": "Nova", "role": "Planner", "instructions": "Keep plans short."})
+        listed = get_json("/api/jarvis")
+        remembered = post_json("/api/jarvis/agents", {"action": "remember", "name": "Nova", "text": "Likes simple plans."})
+        asked = post_json("/api/jarvis/agents", {"action": "ask", "name": "Nova", "text": "Say hello."})
+        removed = post_json("/api/jarvis/agents", {"action": "delete", "name": "Nova"})
+        after = get_json("/api/jarvis")
+        check("phone can create, remember, ask and delete a named agent", made.get("ok") and remembered.get("ok")
+              and any(a.get("name") == "Nova" and a.get("role") == "Planner" for a in listed.get("agents", []))
+              and asked.get("ok") and asked.get("reply") == "Hello from Nova."
+              and stub.asks and "named agent Nova" in stub.asks[0]
+              and removed.get("ok") and not after.get("agents"), str((made, listed, asked, removed))[:240])
+        sug = get_json("/api/jarvis").get("suggestions", [])
+        first = sug[0] if sug else {}
+        second = sug[1] if len(sug) > 1 else first
+        adjusted = post_json("/api/jarvis/suggestions", {"action": "adjust", "id": first.get("id", ""), "change": "Keep it short"})
+        done = post_json("/api/jarvis/suggestions", {"action": "do", "id": first.get("id", "")})
+        dismissed = post_json("/api/jarvis/suggestions", {"action": "dismiss", "id": second.get("id", "")})
+        check("phone can adjust, start and dismiss suggestions", adjusted.get("ok") and "Adjusted" in adjusted.get("message", "")
+              and done.get("ok") and "Started suggestion" in done.get("message", "")
+              and stub.started and "Change: Keep it short" in stub.started[0]
+              and dismissed.get("ok") and "Dismissed" in dismissed.get("message", ""),
+              str((adjusted, done, dismissed, stub.started))[:260])
+    finally:
+        ph.stop()
         for key, value in old_env.items():
             if value is None:
                 os.environ.pop(key, None)

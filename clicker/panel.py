@@ -4,7 +4,7 @@ import os
 import tkinter as tk
 from tkinter import messagebox
 
-from . import homekit, memory, streamer, workflows
+from . import agents, homekit, memory, streamer, suggestions, workflows
 from .config import output_dir
 
 BG = "#04121f"
@@ -42,11 +42,13 @@ class PanelWindow:
         self.workflows = []
         self.facts = []
         self.skills = []
+        self.agents = []
+        self.suggestions = []
         self.win = tk.Toplevel(app.root)
         self.win.title("Clicker Panel")
         self.win.configure(bg=BG)
-        self.win.geometry("680x660")
-        self.win.minsize(560, 500)
+        self.win.geometry("760x680")
+        self.win.minsize(640, 520)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
 
         header = tk.Frame(self.win, bg=BG)
@@ -54,6 +56,7 @@ class PanelWindow:
         tk.Label(header, text="C L I C K E R", bg=BG, fg=ACCENT, font=("Segoe UI", -20, "bold")).pack(side="left")
         self._btn(header, "Quit", app.quit_app).pack(side="right", padx=3)
         self._btn(header, "Settings", lambda: app.open_settings()).pack(side="right", padx=3)
+        self._btn(header, "Jarvis", lambda: app.open_jarvis()).pack(side="right", padx=3)
         self._btn(header, "Ask Clicker", app.open_bar).pack(side="right", padx=3)
 
         tk.Frame(self.win, bg=ACCENT, height=2).pack(fill="x", padx=16, pady=(4, 4))
@@ -63,13 +66,13 @@ class PanelWindow:
         tabs = tk.Frame(self.win, bg=BG)
         tabs.pack(fill="x", padx=14, pady=(8, 0))
         self.tab_buttons = {}
-        for name in ("Home", "Reminders", "Workflows", "Memory", "Skills", "Create", "Stream"):
+        for name in ("Home", "Reminders", "Workflows", "Agents", "Suggestions", "Memory", "Skills", "Create", "Stream"):
             button = tk.Button(
                 tabs, text=name, command=lambda n=name: self.show_tab(n), bg=PANEL, fg=TEXT,
                 activebackground="#22d3ee", activeforeground="#ffffff", relief="flat", bd=0,
-                font=("Segoe UI", -12, "bold"), padx=14, pady=6, cursor="hand2", highlightthickness=0,
+                font=("Segoe UI", -11, "bold"), padx=7, pady=6, cursor="hand2", highlightthickness=0,
             )
-            button.pack(side="left", padx=(0, 6))
+            button.pack(side="left", padx=(0, 5))
             self.tab_buttons[name] = button
 
         self.content = tk.Frame(self.win, bg=BG)
@@ -143,6 +146,43 @@ class PanelWindow:
         tk.Label(row3, text='Teach Clicker a workflow: "Remember how to do this: open Notepad, type a note, save it on the Desktop".',
                  bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=430, justify="left").pack(side="left")
         self._btn(row3, "Delete", self.delete_skill).pack(side="right", padx=2)
+
+        # Agents page (HeyClicky Clickys style)
+        self.agents_page = tk.Frame(self.content, bg=BG)
+        tk.Label(self.agents_page, text="Named agents each keep their own instructions, memory, chat history and folder. Pick one and use the buttons below.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=700, justify="left").pack(anchor="w", pady=(0, 6))
+        self.agents_list = tk.Listbox(self.agents_page, bg=PANEL, fg=TEXT, relief="flat",
+                                      font=("Segoe UI", -11), selectbackground="#22d3ee",
+                                      highlightthickness=0, activestyle="none")
+        self.agents_list.pack(fill="both", expand=True)
+        arow = tk.Frame(self.agents_page, bg=BG)
+        arow.pack(fill="x", pady=(8, 0))
+        tk.Label(arow, text="Ask opens the agent. Remember saves a fact. Folder opens its files.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=220, justify="left").pack(side="left")
+        self._btn(arow, "Delete", self.delete_agent_click).pack(side="right", padx=2)
+        self._btn(arow, "Folder", self.open_agent_folder).pack(side="right", padx=2)
+        self._btn(arow, "Recall", self.show_agent_click).pack(side="right", padx=2)
+        self._btn(arow, "Remember", self.remember_agent_click).pack(side="right", padx=2)
+        self._btn(arow, "Ask", self.ask_agent_click).pack(side="right", padx=2)
+        self._btn(arow, "New agent", self.new_agent_click).pack(side="right", padx=2)
+
+        # Suggestions page (HeyClicky proactive suggestions)
+        self.suggestions_page = tk.Frame(self.content, bg=BG)
+        tk.Label(self.suggestions_page, text="Suggestions use today's schedule, reminders, unseen missed calls and recent notes. Pick one and click Do it, Adjust or Dismiss.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=700, justify="left").pack(anchor="w", pady=(0, 6))
+        self.suggestions_list = tk.Listbox(self.suggestions_page, bg=PANEL, fg=TEXT, relief="flat",
+                                           font=("Segoe UI", -11), selectbackground="#22d3ee",
+                                           highlightthickness=0, activestyle="none")
+        self.suggestions_list.pack(fill="both", expand=True)
+        srow2 = tk.Frame(self.suggestions_page, bg=BG)
+        srow2.pack(fill="x", pady=(8, 0))
+        tk.Label(srow2, text="Do it starts the suggestion now. Adjust changes the plan first.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=240, justify="left").pack(side="left")
+        self._btn(srow2, "Dismiss", self.dismiss_suggestion).pack(side="right", padx=2)
+        self._btn(srow2, "Adjust", self.adjust_suggestion).pack(side="right", padx=2)
+        self._btn(srow2, "Do it", self.do_suggestion).pack(side="right", padx=2)
+        self._btn(srow2, "Refresh", self.refresh).pack(side="right", padx=2)
+        self._btn(srow2, "Reset", self.reset_suggestions).pack(side="right", padx=2)
 
         self.create_page = self._build_create_page()
 
@@ -299,10 +339,11 @@ class PanelWindow:
                          highlightthickness=0)
 
     def show_tab(self, name):
-        for page in (self.home_page, self.rem_page, self.wf_page, self.mem_page, self.skills_page,
-                     self.create_page, self.stream_page):
+        for page in (self.home_page, self.rem_page, self.wf_page, self.agents_page, self.suggestions_page,
+                     self.mem_page, self.skills_page, self.create_page, self.stream_page):
             page.pack_forget()
         pages = {"Home": self.home_page, "Reminders": self.rem_page, "Workflows": self.wf_page,
+                 "Agents": self.agents_page, "Suggestions": self.suggestions_page,
                  "Memory": self.mem_page, "Skills": self.skills_page, "Create": self.create_page,
                  "Stream": self.stream_page}
         pages.get(name, self.home_page).pack(fill="both", expand=True)
@@ -388,6 +429,33 @@ class PanelWindow:
             self.skills_list.insert("end", "%s  -  %s" % (skill.get("name", ""), steps[:120]))
         if not self.skills:
             self.skills_list.insert("end", "No skills saved yet.")
+
+        try:
+            self.agents = agents.list_agents()
+        except Exception:
+            self.agents = []
+        self.agents_list.delete(0, "end")
+        for agent in self.agents:
+            role = (" - " + agent.get("role", "")) if agent.get("role") else ""
+            mem_count = len(agent.get("memory") or [])
+            self.agents_list.insert("end", "%s [%s]%s  |  memory %d  |  %s" % (
+                agent.get("name", "Agent"), agent.get("id", ""), role, mem_count,
+                os.path.basename(agent.get("folder", ""))))
+        if not self.agents:
+            self.agents_list.insert("end", "No named agents yet. Click New agent to make one.")
+
+        try:
+            self.suggestions = [item for item in suggestions.generate(cfg=getattr(self.app, "cfg", {}))
+                                if not item.get("accepted")]
+        except Exception:
+            self.suggestions = []
+        self.suggestions_list.delete(0, "end")
+        for item in self.suggestions:
+            self.suggestions_list.insert("end", "%s  [%s]  (%d min)  %s" % (
+                item.get("title", "Suggestion"), item.get("id", ""), int(item.get("minutes", 5) or 5),
+                item.get("description", "")))
+        if not self.suggestions:
+            self.suggestions_list.insert("end", "No suggestions right now. Click Refresh later.")
 
         try:
             stream_text = streamer.panel_text()
@@ -673,6 +741,200 @@ class PanelWindow:
         if not selection or selection[0] >= len(self.skills):
             return
         memory.get_store().delete_skill(self.skills[selection[0]].get("name", ""))
+        self.refresh()
+
+    # --- named agents (HeyClicky Clickys style) ---
+    def _selected_agent(self):
+        selection = self.agents_list.curselection()
+        if not selection or selection[0] >= len(self.agents):
+            messagebox.showinfo("Clicker agent", "Pick an agent in the list first.", parent=self.win)
+            return None
+        return self.agents[selection[0]]
+
+    def new_agent_click(self):
+        top = tk.Toplevel(self.win)
+        top.title("New named agent")
+        top.configure(bg=BG)
+        top.geometry("500x440")
+        tk.Label(top, text="New named agent", bg=BG, fg=ACCENT, font=("Segoe UI", -15, "bold")).pack(anchor="w", padx=14, pady=(12, 4))
+        tk.Label(top, text="Each agent keeps its own instructions, memory, chat history and folder. Ask it from this panel.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=460, justify="left").pack(anchor="w", padx=14, pady=(0, 8))
+        tk.Label(top, text="Name", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        name_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=name_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="Role (optional, like writer, coder, planner)", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        role_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=role_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="Instructions", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        inst_box = tk.Text(top, height=6, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", wrap="word", font=("Segoe UI", -11))
+        inst_box.pack(fill="x", padx=14, pady=(2, 8))
+        inst_box.insert("1.0", "Be helpful, clear and honest. Use my preferences and memory.")
+        row = tk.Frame(top, bg=BG)
+        row.pack(fill="x", padx=14, pady=(2, 8))
+
+        def save_agent():
+            try:
+                agents.create_agent(name_var.get(), inst_box.get("1.0", "end").strip(), role_var.get(), cfg=getattr(self.app, "cfg", {}))
+            except Exception as exc:
+                messagebox.showerror("Clicker agent", str(exc), parent=top)
+                return
+            top.destroy()
+            self.refresh()
+
+        self._btn(row, "Create agent", save_agent).pack(side="right", padx=2)
+        self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
+
+    def ask_agent_click(self):
+        item = self._selected_agent()
+        if not item:
+            return
+        top = tk.Toplevel(self.win)
+        top.title("Ask " + item.get("name", "agent"))
+        top.configure(bg=BG)
+        top.geometry("480x300")
+        tk.Label(top, text="Talk to " + item.get("name", "agent"), bg=BG, fg=ACCENT, font=("Segoe UI", -15, "bold")).pack(anchor="w", padx=14, pady=(12, 4))
+        tk.Label(top, text="Your message", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        box = tk.Text(top, height=5, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", wrap="word", font=("Segoe UI", -11))
+        box.pack(fill="x", padx=14, pady=(2, 8))
+        box.insert("1.0", "Say hello and tell me what you can help with.")
+        row = tk.Frame(top, bg=BG)
+        row.pack(fill="x", padx=14, pady=(2, 8))
+
+        def send():
+            question = box.get("1.0", "end").strip()
+            if not question:
+                messagebox.showerror("Clicker agent", "Type a message first.", parent=top)
+                return
+            name = item.get("name", "")
+            prompt = (
+                "Talk to my named agent %s. Use agents action get with name %s and action recall to load its instructions and memory. "
+                "Follow its role and instructions. Answer my message below in its voice. Then save our turn with agents action log "
+                "(name %s, question and answer).\n\nMy message: %s"
+            ) % (name, name, name, question)
+            top.destroy()
+            self.app.submit_from_panel(prompt)
+
+        self._btn(row, "Send", send).pack(side="right", padx=2)
+        self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
+
+    def remember_agent_click(self):
+        item = self._selected_agent()
+        if not item:
+            return
+        top = tk.Toplevel(self.win)
+        top.title("Remember for " + item.get("name", "agent"))
+        top.configure(bg=BG)
+        top.geometry("460x210")
+        tk.Label(top, text="Save a fact for " + item.get("name", "agent"), bg=BG, fg=ACCENT, font=("Segoe UI", -14, "bold")).pack(anchor="w", padx=14, pady=(12, 4))
+        fact_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=fact_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(4, 10))
+        row = tk.Frame(top, bg=BG)
+        row.pack(fill="x", padx=14, pady=(2, 8))
+
+        def save_fact():
+            try:
+                agents.remember(item.get("name", ""), fact_var.get())
+            except Exception as exc:
+                messagebox.showerror("Clicker agent", str(exc), parent=top)
+                return
+            top.destroy()
+            self.refresh()
+
+        self._btn(row, "Save memory", save_fact).pack(side="right", padx=2)
+        self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
+
+    def show_agent_click(self):
+        item = self._selected_agent()
+        if not item:
+            return
+        full = agents.get_agent(item.get("name", "")) or item
+        body = agents.describe_agent(full, full=True)
+        top = tk.Toplevel(self.win)
+        top.title("Agent " + full.get("name", ""))
+        top.configure(bg=BG)
+        top.geometry("560x430")
+        tk.Label(top, text=full.get("name", "Agent"), bg=BG, fg=ACCENT, font=("Segoe UI", -16, "bold")).pack(anchor="w", padx=14, pady=(12, 4))
+        text = tk.Text(top, bg=PANEL, fg=TEXT, relief="flat", wrap="word", font=("Segoe UI", -11), padx=10, pady=8)
+        text.pack(fill="both", expand=True, padx=14, pady=(4, 8))
+        text.insert("1.0", body)
+        text.config(state="disabled")
+        self._btn(top, "Close", top.destroy).pack(anchor="e", padx=14, pady=(0, 10))
+
+    def open_agent_folder(self):
+        item = self._selected_agent()
+        if not item:
+            return
+        folder = item.get("folder", "")
+        if not folder or not os.path.isdir(folder):
+            messagebox.showinfo("Clicker agent", "That agent folder does not exist yet.", parent=self.win)
+            return
+        try:
+            os.startfile(folder)
+        except Exception as exc:
+            messagebox.showerror("Clicker agent", str(exc), parent=self.win)
+
+    def delete_agent_click(self):
+        item = self._selected_agent()
+        if not item:
+            return
+        if not messagebox.askyesno("Clicker agent", "Delete agent \"%s\"? Its files stay in the folder." % item.get("name", "Agent"), parent=self.win):
+            return
+        agents.delete_agent(item.get("name", ""))
+        self.refresh()
+
+    # --- proactive suggestions (HeyClicky style) ---
+    def _selected_suggestion(self):
+        selection = self.suggestions_list.curselection()
+        if not selection or selection[0] >= len(self.suggestions):
+            messagebox.showinfo("Clicker suggestions", "Pick a suggestion in the list first.", parent=self.win)
+            return None
+        return self.suggestions[selection[0]]
+
+    def do_suggestion(self):
+        item = self._selected_suggestion()
+        if not item:
+            return
+        suggestions.accept(item.get("id", ""), cfg=getattr(self.app, "cfg", {}))
+        prompt = item.get("prompt") or item.get("title", "")
+        self.refresh()
+        self.app.post(lambda p=prompt: self.app.start_task(p, prompt_bar=False))
+
+    def adjust_suggestion(self):
+        item = self._selected_suggestion()
+        if not item:
+            return
+        top = tk.Toplevel(self.win)
+        top.title("Adjust suggestion")
+        top.configure(bg=BG)
+        top.geometry("460x220")
+        tk.Label(top, text="Adjust: " + item.get("title", "Suggestion"), bg=BG, fg=ACCENT, font=("Segoe UI", -14, "bold"), wraplength=420, justify="left").pack(anchor="w", padx=14, pady=(12, 4))
+        tk.Label(top, text="What should change?", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        change_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=change_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 10))
+        row = tk.Frame(top, bg=BG)
+        row.pack(fill="x", padx=14, pady=(2, 8))
+
+        def save_change():
+            change = change_var.get().strip()
+            if not change:
+                messagebox.showerror("Clicker suggestions", "Type what should change first.", parent=top)
+                return
+            suggestions.adjust(item.get("id", ""), change)
+            top.destroy()
+            self.refresh()
+
+        self._btn(row, "Save change", save_change).pack(side="right", padx=2)
+        self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
+
+    def dismiss_suggestion(self):
+        item = self._selected_suggestion()
+        if not item:
+            return
+        suggestions.dismiss(item.get("id", ""))
+        self.refresh()
+
+    def reset_suggestions(self):
+        suggestions.execute_suggestions({"action": "reset"})
         self.refresh()
 
     def lift(self):

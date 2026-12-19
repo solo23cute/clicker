@@ -34,7 +34,8 @@ def start_tray(app):
         app.post(fn)
 
     menu = pystray.Menu(
-        pystray.MenuItem("Ask Clicker", lambda _icon, _item: post(app.open_bar), default=True),
+        pystray.MenuItem("Open Jarvis screen", lambda _icon, _item: post(app.open_jarvis), default=True),
+        pystray.MenuItem("Ask Clicker", lambda _icon, _item: post(app.open_bar)),
         pystray.MenuItem("Open Clicker Panel", lambda _icon, _item: post(app.open_panel)),
         pystray.MenuItem("Settings", lambda _icon, _item: post(app.open_settings)),
         pystray.MenuItem("Show phone link and code", lambda _icon, _item: post(getattr(app, "show_phone_link", app.copy_phone_link))),

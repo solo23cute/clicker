@@ -965,7 +965,26 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 .jorb.av-shield{clip-path:polygon(50% 0,94% 14%,90% 62%,50% 100%,10% 62%,6% 14%)}
 .jorb.av-robot{border-radius:7px;clip-path:polygon(12% 0,88% 0,100% 12%,100% 88%,88% 100%,12% 100%,0 88%,0 12%)}
 .panel input{width:100%;box-sizing:border-box;background:#0b1f33;border:1px solid rgba(34,211,238,.4);color:#e6fbff;border-radius:12px;padding:10px 12px;font-size:14px;margin:4px 0}
-.panel{position:fixed;inset:0;z-index:70;background:rgba(2,10,20,.97);padding:18px;overflow:auto;color:#e6fbff}
+.panel{position:fixed;inset:0;z-index:75;background:rgba(2,10,20,.97);padding:18px;overflow:auto;color:#e6fbff}
+.jscreen{position:fixed;inset:0;z-index:65;display:flex;flex-direction:column;background:radial-gradient(circle at 50% 18%,#0e4a63 0,transparent 55%),#030a14;color:#e6fbff;padding:calc(12px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom));gap:8px}
+.jscreen[hidden]{display:none}
+.jshead{display:flex;align-items:center;gap:10px}
+.jshead h2{margin:0;font-size:20px;letter-spacing:2px;color:#22d3ee}
+.jshead small{color:#7dd3fc;margin-right:auto}
+.jshead button{border:1px solid rgba(34,211,238,.4);background:rgba(11,31,51,.92);color:#d9f6fd;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;cursor:pointer}
+.jsorbBig{width:150px;height:150px;border-radius:50%;margin:4px auto 0;flex:0 0 auto;background:radial-gradient(circle,#fff 0,#a5f3fc 22%,#22d3ee 52%,#0e7490 78%,#04121f 100%);box-shadow:0 0 34px rgba(34,211,238,.65);animation:glow 2.2s ease-in-out infinite;display:flex;align-items:center;justify-content:center}
+.jsorbBig::after{content:"";width:54px;height:54px;border-radius:50%;border:3px solid rgba(255,255,255,.85);box-shadow:0 0 18px #22d3ee}
+.jsorbBig.listening{background:radial-gradient(circle,#fff 0,#a7f3d0 22%,#34d399 52%,#047857 78%,#03150f 100%)}
+.jsorbBig.thinking{background:radial-gradient(circle,#fff 0,#c7d2fe 22%,#818cf8 52%,#4338ca 78%,#070b20 100%);animation:glow 1s ease-in-out infinite}
+.jsorbBig.speaking{background:radial-gradient(circle,#fff 0,#bae6fd 22%,#38bdf8 52%,#0369a1 78%,#04141f 100%);animation:glow .8s ease-in-out infinite}
+#jsState{text-align:center;color:#a5f3fc;font-weight:700;font-size:14px;min-height:18px}
+#jsLog{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:8px;background:rgba(8,27,46,.72);border:1px solid rgba(34,211,238,.28);border-radius:16px}
+#jsLog .msg{max-width:92%}
+.jsinput{display:flex;gap:6px;align-items:center}
+.jsinput input{flex:1;min-width:0;background:#0b1f33;border:1px solid rgba(34,211,238,.35);color:#e6fbff;border-radius:999px;padding:11px 14px;font-size:16px;outline:none}
+.jsinput button{border:0;border-radius:50%;min-width:46px;height:46px;font-weight:800;font-size:13px;cursor:pointer;background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f;flex:0 0 auto}
+.jsrow{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.jsrow button{border:1px solid rgba(34,211,238,.4);background:rgba(11,31,51,.92);color:#d9f6fd;border-radius:999px;padding:8px 13px;font-size:13px;font-weight:700;cursor:pointer}
 .panel[hidden]{display:none}
 .panel h2{color:#22d3ee;margin:4px 0 8px}.panel h3{color:#a5f3fc;margin:16px 0 6px;font-size:16px}
 .panel p{color:#a5f3fc;line-height:1.45;font-size:14px}
@@ -1126,6 +1145,45 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <div><button id="modeSave" type="button">Save mode</button><button id="modeClose" type="button" class="alt">Close</button></div>
   <p>To change the AI provider, open Clicker Settings on your PC. Uncensored mode cannot remove a provider's own filter or bypass Android permissions.</p>
 </div>
+<div id="jarvisScreen" class="jscreen" hidden>
+  <div class="jshead"><h2>J A R V I S</h2><small id="jsWho">on your PC</small><button id="jsCloseBtn" type="button">Close</button></div>
+  <div id="jsOrb" class="jsorbBig"></div>
+  <div id="jsState">Ready</div>
+  <div id="jsLog"></div>
+  <div class="jsinput"><input id="jsInput" placeholder="Ask Jarvis anything..." autocomplete="off" enterkeyhint="send"><button id="jsSendBtn" type="button">Send</button><button id="jsTalkBtn" type="button">Talk</button></div>
+  <div class="jsrow"><button id="jsSettingsBtn" type="button">Settings</button><button id="jsAgentsBtn" type="button">Agents</button><button id="jsSuggestBtn" type="button">Suggestions</button><button id="jsCallBtn" type="button">Call Jarvis</button><button id="jsStopBtn" type="button">Stop</button></div>
+</div>
+<div id="jaSettingsPanel" class="panel" hidden>
+  <h2>Jarvis settings</h2>
+  <p>Change how Jarvis acts on your PC. These are the same controls as Clicker Settings on the PC.</p>
+  <label>Action mode</label>
+  <select id="jaMode"><option value="drive">Drive (real mouse and keyboard)</option><option value="guide">Guide (explain and point only)</option><option value="dry_run">Dry-run (plan only, no actions)</option><option value="background">Background (act without moving the pointer)</option></select>
+  <label>Action speed</label>
+  <select id="jaSpeed"><option value="deliberate">Deliberate (slower, easy to follow)</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select>
+  <label style="display:flex;align-items:center;gap:8px;color:#e6fbff;font-size:15px"><input type="checkbox" id="jaSafety" style="width:auto;margin:0"> Ask before risky actions (safety gate)</label>
+  <p>Guide and Dry-run never click or type. The safety gate asks before deleting files, running commands, sending mail, payment pages and credentials.</p>
+  <div id="jaSettingsMsg"></div>
+  <div><button id="jaSettingsSave" type="button">Save settings</button><button id="jaSettingsClose" type="button" class="alt">Close</button></div>
+</div>
+<div id="jaAgentsPanel" class="panel" hidden>
+  <h2>Named agents</h2>
+  <p>Each agent has its own instructions, memory, history and folder on your PC. Create one, ask it, or save a fact for it.</p>
+  <label>New agent name</label><input id="jaAgentName" placeholder="Example: Nova" maxlength="80">
+  <label>Role (optional)</label><input id="jaAgentRole" placeholder="writer, coder, planner..." maxlength="120">
+  <label>Instructions</label><input id="jaAgentInstructions" placeholder="Be clear and use my notes." maxlength="800">
+  <button id="jaAgentCreate" type="button">Create agent</button>
+  <div id="jaAgentsMsg"></div>
+  <h3>Your agents</h3>
+  <div id="jaAgentsList"></div>
+  <div><button id="jaAgentsClose" type="button" class="alt">Close</button></div>
+</div>
+<div id="jsSuggestPanel" class="panel" hidden>
+  <h2>Suggestions</h2>
+  <p>Jarvis suggests things from today's schedule, reminders, missed calls and recent notes. Pick Do it, Adjust or Dismiss.</p>
+  <div id="jsSuggestMsg"></div>
+  <div id="jsSuggestList"></div>
+  <div><button id="jsSuggestRefresh" type="button">Refresh</button><button id="jsSuggestReset" type="button" class="alt">Reset</button><button id="jsSuggestClose" type="button" class="alt">Close</button></div>
+</div>
 <div id="callOverlay" hidden>
   <div id="callOrb"></div>
   <div id="callTitle" style="font-size:20px;font-weight:800;letter-spacing:1px">__PERSONA_NAME__</div>
@@ -1272,20 +1330,26 @@ let sending=false;
 async function send(text){
   text = (text || '').trim();
   if(!text || sending) return;
-  add('me', text);
+  add('me', text); jsAdd('me', text);
   const work = add('work', 'Clicker is thinking...');
+  const jwork = jsAdd('work', 'Clicker is thinking...');
+  jsSetState('thinking');
   sending = true;
   waveOn(true);
   try{
     if(!code) askCode();
     const data = await api('/api/ask', {text: text});
-    work.remove();
-    add('bot', data.reply);
+    work.remove(); if(jwork) jwork.remove();
+    add('bot', data.reply); jsAdd('bot', data.reply);
+    jsSetState('speaking');
+    const speakMs = Math.min(14000, 1800 + String(data.reply || '').length * 55);
+    setTimeout(function(){ if(jsStateName === 'speaking') jsSetState('ready'); }, speakMs);
     speak(data.reply);
   }catch(err){
-    work.remove();
+    work.remove(); if(jwork) jwork.remove();
     waveOn(false);
-    add('bot', 'Problem: ' + err.message);
+    add('bot', 'Problem: ' + err.message); jsAdd('bot', 'Problem: ' + err.message);
+    jsSetState('ready');
   }finally{ sending=false; }
 }
 $('form').addEventListener('submit', (e)=>{ e.preventDefault(); const t=$('text').value; $('text').value=''; send(t); });
@@ -1621,6 +1685,7 @@ function startCall(){
   if(inCall) return;
   if(listingTalk){ stopListening(); setTalkUi(false); }
   stopSpeaking();
+  if($('jarvisScreen')) $('jarvisScreen').hidden = true;
   inCall = true; callSecs = 0; $('callTime').textContent = '00:00';
   $('callTitle').textContent = personaName;
   $('callOrb').classList.add('on'); $('callText').textContent = 'Connecting...'; callLabel('Calling ' + personaName + '...');
@@ -1684,8 +1749,132 @@ function endCall(){
   add('bot', 'Call ended.');
 }
 $('callBtn').addEventListener('click', startCall);
-$('jarvisBtn').addEventListener('click', startCall);
+$('jarvisBtn').addEventListener('click', openJarvis);
 $('hangBtn').addEventListener('click', endCall);
+let jsStateName = 'ready';
+function jsSetState(s){
+  jsStateName = s || 'ready';
+  const orb = $('jsOrb'), label = $('jsState');
+  if(orb) orb.className = 'jsorbBig' + (s && s !== 'ready' ? ' ' + s : '');
+  if(label) label.textContent = {ready:'Ready', listening:'Listening...', thinking:'Thinking...', speaking:'Speaking...', working:'Working...'}[jsStateName] || 'Ready';
+}
+function jsAdd(cls, text){
+  const box = $('jsLog');
+  if(!box) return null;
+  const d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; box.appendChild(d); box.scrollTop = box.scrollHeight; return d;
+}
+let jarvisAgents = [];
+let jarvisSuggestions = [];
+function openJarvis(){
+  $('jarvisScreen').hidden = false; jsSetState('ready');
+  if(!code) askCode();
+  loadJarvis();
+}
+async function loadJarvis(){
+  if(!code) return;
+  try{
+    const r = await fetch('/api/jarvis?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if(!d.ok) throw new Error(d.error || 'Could not load Jarvis controls');
+    const st = d.settings || {};
+    $('jaMode').value = st.action_mode || 'drive';
+    $('jaSpeed').value = st.action_speed || 'balanced';
+    $('jaSafety').checked = st.safety_gate !== false;
+    jarvisAgents = d.agents || []; jarvisSuggestions = d.suggestions || [];
+    renderJarvisAgents(); renderJarvisSuggestions();
+  }catch(e){ if($('jaSettingsMsg')) $('jaSettingsMsg').textContent = 'Problem: ' + e.message; }
+}
+function renderJarvisAgents(){
+  const list = $('jaAgentsList'); if(!list) return;
+  list.innerHTML = '';
+  jarvisAgents.forEach(function(a){
+    const card = document.createElement('div'); card.className = 'pcard';
+    card.innerHTML = '<b>' + escHtml(a.name) + '</b><small>' + escHtml((a.role || 'Agent') + ' | memory ' + (a.memory_count || 0)) + '</small>';
+    const row = document.createElement('div'); row.className = 'prow';
+    [['Ask','ask'],['Remember','remember'],['Delete','delete']].forEach(function(pair){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = pair[0]; if(pair[1] === 'delete') b.className = 'alt';
+      b.addEventListener('click', async function(){
+        if(pair[1] === 'ask'){
+          const q = prompt('Message for ' + a.name + ':', 'Say hello and tell me what you can help with.'); if(!q) return;
+          $('jaAgentsMsg').textContent = 'Asking ' + a.name + '...';
+          try{ const d = await api('/api/jarvis/agents', {action:'ask', name:a.name, text:q}); $('jaAgentsMsg').textContent = a.name + ': ' + d.reply; }catch(e){ $('jaAgentsMsg').textContent = 'Problem: ' + e.message; }
+        } else if(pair[1] === 'remember'){
+          const t = prompt('Fact to remember for ' + a.name + ':', ''); if(!t) return;
+          try{ const d = await api('/api/jarvis/agents', {action:'remember', name:a.name, text:t}); $('jaAgentsMsg').textContent = d.message || 'Saved.'; await loadJarvis(); }catch(e){ $('jaAgentsMsg').textContent = 'Problem: ' + e.message; }
+        } else {
+          if(!confirm('Delete agent ' + a.name + '? Its files stay in the folder.')) return;
+          try{ const d = await api('/api/jarvis/agents', {action:'delete', name:a.name}); $('jaAgentsMsg').textContent = d.message || 'Deleted.'; await loadJarvis(); }catch(e){ $('jaAgentsMsg').textContent = 'Problem: ' + e.message; }
+        }
+      });
+      row.appendChild(b);
+    });
+    card.appendChild(row); list.appendChild(card);
+  });
+  if(!list.children.length) list.innerHTML = '<p>No agents yet. Make one above.</p>';
+}
+function renderJarvisSuggestions(){
+  const list = $('jsSuggestList'); if(!list) return;
+  list.innerHTML = '';
+  jarvisSuggestions.forEach(function(item){
+    const card = document.createElement('div'); card.className = 'pcard';
+    card.innerHTML = '<b>' + escHtml(item.title) + '</b><small>' + escHtml((item.description || '') + ' (' + (item.minutes || 5) + ' min)') + '</small>';
+    const row = document.createElement('div'); row.className = 'prow';
+    [['Do it','do'],['Adjust','adjust'],['Dismiss','dismiss']].forEach(function(pair){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = pair[0]; if(pair[1] !== 'do') b.className = 'alt';
+      b.addEventListener('click', async function(){
+        if(pair[1] === 'adjust'){
+          const change = prompt('What should change?', ''); if(!change) return;
+          try{ const d = await api('/api/jarvis/suggestions', {action:'adjust', id:item.id, change:change}); $('jsSuggestMsg').textContent = d.message || 'Adjusted.'; await loadJarvis(); }catch(e){ $('jsSuggestMsg').textContent = 'Problem: ' + e.message; }
+        } else {
+          try{ const d = await api('/api/jarvis/suggestions', {action:pair[1], id:item.id}); $('jsSuggestMsg').textContent = d.message || 'Done.'; await loadJarvis(); }catch(e){ $('jsSuggestMsg').textContent = 'Problem: ' + e.message; }
+        }
+      });
+      row.appendChild(b);
+    });
+    card.appendChild(row); list.appendChild(card);
+  });
+  if(!list.children.length) list.innerHTML = '<p>No suggestions right now. Tap Refresh later.</p>';
+}
+if($('jsInput')){
+  $('jsInput').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ e.preventDefault(); const t = $('jsInput').value; $('jsInput').value = ''; if(String(t || '').trim()) send(t); } });
+  $('jsSendBtn').addEventListener('click', function(){ const t = $('jsInput').value; $('jsInput').value = ''; if(String(t || '').trim()) send(t); });
+  $('jsTalkBtn').addEventListener('click', function(){
+    if(jsStateName === 'listening'){ stopListening(); jsSetState('ready'); return; }
+    if(!canListen()){ jsAdd('work', 'Voice input is not available here. Type your message instead.'); return; }
+    if(!Android && !window.isSecureContext){ jsAdd('work', 'Voice needs the secure link. Open the secure link first.'); return; }
+    jsSetState('listening');
+    listenOnce(
+      (text)=>{ jsSetState('ready'); if(String(text || '').trim()) send(text); },
+      ()=>{ if(jsStateName === 'listening') jsSetState('ready'); },
+      (err)=>{ jsSetState('ready'); jsAdd('work', 'Problem: ' + err); }
+    );
+  });
+  $('jsCloseBtn').addEventListener('click', function(){ $('jarvisScreen').hidden = true; });
+  $('jsStopBtn').addEventListener('click', async function(){ try{ await api('/api/stop', {}); jsAdd('work', 'Stopped.'); }catch(e){ jsAdd('work', 'Problem: ' + e.message); } jsSetState('ready'); });
+  $('jsCallBtn').addEventListener('click', function(){ $('jarvisScreen').hidden = true; startCall(); });
+  $('jsSettingsBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaSettingsMsg').textContent = ''; if(!code) askCode(); loadJarvis(); });
+  $('jaSettingsClose').addEventListener('click', function(){ $('jaSettingsPanel').hidden = true; });
+  $('jaSettingsSave').addEventListener('click', async function(){
+    try{
+      const d = await api('/api/jarvis/settings', {action_mode:$('jaMode').value, action_speed:$('jaSpeed').value, safety_gate:$('jaSafety').checked});
+      $('jaSettingsMsg').textContent = d.message || 'Settings saved.';
+    }catch(e){ $('jaSettingsMsg').textContent = 'Problem: ' + e.message; }
+  });
+  $('jsAgentsBtn').addEventListener('click', function(){ $('jaAgentsPanel').hidden = false; $('jaAgentsMsg').textContent = ''; if(!code) askCode(); loadJarvis(); });
+  $('jaAgentsClose').addEventListener('click', function(){ $('jaAgentsPanel').hidden = true; });
+  $('jaAgentCreate').addEventListener('click', async function(){
+    const name = $('jaAgentName').value.trim(); if(!name){ $('jaAgentsMsg').textContent = 'Give the agent a name first.'; return; }
+    try{
+      const d = await api('/api/jarvis/agents', {action:'create', name:name, role:$('jaAgentRole').value.trim(), instructions:$('jaAgentInstructions').value.trim()});
+      $('jaAgentsMsg').textContent = d.message || 'Agent created.'; $('jaAgentName').value = ''; $('jaAgentRole').value = ''; $('jaAgentInstructions').value = '';
+      await loadJarvis();
+    }catch(e){ $('jaAgentsMsg').textContent = 'Problem: ' + e.message; }
+  });
+  $('jsSuggestBtn').addEventListener('click', function(){ $('jsSuggestPanel').hidden = false; $('jsSuggestMsg').textContent = ''; if(!code) askCode(); loadJarvis(); });
+  $('jsSuggestClose').addEventListener('click', function(){ $('jsSuggestPanel').hidden = true; });
+  $('jsSuggestRefresh').addEventListener('click', function(){ loadJarvis(); });
+  $('jsSuggestReset').addEventListener('click', async function(){ try{ const d = await api('/api/jarvis/suggestions', {action:'reset'}); $('jsSuggestMsg').textContent = d.message || 'Reset.'; await loadJarvis(); }catch(e){ $('jsSuggestMsg').textContent = 'Problem: ' + e.message; } });
+}
 async function loadVoices(){
   if(!code){ try{ code = localStorage.getItem('clickerCode') || ''; }catch(e){} }
   if(!code) return;
@@ -2130,6 +2319,32 @@ class PhoneServer:
                     cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
                     self._json(200, {"ok": True, "uncensored": bool(cfg_now.get("uncensored", False)),
                                       "provider": str(cfg_now.get("provider") or "free")})
+                    return
+                if url.path == "/api/jarvis":
+                    from . import agents as agents_mod, modes as modes_mod, suggestions as sug_mod
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None) or {}
+                    agent_rows = []
+                    try:
+                        for agent in agents_mod.list_agents():
+                            agent_rows.append({"name": agent.get("name", ""), "role": agent.get("role", ""),
+                                               "instructions": agent.get("instructions", ""),
+                                               "memory_count": len(agent.get("memory") or [])})
+                    except Exception:
+                        agent_rows = []
+                    try:
+                        sug_rows = [{"id": item.get("id", ""), "title": item.get("title", ""),
+                                     "description": item.get("description", ""), "minutes": item.get("minutes", 5)}
+                                    for item in sug_mod.generate(cfg=cfg_now) if not item.get("accepted")]
+                    except Exception:
+                        sug_rows = []
+                    self._json(200, {
+                        "ok": True,
+                        "settings": {"action_mode": modes_mod.current_mode(cfg_now),
+                                     "action_speed": modes_mod.current_speed(cfg_now),
+                                     "safety_gate": bool(cfg_now.get("safety_gate", True))},
+                        "agents": agent_rows,
+                        "suggestions": sug_rows,
+                    })
                     return
                 if url.path == "/api/voices":
                     from . import personas as personas_mod
@@ -2642,6 +2857,144 @@ class PhoneServer:
                         self._json(500, {"ok": False, "message": "Publish problem: %s" % str(exc)[:200]})
                         return
                     self._json(200 if result.get("ok") else 400, result)
+                    return
+                if url.path == "/api/jarvis/settings":
+                    from . import modes as modes_mod
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    cfg_now = getattr(app_obj, "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    mode = body.get("action_mode", modes_mod.current_mode(cfg_now))
+                    fresh_mode = modes_mod.normalize_mode(mode)
+                    speed = str(body.get("action_speed", modes_mod.current_speed(cfg_now)) or "").strip().lower()
+                    if speed not in modes_mod.SPEEDS:
+                        self._json(400, {"ok": False, "error": "Use deliberate, balanced or fast for the action speed."})
+                        return
+                    gate = body.get("safety_gate", cfg_now.get("safety_gate", True))
+                    if isinstance(gate, str):
+                        gate = gate.strip().lower() in ("1", "true", "yes", "on")
+                    cfg_now["action_mode"] = fresh_mode
+                    cfg_now["action_speed"] = speed
+                    cfg_now["safety_gate"] = bool(gate)
+                    try:
+                        config_mod.save_config(cfg_now)
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save settings: %s" % exc})
+                        return
+                    msg = ("Jarvis settings saved. Mode: %s. Speed: %s. Safety gate: %s."
+                           % (fresh_mode, speed, "on" if cfg_now["safety_gate"] else "off"))
+                    self._json(200, {"ok": True, "settings": {"action_mode": fresh_mode, "action_speed": speed,
+                                                              "safety_gate": cfg_now["safety_gate"]}, "message": msg})
+                    return
+                if url.path == "/api/jarvis/agents":
+                    from . import agents as agents_mod
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    cfg_now = getattr(app_obj, "cfg", None) or {}
+                    action = str(body.get("action") or "list").strip().lower()
+                    name = str(body.get("name") or body.get("id") or "").strip()
+                    if action in ("create", "add", "new"):
+                        try:
+                            agent = agents_mod.create_agent(body.get("name", ""), body.get("instructions", ""),
+                                                            body.get("role", ""), body.get("color", ""), cfg=cfg_now)
+                        except ValueError as exc:
+                            self._json(400, {"ok": False, "error": str(exc)})
+                            return
+                        self._json(200, {"ok": True, "message": "Created agent %s." % agent.get("name", ""),
+                                          "agent": {"name": agent.get("name", ""), "role": agent.get("role", ""), "memory_count": 0}})
+                        return
+                    if action in ("remember", "memory"):
+                        try:
+                            agents_mod.remember(name, body.get("text", ""))
+                        except ValueError as exc:
+                            self._json(400, {"ok": False, "error": str(exc)})
+                            return
+                        self._json(200, {"ok": True, "message": "Saved a memory for %s." % name})
+                        return
+                    if action in ("delete", "remove"):
+                        removed = agents_mod.delete_agent(name)
+                        if not removed:
+                            self._json(404, {"ok": False, "error": "No agent has that name."})
+                            return
+                        self._json(200, {"ok": True, "message": "Deleted agent %s." % removed.get("name", name)})
+                        return
+                    if action in ("ask", "chat", "talk"):
+                        agent = agents_mod.get_agent(name)
+                        if not agent:
+                            self._json(404, {"ok": False, "error": "No agent has that name."})
+                            return
+                        text = str(body.get("text") or body.get("message") or "").strip()
+                        if not text:
+                            self._json(400, {"ok": False, "error": "Type a message first."})
+                            return
+                        agent_name = agent.get("name", name)
+                        prompt = ("Talk to my named agent %s. Use agents action get with name %s and action recall to load its instructions and memory. "
+                                  "Follow its role and instructions. Answer my message below in its voice. Then save our turn with agents action log "
+                                  "(name %s, question and answer).\n\nMy message: %s") % (agent_name, agent_name, agent_name, text)
+                        try:
+                            if hasattr(app_obj, "remote_ask"):
+                                try:
+                                    reply = app_obj.remote_ask(prompt, speaker=getattr(app_obj, "speaker", None))
+                                except TypeError as exc:
+                                    if "speaker" not in str(exc):
+                                        raise
+                                    reply = app_obj.remote_ask(prompt)
+                            else:
+                                self._json(200, {"ok": True, "reply": prompt})
+                                return
+                        except Exception as exc:
+                            self._json(500, {"ok": False, "error": str(exc)[:200]})
+                            return
+                        self._json(200, {"ok": True, "reply": reply})
+                        return
+                    rows = [{"name": a.get("name", ""), "role": a.get("role", ""),
+                             "memory_count": len(a.get("memory") or [])} for a in agents_mod.list_agents()]
+                    self._json(200, {"ok": True, "agents": rows})
+                    return
+                if url.path == "/api/jarvis/suggestions":
+                    from . import suggestions as sug_mod
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    cfg_now = getattr(app_obj, "cfg", None) or {}
+                    action = str(body.get("action") or "list").strip().lower()
+                    sid = str(body.get("id") or "").strip()
+                    if action in ("do", "accept", "run", "start"):
+                        item = sug_mod._find(sid)
+                        if item is None:
+                            sug_mod.generate(cfg=cfg_now)
+                            item = sug_mod._find(sid)
+                        if item is None:
+                            self._json(404, {"ok": False, "error": "No suggestion has that id."})
+                            return
+                        sug_mod.accept(sid, cfg=cfg_now)
+                        prompt = item.get("prompt") or item.get("title", "")
+                        if app_obj is not None and hasattr(app_obj, "post") and hasattr(app_obj, "start_task"):
+                            app_obj.post(lambda p=prompt: app_obj.start_task(p, prompt_bar=False))
+                            msg = "Started suggestion: %s." % item.get("title", "")
+                        else:
+                            msg = "Suggestion is ready: %s" % item.get("title", "")
+                        self._json(200, {"ok": True, "message": msg})
+                        return
+                    if action in ("adjust", "change", "edit"):
+                        item = sug_mod.adjust(sid, body.get("change", "") or body.get("text", ""))
+                        if item is None:
+                            self._json(404, {"ok": False, "error": "No suggestion has that id."})
+                            return
+                        self._json(200, {"ok": True, "message": "Adjusted suggestion: %s" % item.get("description", "")})
+                        return
+                    if action in ("dismiss", "nah", "no", "skip"):
+                        item = sug_mod.dismiss(sid)
+                        if item is None:
+                            self._json(404, {"ok": False, "error": "No suggestion has that id."})
+                            return
+                        self._json(200, {"ok": True, "message": "Dismissed suggestion: %s." % item.get("title", "")})
+                        return
+                    if action in ("reset", "clear"):
+                        msg = sug_mod.execute_suggestions({"action": "reset"}, cfg=cfg_now)
+                        self._json(200, {"ok": True, "message": msg})
+                        return
+                    rows = [{"id": i.get("id", ""), "title": i.get("title", ""), "description": i.get("description", ""),
+                             "minutes": i.get("minutes", 5)} for i in sug_mod.generate(cfg=cfg_now) if not i.get("accepted")]
+                    self._json(200, {"ok": True, "suggestions": rows})
                     return
                 if url.path == "/api/stop":
                     app.post(app.cancel_running)
