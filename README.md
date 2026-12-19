@@ -47,6 +47,12 @@ images, 3D, games and voices need no key.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
 
+## Clicker 3.5.9: Clearer action controls and quick agents and suggestions on the PC panel
+
+- **Action mode, action speed and safety gate are now plain Settings rows.** The full Settings window has separate labeled controls for **Action mode** (Drive, Guide, Dry-run, Background), **Action speed** (Deliberate, Balanced, Fast), and the **Safety gate** check box "Ask before risky actions (recommended)", each with a short note that says what it does. The Jarvis Settings panel on the PC now has the same three controls and saves them too.
+- **Panel Home shows named agents and suggestions directly.** The PC panel Home page now has a **Named agents** box with **New agent**, **Ask**, **Remember** and **More** buttons, and a **Suggestions** box with **Do it**, **Adjust**, **Dismiss** and **Refresh** buttons. Select an item and click a button, or double-click an item to ask an agent or start a suggestion. The **Agents** and **Suggestions** tabs still have the full set of controls.
+- **Builds:** `Clicker.apk` (version 3.5.9, versionCode 17) and `Clicker.exe` are rebuilt for this release. The APK was checked for manifest version and packaging; no Android phone was connected to this PC, so it was not installed on a real phone.
+
 ## Clicker 3.5.8: Fixes found while testing the built EXE
 
 - **Gemini account chat now works with long prompts.** On a real Windows run, asking Clicker through the phone page failed with `[WinError 206] The filename or extension is too long` because the full instructions went on the command line. Clicker now sends the whole prompt to Antigravity CLI on standard input with stream-json, so long prompts work. Tested on this PC with a 40,000-character prompt.

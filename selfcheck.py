@@ -2455,7 +2455,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.8"' in manifest)
+          and 'android:versionName="3.5.9"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3724,7 +3724,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.8"' in manifest)
+          and 'android:versionName="3.5.9"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3852,7 +3852,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.8"' in manifest)
+          and 'android:versionName="3.5.9"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4326,7 +4326,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.8"' in manifest and 'android:versionCode="16"' in manifest
+          'android:versionName="3.5.9"' in manifest and 'android:versionCode="17"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4880,7 +4880,18 @@ def test_jarvis_screen_and_controls():
     check("Settings has action mode, action speed and safety gate controls", all(s in app_src for s in (
         "self.action_mode_var", "self.action_speed_var", "self.safety_gate_var",
         '"action_mode": self.mode_labels', '"action_speed": self.speed_labels',
-        '"safety_gate": bool(self.safety_gate_var.get())', "Ask before risky actions")))
+        '"safety_gate": bool(self.safety_gate_var.get())', "Ask before risky actions",
+        '"Action mode"', '"Action speed"', '"Safety gate"')))
+    check("Jarvis quick settings have action mode, action speed and safety gate controls", all(s in jarvis_src for s in (
+        "self.q_mode_var", "self.q_speed_var", "self.q_safety_var", '"Action mode"', '"Action speed"',
+        '"Safety gate: ask before risky actions', '"action_mode": self.mode_labels.get(self.q_mode_var.get()',
+        '"action_speed": self.speed_labels.get(self.q_speed_var.get()', '"safety_gate": bool(self.q_safety_var.get())',
+        "self._load_settings_vars()")))
+    check("PC panel Home shows named agents and suggestions with buttons", all(s in panel_src for s in (
+        "self.home_agents_list", "self.home_suggestions_list", 'self._small_btn(arow_home, "New agent"',
+        'self._small_btn(srow_home, "Do it"', 'self._small_btn(srow_home, "Adjust"',
+        'self._small_btn(srow_home, "Dismiss"', "def ask_agent_click(self, item=None)",
+        "def do_suggestion(self, item=None)")))
     check("Jarvis has its own PC screen with talk view and controls", all(s in jarvis_src for s in (
         "class JarvisWindow", "def add_user", "def show_reply", "def show_error", "def send", "def talk",
         "def stop", "def apply_theme", "def _load_history", '"J A R V I S"', "Agents", "Suggestions"))

@@ -86,6 +86,38 @@ class PanelWindow:
         self._btn(home_bar, "Smart home", self.smart_home_settings).pack(side="left", padx=4)
         self._btn(home_bar, "Notes & meetings", self.notes_click).pack(side="left", padx=4)
         self._btn(home_bar, "What can you do?", self.what_can_you_do).pack(side="left", padx=4)
+
+        quick = tk.Frame(self.home_page, bg=BG)
+        quick.pack(fill="x", pady=(0, 8))
+        left = tk.Frame(quick, bg=BG)
+        left.pack(side="left", fill="both", expand=True, padx=(0, 4))
+        tk.Label(left, text="Named agents", bg=BG, fg=ACCENT, font=("Segoe UI", -11, "bold")).pack(anchor="w")
+        self.home_agents_list = tk.Listbox(left, height=3, bg=PANEL, fg=TEXT, relief="flat",
+                                           font=("Segoe UI", -10), selectbackground="#22d3ee",
+                                           highlightthickness=0, activestyle="none", exportselection=False)
+        self.home_agents_list.pack(fill="x")
+        self.home_agents_list.bind("<Double-Button-1>", lambda _e: self.ask_agent_click(self._selected_agent(self.home_agents_list)))
+        arow_home = tk.Frame(left, bg=BG)
+        arow_home.pack(fill="x", pady=(4, 0))
+        self._small_btn(arow_home, "New agent", self.new_agent_click).pack(side="left", padx=(0, 4))
+        self._small_btn(arow_home, "Ask", lambda: self.ask_agent_click(self._selected_agent(self.home_agents_list))).pack(side="left", padx=(0, 4))
+        self._small_btn(arow_home, "Remember", lambda: self.remember_agent_click(self._selected_agent(self.home_agents_list))).pack(side="left", padx=(0, 4))
+        self._small_btn(arow_home, "More", lambda: self.show_tab("Agents")).pack(side="left")
+        right = tk.Frame(quick, bg=BG)
+        right.pack(side="left", fill="both", expand=True, padx=(4, 0))
+        tk.Label(right, text="Suggestions", bg=BG, fg=ACCENT, font=("Segoe UI", -11, "bold")).pack(anchor="w")
+        self.home_suggestions_list = tk.Listbox(right, height=3, bg=PANEL, fg=TEXT, relief="flat",
+                                                font=("Segoe UI", -10), selectbackground="#22d3ee",
+                                                highlightthickness=0, activestyle="none", exportselection=False)
+        self.home_suggestions_list.pack(fill="x")
+        self.home_suggestions_list.bind("<Double-Button-1>", lambda _e: self.do_suggestion(self._selected_suggestion(self.home_suggestions_list)))
+        srow_home = tk.Frame(right, bg=BG)
+        srow_home.pack(fill="x", pady=(4, 0))
+        self._small_btn(srow_home, "Do it", lambda: self.do_suggestion(self._selected_suggestion(self.home_suggestions_list))).pack(side="left", padx=(0, 4))
+        self._small_btn(srow_home, "Adjust", lambda: self.adjust_suggestion(self._selected_suggestion(self.home_suggestions_list))).pack(side="left", padx=(0, 4))
+        self._small_btn(srow_home, "Dismiss", lambda: self.dismiss_suggestion(self._selected_suggestion(self.home_suggestions_list))).pack(side="left", padx=(0, 4))
+        self._small_btn(srow_home, "Refresh", self.refresh).pack(side="left")
+
         self.home_text = tk.Text(self.home_page, bg=PANEL, fg=TEXT, relief="flat", wrap="word",
                                  font=("Segoe UI", -11), highlightthickness=0, padx=10, pady=8)
         self.home_text.pack(fill="both", expand=True)
@@ -338,6 +370,11 @@ class PanelWindow:
                          bd=0, font=("Segoe UI", -11), padx=10, pady=5, cursor="hand2",
                          highlightthickness=0)
 
+    def _small_btn(self, parent, text, command):
+        button = self._btn(parent, text, command)
+        button.config(font=("Segoe UI", -10), padx=7, pady=3)
+        return button
+
     def show_tab(self, name):
         for page in (self.home_page, self.rem_page, self.wf_page, self.agents_page, self.suggestions_page,
                      self.mem_page, self.skills_page, self.create_page, self.stream_page):
@@ -434,28 +471,36 @@ class PanelWindow:
             self.agents = agents.list_agents()
         except Exception:
             self.agents = []
-        self.agents_list.delete(0, "end")
+        agent_rows = []
         for agent in self.agents:
             role = (" - " + agent.get("role", "")) if agent.get("role") else ""
             mem_count = len(agent.get("memory") or [])
-            self.agents_list.insert("end", "%s [%s]%s  |  memory %d  |  %s" % (
+            agent_rows.append("%s [%s]%s  |  memory %d  |  %s" % (
                 agent.get("name", "Agent"), agent.get("id", ""), role, mem_count,
                 os.path.basename(agent.get("folder", ""))))
-        if not self.agents:
-            self.agents_list.insert("end", "No named agents yet. Click New agent to make one.")
+        if not agent_rows:
+            agent_rows.append("No named agents yet. Click New agent to make one.")
+        for box in (self.agents_list, self.home_agents_list):
+            box.delete(0, "end")
+            for line in agent_rows:
+                box.insert("end", line)
 
         try:
             self.suggestions = [item for item in suggestions.generate(cfg=getattr(self.app, "cfg", {}))
                                 if not item.get("accepted")]
         except Exception:
             self.suggestions = []
-        self.suggestions_list.delete(0, "end")
+        suggestion_rows = []
         for item in self.suggestions:
-            self.suggestions_list.insert("end", "%s  [%s]  (%d min)  %s" % (
+            suggestion_rows.append("%s  [%s]  (%d min)  %s" % (
                 item.get("title", "Suggestion"), item.get("id", ""), int(item.get("minutes", 5) or 5),
                 item.get("description", "")))
-        if not self.suggestions:
-            self.suggestions_list.insert("end", "No suggestions right now. Click Refresh later.")
+        if not suggestion_rows:
+            suggestion_rows.append("No suggestions right now. Click Refresh later.")
+        for box in (self.suggestions_list, self.home_suggestions_list):
+            box.delete(0, "end")
+            for line in suggestion_rows:
+                box.insert("end", line)
 
         try:
             stream_text = streamer.panel_text()
@@ -744,8 +789,9 @@ class PanelWindow:
         self.refresh()
 
     # --- named agents (HeyClicky Clickys style) ---
-    def _selected_agent(self):
-        selection = self.agents_list.curselection()
+    def _selected_agent(self, listbox=None):
+        box = listbox or self.agents_list
+        selection = box.curselection()
         if not selection or selection[0] >= len(self.agents):
             messagebox.showinfo("Clicker agent", "Pick an agent in the list first.", parent=self.win)
             return None
@@ -784,8 +830,8 @@ class PanelWindow:
         self._btn(row, "Create agent", save_agent).pack(side="right", padx=2)
         self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
 
-    def ask_agent_click(self):
-        item = self._selected_agent()
+    def ask_agent_click(self, item=None):
+        item = item or self._selected_agent()
         if not item:
             return
         top = tk.Toplevel(self.win)
@@ -817,8 +863,8 @@ class PanelWindow:
         self._btn(row, "Send", send).pack(side="right", padx=2)
         self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
 
-    def remember_agent_click(self):
-        item = self._selected_agent()
+    def remember_agent_click(self, item=None):
+        item = item or self._selected_agent()
         if not item:
             return
         top = tk.Toplevel(self.win)
@@ -883,15 +929,16 @@ class PanelWindow:
         self.refresh()
 
     # --- proactive suggestions (HeyClicky style) ---
-    def _selected_suggestion(self):
-        selection = self.suggestions_list.curselection()
+    def _selected_suggestion(self, listbox=None):
+        box = listbox or self.suggestions_list
+        selection = box.curselection()
         if not selection or selection[0] >= len(self.suggestions):
             messagebox.showinfo("Clicker suggestions", "Pick a suggestion in the list first.", parent=self.win)
             return None
         return self.suggestions[selection[0]]
 
-    def do_suggestion(self):
-        item = self._selected_suggestion()
+    def do_suggestion(self, item=None):
+        item = item or self._selected_suggestion()
         if not item:
             return
         suggestions.accept(item.get("id", ""), cfg=getattr(self.app, "cfg", {}))
@@ -899,8 +946,8 @@ class PanelWindow:
         self.refresh()
         self.app.post(lambda p=prompt: self.app.start_task(p, prompt_bar=False))
 
-    def adjust_suggestion(self):
-        item = self._selected_suggestion()
+    def adjust_suggestion(self, item=None):
+        item = item or self._selected_suggestion()
         if not item:
             return
         top = tk.Toplevel(self.win)
@@ -926,8 +973,8 @@ class PanelWindow:
         self._btn(row, "Save change", save_change).pack(side="right", padx=2)
         self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
 
-    def dismiss_suggestion(self):
-        item = self._selected_suggestion()
+    def dismiss_suggestion(self, item=None):
+        item = item or self._selected_suggestion()
         if not item:
             return
         suggestions.dismiss(item.get("id", ""))

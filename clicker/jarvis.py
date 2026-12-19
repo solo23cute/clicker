@@ -4,7 +4,7 @@ import math
 import tkinter as tk
 from tkinter import scrolledtext
 
-from . import ai_accounts, theme
+from . import ai_accounts, modes, theme
 from .config import PROVIDERS
 from .overlay import TRANSPARENT
 from .personas import persona_name, voice_choices
@@ -308,6 +308,13 @@ class JarvisWindow:
         self.q_speak_var = tk.BooleanVar(value=bool(cfg.get("speak", True)))
         self.q_live_var = tk.BooleanVar(value=bool(cfg.get("realtime_voice", False)))
         self.q_voice_choices = voice_choices(cfg)
+        self.mode_labels = {modes.MODE_LABELS[key].split(" (")[0]: key for key in modes.MODES}
+        self.speed_labels = {modes.SPEED_LABELS[key].split(" (")[0]: key for key in modes.SPEEDS}
+        self.q_mode_var = tk.StringVar(value=next(label for label, key in self.mode_labels.items()
+                                                  if key == modes.current_mode(cfg)))
+        self.q_speed_var = tk.StringVar(value=next(label for label, key in self.speed_labels.items()
+                                                   if key == modes.current_speed(cfg)))
+        self.q_safety_var = tk.BooleanVar(value=bool(cfg.get("safety_gate", True)))
 
         def label(text, row, col):
             tk.Label(self.settings_frame, text=text, bg=pal["dark"], fg=pal["bright"],
@@ -337,26 +344,42 @@ class JarvisWindow:
                                     fg="#e6fbff", insertbackground=pal["bright"], relief="flat", font=("Segoe UI", -10))
         self.q_url_entry.grid(row=3, column=1, columnspan=3, sticky="ew", padx=8, pady=3, ipady=3)
 
+        label("Action mode", 4, 0)
+        self.q_mode_menu = tk.OptionMenu(self.settings_frame, self.q_mode_var, *self.mode_labels.keys())
+        self._style_option(self.q_mode_menu)
+        self.q_mode_menu.config(width=13, anchor="w")
+        self.q_mode_menu.grid(row=4, column=1, sticky="ew", padx=8, pady=3)
+        label("Action speed", 4, 2)
+        self.q_speed_menu = tk.OptionMenu(self.settings_frame, self.q_speed_var, *self.speed_labels.keys())
+        self._style_option(self.q_speed_menu)
+        self.q_speed_menu.config(width=13, anchor="w")
+        self.q_speed_menu.grid(row=4, column=3, sticky="ew", padx=8, pady=3)
+        self.q_safety_check = tk.Checkbutton(self.settings_frame, text="Safety gate: ask before risky actions (recommended)",
+                                             variable=self.q_safety_var, bg=pal["dark"], fg=pal["bright"],
+                                             selectcolor=pal["panel"], activebackground=pal["dark"],
+                                             activeforeground=pal["bright"], font=("Segoe UI", -10), highlightthickness=0)
+        self.q_safety_check.grid(row=5, column=0, columnspan=4, sticky="w", padx=6, pady=2)
+
         self.q_speak_check = tk.Checkbutton(self.settings_frame, text="Speak replies", variable=self.q_speak_var,
                                             bg=pal["dark"], fg=pal["bright"], selectcolor=pal["panel"],
                                             activebackground=pal["dark"], activeforeground=pal["bright"],
                                             font=("Segoe UI", -10), highlightthickness=0)
-        self.q_speak_check.grid(row=4, column=0, columnspan=2, sticky="w", padx=6, pady=2)
+        self.q_speak_check.grid(row=6, column=0, columnspan=2, sticky="w", padx=6, pady=2)
         self.q_live_check = tk.Checkbutton(self.settings_frame, text="Listen as I speak (real-time voice)", variable=self.q_live_var,
                                            bg=pal["dark"], fg=pal["bright"], selectcolor=pal["panel"],
                                            activebackground=pal["dark"], activeforeground=pal["bright"],
                                            font=("Segoe UI", -10), highlightthickness=0)
-        self.q_live_check.grid(row=4, column=2, columnspan=2, sticky="w", padx=6, pady=2)
+        self.q_live_check.grid(row=6, column=2, columnspan=2, sticky="w", padx=6, pady=2)
 
         self.q_save_btn = self._button(self.settings_frame, "Save settings", self._quick_save, accent=True)
-        self.q_save_btn.grid(row=5, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 8))
+        self.q_save_btn.grid(row=7, column=0, columnspan=2, sticky="w", padx=8, pady=(2, 8))
         self.q_full_btn = self._button(self.settings_frame, "Open full Settings", self._open_full_settings)
-        self.q_full_btn.grid(row=5, column=2, columnspan=2, sticky="w", padx=8, pady=(2, 8))
+        self.q_full_btn.grid(row=7, column=2, columnspan=2, sticky="w", padx=8, pady=(2, 8))
         self.q_accounts_btn = self._button(self.settings_frame, "AI Accounts & models (ChatGPT + Gemini)", self._open_ai_accounts)
-        self.q_accounts_btn.grid(row=6, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
+        self.q_accounts_btn.grid(row=8, column=0, columnspan=4, sticky="w", padx=8, pady=(0, 6))
         self.settings_msg = tk.Label(self.settings_frame, text="", bg=pal["dark"], fg=pal["gold"],
                                      font=("Segoe UI", -9), wraplength=620, justify="left")
-        self.settings_msg.grid(row=7, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 6))
+        self.settings_msg.grid(row=9, column=0, columnspan=4, sticky="w", padx=10, pady=(0, 6))
         try:
             self.settings_frame.columnconfigure(1, weight=1)
             self.settings_frame.columnconfigure(3, weight=1)
@@ -392,6 +415,11 @@ class JarvisWindow:
         self.q_model_var.set(cfg.get("model", ""))
         self.q_speak_var.set(bool(cfg.get("speak", True)))
         self.q_live_var.set(bool(self.app.realtime_running()) if hasattr(self.app, "realtime_running") else bool(cfg.get("realtime_voice", False)))
+        self.q_mode_var.set(next(label for label, key in self.mode_labels.items()
+                                 if key == modes.current_mode(cfg)))
+        self.q_speed_var.set(next(label for label, key in self.speed_labels.items()
+                                  if key == modes.current_speed(cfg)))
+        self.q_safety_var.set(bool(cfg.get("safety_gate", True)))
         self._refresh_voice_menu()
         self.settings_msg.config(text="")
 
@@ -432,6 +460,9 @@ class JarvisWindow:
             "voice": chosen_voice,
             "speak": bool(self.q_speak_var.get()),
             "realtime_voice": bool(self.q_live_var.get()),
+            "action_mode": self.mode_labels.get(self.q_mode_var.get(), "drive"),
+            "action_speed": self.speed_labels.get(self.q_speed_var.get(), "balanced"),
+            "safety_gate": bool(self.q_safety_var.get()),
         })
         if info.get("needs_key") and not cfg["api_key"]:
             self.settings_msg.config(text=info.get("key_error") or "Paste your API key first.")

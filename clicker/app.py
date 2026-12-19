@@ -862,20 +862,37 @@ class SettingsWindow:
                   activebackground="#22d3ee", activeforeground=BG, relief="flat", bd=0,
                   font=("Segoe UI", -10, "bold"), padx=8, pady=3, cursor="hand2").pack(side="left", padx=(6, 0))
         row += 1
-        self._label(form, "Mode / speed", row)
-        mf = tk.Frame(form, bg=BG)
-        mf.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
-        mode_menu = tk.OptionMenu(mf, self.action_mode_var, *self.mode_labels.keys())
+        self._label(form, "Action mode", row)
+        mode_menu = tk.OptionMenu(form, self.action_mode_var, *self.mode_labels.keys())
         self._style(mode_menu, bg=PANEL)
-        mode_menu.config(width=9, font=("Segoe UI", -10))
-        mode_menu.pack(side="left")
-        speed_menu = tk.OptionMenu(mf, self.action_speed_var, *self.speed_labels.keys())
+        mode_menu.config(width=16, anchor="w", font=("Segoe UI", -11))
+        mode_menu.grid(row=row, column=1, sticky="w", padx=6, pady=2)
+        row += 1
+        tk.Label(form, text="Drive acts with the real mouse and keyboard. Guide explains and points only. "
+                            "Dry-run plans and never acts. Background tries Windows accessibility clicks and text without moving the pointer.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
+                 anchor="w").grid(row=row, column=1, sticky="w", padx=6)
+        row += 1
+
+        self._label(form, "Action speed", row)
+        speed_menu = tk.OptionMenu(form, self.action_speed_var, *self.speed_labels.keys())
         self._style(speed_menu, bg=PANEL)
-        speed_menu.config(width=10, font=("Segoe UI", -10))
-        speed_menu.pack(side="left", padx=(6, 0))
-        tk.Checkbutton(mf, text="Ask before risky actions", variable=self.safety_gate_var, bg=BG, fg=TEXT,
+        speed_menu.config(width=16, anchor="w", font=("Segoe UI", -11))
+        speed_menu.grid(row=row, column=1, sticky="w", padx=6, pady=2)
+        row += 1
+        tk.Label(form, text="Deliberate waits longer between actions so you can follow. Balanced is normal. Fast starts right away.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
+                 anchor="w").grid(row=row, column=1, sticky="w", padx=6)
+        row += 1
+
+        self._label(form, "Safety gate", row)
+        tk.Checkbutton(form, text="Ask before risky actions (recommended)", variable=self.safety_gate_var, bg=BG, fg=TEXT,
                        selectcolor=PANEL, activebackground=BG, activeforeground=TEXT,
-                       font=("Segoe UI", -10), anchor="w", highlightthickness=0).pack(side="left", padx=(8, 0))
+                       font=("Segoe UI", -11), anchor="w", highlightthickness=0).grid(row=row, column=1, sticky="w", padx=6, pady=2)
+        row += 1
+        tk.Label(form, text="The safety gate asks before Clicker sends mail, deletes files, runs commands, opens payment pages or types credentials.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
+                 anchor="w").grid(row=row, column=1, sticky="w", padx=6)
         row += 1
 
         checks = [
@@ -896,10 +913,7 @@ class SettingsWindow:
                            anchor="w", highlightthickness=0).grid(row=row, column=1, sticky="w", pady=1, padx=6)
             row += 1
         self._label(form, "", row)
-        tk.Label(form, text="Drive acts with the real mouse and keyboard. Guide explains and points only. Dry-run plans and never acts. "
-                            "Background tries Windows accessibility clicks and text without moving the pointer. "
-                            "Safety gate asks before sending mail, deleting files, running commands, opening payment pages or typing credentials. "
-                            "Real-time voice keeps listening so you can talk over Jarvis. Clear actions like open, click or type start before you finish; say stop to stop speech and the task. "
+        tk.Label(form, text="Real-time voice keeps listening so you can talk over Jarvis. Clear actions like open, click or type start before you finish; say stop to stop speech and the task. "
                             "It uses your existing voice input (Gemini key or offline Whisper) and screen tools. "
                             "Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters.",
                  bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
