@@ -1863,20 +1863,42 @@ class ClickerApp:
             self.panel_win.refresh()
 
     def open_jarvis(self):
-        if getattr(self, "jarvis_win", None) is not None:
-            self.jarvis_win.lift()
-            return
-        self.jarvis_win = JarvisWindow(self)
+        win = getattr(self, "jarvis_win", None)
+        if win is not None:
+            try:
+                if win.win.winfo_exists():
+                    win.lift()
+                    return
+            except Exception:
+                pass
+            self.jarvis_win = None
+        try:
+            self.jarvis_win = JarvisWindow(self)
+        except Exception:
+            self.jarvis_win = None
 
     def jarvis_ask(self, text):
-        """Ask from the Jarvis screen without showing the small ask bar."""
+        """Ask from the Jarvis screen without showing the small ask bar. Talk or type over Jarvis to interrupt."""
         text = (text or "").strip()
         if not text:
             return
         if self.busy:
-            if getattr(self, "jarvis_win", None) is not None:
-                self.jarvis_win.show_status("Still working on the last task. Press Stop first or wait.")
+            self.cancel_running()
+            tries = int(getattr(self, "_jarvis_retry", 0) or 0)
+            if tries < 50:
+                self._jarvis_retry = tries + 1
+                if getattr(self, "jarvis_win", None) is not None:
+                    self.jarvis_win.show_status("Interrupting Jarvis...")
+                try:
+                    self.root.after(120, lambda: self.jarvis_ask(text))
+                except Exception:
+                    pass
             return
+        self._jarvis_retry = 0
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
         self.closed_by_user = False
         self.start_task(text, prompt_bar=False, kind="ask")
 

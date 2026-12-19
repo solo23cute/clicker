@@ -2428,7 +2428,8 @@ def test_android_wrapper():
     check("android manifest asks for the needed phone permissions", perms == [
         "android.permission.INTERNET", "android.permission.QUERY_ALL_PACKAGES",
         "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_CALL_LOG",
-        "android.permission.READ_PHONE_STATE"], str(perms))
+        "android.permission.READ_PHONE_STATE", "android.permission.READ_CONTACTS",
+        "android.permission.CALL_PHONE"], str(perms))
     check("android manifest registers the phone control service", all(s in manifest for s in (
         "ClickerAccessibilityService", "android.permission.BIND_ACCESSIBILITY_SERVICE",
         "android.accessibilityservice.AccessibilityService", "@xml/clicker_accessibility",
@@ -2452,7 +2453,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.3"' in manifest)
+          and 'android:versionName="3.5.4"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3721,7 +3722,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.3"' in manifest)
+          and 'android:versionName="3.5.4"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3849,7 +3850,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.3"' in manifest)
+          and 'android:versionName="3.5.4"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4323,7 +4324,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.3"' in manifest and 'android:versionCode="11"' in manifest
+          'android:versionName="3.5.4"' in manifest and 'android:versionCode="12"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4853,6 +4854,8 @@ def test_jarvis_screen_and_controls():
     panel_src = open("clicker/panel.py", encoding="utf-8").read()
     jarvis_src = open("clicker/jarvis.py", encoding="utf-8").read()
     tray_src = open("clicker/tray.py", encoding="utf-8").read()
+    manifest = open("android/AndroidManifest.xml", encoding="utf-8").read()
+    java = open(os.path.join("android", "java", "com", "clicker", "app", "MainActivity.java"), encoding="utf-8").read()
     check("Settings has action mode, action speed and safety gate controls", all(s in app_src for s in (
         "self.action_mode_var", "self.action_speed_var", "self.safety_gate_var",
         '"action_mode": self.mode_labels', '"action_speed": self.speed_labels',
@@ -4873,6 +4876,26 @@ def test_jarvis_screen_and_controls():
         'id="jsAgentsBtn"', 'id="jsSuggestBtn"', 'id="jaSettingsPanel"', 'id="jaAgentsPanel"',
         'id="jsSuggestPanel"', '/api/jarvis/settings', '/api/jarvis/agents', '/api/jarvis/suggestions',
         "function openJarvis", "function renderJarvisAgents", "function renderJarvisSuggestions")))
+    check("phone Jarvis screen is animated, multi-line and supports talk-over barge-in",
+          all(s in phone_mod.PHONE_PAGE for s in (
+              '<canvas id="jsOrb"', '<textarea id="jsInput"', 'function drawJarvisOn', 'function jarvisReply',
+              'function startBarge', 'function jarvisInterrupt', 'Android.listenLive', 'function startLiveListen',
+              'Shift+Enter', 'setTimeout(function(){ if($(\'jarvisScreen\').hidden) openJarvis(); }, 200)'))
+          and 'Android.stopSpeak(); Android.speak' not in phone_mod.PHONE_PAGE)
+    check("phone Jarvis can place real calls and save my number",
+          all(s in phone_mod.PHONE_PAGE for s in ("action === 'call'", 'Android.callNumber(target)', 'id="pcMyNumber"', 'id="pcSaveNumber"'))
+          and all(s in java for s in ('public void listenLive()', 'public void stopLiveListen()',
+                                      'public String callNumber(final String rawTarget)', 'ACTION_CALL',
+                                      'CONTACTS', 'getMyNumber()', 'setMyNumber('))
+          and "CALL_PHONE" in manifest and "READ_CONTACTS" in manifest)
+    standalone_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "android", "assets", "standalone.html"), encoding="utf-8").read()
+    check("standalone Android app has animated Jarvis screen and call action", all(s in standalone_src for s in (
+        'id="jarvisScreen"', 'id="jarvisCanvas"', 'id="jsInput"', 'function drawJarvis', 'function startBarge',
+        'function jarvisSpeakReply', 'A.callNumber', 'id="myNumber"', 'id="saveMyNumber"',
+        'window.clickerLivePartial', 'clickerSpokeDone')))
+    check("PC Jarvis screen uses a multi-line box and interrupts on talk or type",
+          all(s in jarvis_src for s in ('tk.Text', 'Shift-Return', 'def _listen_after_interrupt', 'cancel_running()', 'Interrupt'))
+          and "def jarvis_ask" in app_src and "_jarvis_retry" in app_src)
 
     folder = tempfile.mkdtemp(prefix="clicker_jarvis_ui_")
     keys = ("CLICKER_AGENTS", "CLICKER_AGENTS_DIR", "CLICKER_SUGGESTIONS", "CLICKER_CONFIG")

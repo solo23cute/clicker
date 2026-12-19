@@ -45,6 +45,15 @@ images, 3D, games and voices need no key.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
 
+## Clicker 3.5.4: Jarvis screen, talk-over voice and phone calls
+
+- **Phone Jarvis screen opens by itself and is no longer blank.** It now shows the animated arc-reactor character on a canvas (same look as the PC Jarvis orb, with shape variants), spins and pulses in each state, and shows moving voice bars while Jarvis speaks. Tap the character to start or stop hands-free talk. Add `?chat=1` to the phone link to open the normal chat page instead.
+- **Talk over Jarvis (barge-in) on phone and PC.** In hands-free mode on the phone, the microphone stays live while Jarvis thinks and speaks. Start talking and Jarvis stops at once, then sends what you said. On Android the app uses live speech recognition; on the phone browser it uses Chrome speech recognition when available. Say "stop" to stop Jarvis and keep listening. On the PC, the Jarvis screen now has a bigger multi-line box, the Send button shows Interrupt while Jarvis works, and Talk or typing over Jarvis interrupts the current task and starts listening or the new question. The existing Live voice mode still gives full talk-over voice on the PC.
+- **Bigger typing box.** The phone Jarvis box is a multi-line textarea that grows as you type (Enter sends, Shift+Enter makes a new line). The PC Jarvis box is also multi-line now (Enter sends, Shift+Enter makes a new line).
+- **Faster replies.** On the Android app, phone Jarvis speaks with the phone voice immediately instead of waiting for the PC voice download. In the phone browser, Jarvis starts the server voice but falls back to the browser voice after about 1 second if the server voice is slow or offline. Replies show as text at once.
+- **Real phone calls from the Android app.** Ask Jarvis "call Mom", "call 555 123 4567" or "call me". Save your own number under Phone > My phone number. The first call asks Android for Phone and Contacts permission. If Phone permission is denied, the dialer opens with the number so you can tap Call. The existing Call Jarvis button still makes the free Wi-Fi voice call inside Clicker.
+- **Builds:** `Clicker.apk` (version 3.5.4, versionCode 12) and `Clicker.exe` are rebuilt for this release.
+
 ## Clicker 3.5.3: Chrome extension
 
 **Clicker for Chrome** is a free, original Manifest V3 extension in `chrome_extension/` (also zipped at `downloads/ClickerChromeExtension.zip`).

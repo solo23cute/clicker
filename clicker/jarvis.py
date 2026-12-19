@@ -15,16 +15,22 @@ class JarvisWindow:
         self.app = app
         self.win = tk.Toplevel(app.root)
         self.win.title("Jarvis - Clicker")
-        self.win.geometry("600x780")
-        self.win.minsize(500, 640)
+        self.win.geometry("620x800")
+        self.win.minsize(520, 660)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.pal = theme.palette(app.cfg)
+        self.win.configure(bg=self.pal["dark"])
         self.phase = 0.0
         self._alive = True
+        self._interrupt_tries = 0
         self._build()
         self.apply_theme(self.pal)
         self._load_history()
         self._tick()
+        try:
+            self.win.after(80, self.lift)
+        except Exception:
+            pass
 
     def _build(self):
         self.header = tk.Frame(self.win, bg=self.pal["dark"])
@@ -45,11 +51,12 @@ class JarvisWindow:
 
         self.orb_frame = tk.Frame(self.win, bg=self.pal["dark"])
         self.orb_frame.pack(fill="x", pady=(2, 0))
-        self.canvas = tk.Canvas(self.orb_frame, width=190, height=190, bg=self.pal["dark"],
-                                highlightthickness=0, bd=0)
+        self.canvas = tk.Canvas(self.orb_frame, width=200, height=200, bg=self.pal["dark"],
+                                highlightthickness=0, bd=0, cursor="hand2")
         self.canvas.pack()
-        self.status_label = tk.Label(self.orb_frame, text="Ready", bg=self.pal["dark"], fg=self.pal["bright"],
-                                     font=("Segoe UI", -11, "bold"))
+        self.canvas.bind("<Button-1>", lambda _e: self.talk())
+        self.status_label = tk.Label(self.orb_frame, text="Tap the character or Talk to speak", bg=self.pal["dark"],
+                                     fg=self.pal["bright"], font=("Segoe UI", -11, "bold"))
         self.status_label.pack(pady=(0, 4))
 
         self.log = scrolledtext.ScrolledText(self.win, bg=self.pal["panel"], fg="#e6fbff", relief="flat",
@@ -62,10 +69,13 @@ class JarvisWindow:
 
         self.input_row = tk.Frame(self.win, bg=self.pal["dark"])
         self.input_row.pack(fill="x", padx=14, pady=(0, 4))
-        self.entry = tk.Entry(self.input_row, bg=self.pal["panel"], fg="#e6fbff",
-                              insertbackground=self.pal["bright"], relief="flat", font=("Segoe UI", -12))
-        self.entry.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 6))
-        self.entry.bind("<Return>", lambda _e: self.send())
+        self.entry = tk.Text(self.input_row, bg=self.pal["panel"], fg="#e6fbff",
+                             insertbackground=self.pal["bright"], relief="flat", font=("Segoe UI", -12),
+                             height=3, wrap="word", padx=8, pady=7)
+        self.entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.entry.bind("<Return>", self._on_return)
+        self.entry.bind("<KP_Enter>", self._on_return)
+        self.entry.bind("<Shift-Return>", lambda _e: None)
         self.send_btn = self._button(self.input_row, "Send", self.send, accent=True)
         self.send_btn.pack(side="left", padx=2)
 
@@ -75,7 +85,8 @@ class JarvisWindow:
         self.talk_btn.pack(side="left", padx=(0, 4))
         self.stop_btn = self._button(self.action_row, "Stop", self.stop)
         self.stop_btn.pack(side="left", padx=4)
-        self._button(self.action_row, "Live voice", self.toggle_live_voice).pack(side="left", padx=4)
+        self.live_btn = self._button(self.action_row, "Live voice", self.toggle_live_voice)
+        self.live_btn.pack(side="left", padx=4)
         self._button(self.action_row, "Agents", lambda: self.app.open_panel(tab="Agents")).pack(side="left", padx=4)
         self._button(self.action_row, "Suggestions", lambda: self.app.open_panel(tab="Suggestions")).pack(side="left", padx=4)
         self._button(self.action_row, "Phone link", lambda: self.app.show_phone_link(copy=True)).pack(side="right", padx=2)
@@ -86,6 +97,24 @@ class JarvisWindow:
                          activebackground=self.pal["core"], activeforeground=self.pal["dark"],
                          relief="flat", bd=0, font=("Segoe UI", -11, "bold" if accent else "normal"),
                          padx=11, pady=6, cursor="hand2", highlightthickness=0)
+
+    def _on_return(self, _event=None):
+        if _event is not None and getattr(_event, "state", 0) & 0x0001:
+            return None
+        self.send()
+        return "break"
+
+    def _get_input(self):
+        try:
+            return self.entry.get("1.0", "end").strip()
+        except Exception:
+            return ""
+
+    def _clear_input(self):
+        try:
+            self.entry.delete("1.0", "end")
+        except Exception:
+            pass
 
     def apply_theme(self, pal):
         self.pal = pal
@@ -155,25 +184,51 @@ class JarvisWindow:
 
     def set_busy(self, busy):
         try:
-            self.send_btn.config(state="disabled" if busy else "normal")
+            self.send_btn.config(state="normal", text="Interrupt" if busy else "Send")
         except Exception:
             pass
 
     def send(self):
-        text = self.entry.get().strip()
+        text = self._get_input()
         if not text:
             self.show_status("Type a message first.")
             return
-        self.entry.delete(0, "end")
+        self._clear_input()
         self.app.jarvis_ask(text)
 
     def talk(self):
-        self.app.bar.show()
         if getattr(self.app.bar, "recording", False):
             self.app.bar.stop_talk()
-        else:
-            self.app.bar.start_talk()
-        self.show_status("Use the small ask bar to talk. Your words show here.")
+            return
+        if getattr(self.app, "busy", False) or getattr(getattr(self.app, "pet", None), "state", "") == "speaking":
+            self.show_status("Interrupting Jarvis...")
+            try:
+                if getattr(self.app, "busy", False):
+                    self.app.cancel_running()
+                self.app.speaker.stop()
+            except Exception:
+                pass
+            self._interrupt_tries = 0
+            self._listen_after_interrupt()
+            return
+        self._start_jarvis_listen()
+
+    def _listen_after_interrupt(self):
+        if not self._alive:
+            return
+        if getattr(self.app, "busy", False) and self._interrupt_tries < 30:
+            self._interrupt_tries += 1
+            try:
+                self.win.after(120, self._listen_after_interrupt)
+            except Exception:
+                pass
+            return
+        self._start_jarvis_listen()
+
+    def _start_jarvis_listen(self):
+        self.app.bar.show()
+        self.app.bar.start_talk()
+        self.show_status("Listening... speak now. You can talk over Jarvis to interrupt.")
 
     def toggle_live_voice(self):
         running = False
@@ -192,7 +247,22 @@ class JarvisWindow:
         try:
             self.win.deiconify()
             self.win.lift()
+            try:
+                self.win.attributes("-topmost", True)
+                self.win.after(900, lambda: self._drop_topmost())
+            except Exception:
+                pass
             self.win.focus_force()
+            try:
+                self.entry.focus_set()
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _drop_topmost(self):
+        try:
+            self.win.attributes("-topmost", False)
         except Exception:
             pass
 
@@ -210,10 +280,12 @@ class JarvisWindow:
                 self.show_status(live)
             elif getattr(self.app.bar, "recording", False):
                 self.show_status("Listening...")
+            elif getattr(self.app, "realtime_running", lambda: False)():
+                self.show_status("Live voice is on. Talk over Jarvis. Say stop to stop.")
             else:
                 self.show_status({
-                    "idle": "Ready", "listening": "Listening...", "thinking": "Thinking...",
-                    "working": "Working...", "speaking": "Speaking...",
+                    "idle": "Tap the character or Talk to speak", "listening": "Listening...", "thinking": "Thinking...",
+                    "working": "Working...", "speaking": "Speaking... (talk to interrupt)",
                 }.get(state, "Ready"))
         except Exception:
             pass

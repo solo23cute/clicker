@@ -34,7 +34,7 @@ h1{margin:0;font-size:16px;letter-spacing:2px;color:var(--core);line-height:1.1}
 .chip{flex:none;border:1px solid rgba(var(--core-rgb),.3);background:rgba(var(--panel-rgb),.8);color:var(--bright);border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600}
 .chip:active{background:var(--core);color:var(--dark)}
 .composer{display:flex;gap:7px;align-items:center;padding:8px 10px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid rgba(var(--core-rgb),.18);background:rgba(var(--bg-rgb),.94);flex:none}
-.composer input{flex:1;min-width:0;background:var(--panel);border:1px solid rgba(var(--core-rgb),.35);color:#e6fbff;border-radius:14px;padding:11px 12px;font-size:15px;outline:none}
+.composer textarea{flex:1;min-width:0;min-height:44px;max-height:120px;resize:none;background:var(--panel);border:1px solid rgba(var(--core-rgb),.35);color:#e6fbff;border-radius:14px;padding:10px 12px;font-family:inherit;font-size:15px;line-height:1.35;outline:none}
 .iconBtn{flex:none;border:1px solid rgba(var(--core-rgb),.45);background:rgba(var(--panel-rgb),.85);color:var(--bright);border-radius:12px;padding:10px 11px;font-size:12px;font-weight:700}
 .iconBtn:active{background:var(--core);color:var(--dark)}
 #sendBtn{flex:none;border:0;border-radius:14px;padding:11px 16px;font-size:14px;font-weight:800;background:linear-gradient(135deg,var(--ring),var(--core));color:var(--dark)}
@@ -58,6 +58,23 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
 .appItem{width:100%;text-align:left;border:1px solid rgba(var(--core-rgb),.22);background:rgba(var(--panel-rgb),.8);color:#e6fbff;border-radius:12px;padding:11px 12px;margin-top:6px;font-size:14px}
 .appItem:active{background:var(--core);color:var(--dark)}
 .screenItem{width:100%;text-align:left;border:1px solid rgba(var(--core-rgb),.3);background:rgba(var(--panel-rgb),.8);color:var(--bright);border-radius:10px;padding:8px 10px;margin-top:6px;font-size:12px}
+.jarvisscreen{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;gap:6px;padding:calc(8px + env(safe-area-inset-top,0px)) 12px calc(8px + env(safe-area-inset-bottom,0px));height:100dvh;max-height:100dvh;overflow:hidden;background:radial-gradient(circle at 50% 16%,var(--ring) 0,transparent 55%),var(--bg);color:#e6fbff}
+.jarvisscreen[hidden]{display:none}
+.jshead{display:flex;align-items:center;gap:10px;flex:0 0 auto}.jshead h2{margin:0;font-size:19px;letter-spacing:2px;color:var(--core)}.jshead small{color:var(--bright);margin-right:auto}
+.jshead button{border:1px solid rgba(var(--core-rgb),.4);background:rgba(var(--panel-rgb),.92);color:var(--bright);border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700}
+.jstage{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:2px}
+#jarvisCanvas{display:block;width:min(54vw,210px);height:min(54vw,210px);max-height:31vh;touch-action:manipulation;cursor:pointer}
+#jsState{text-align:center;color:var(--bright);font-weight:700;font-size:14px;min-height:18px}
+.jshint{font-size:11px;color:var(--bright);text-align:center;min-height:14px}
+#jsLog{flex:1 1 auto;min-height:56px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:8px;background:rgba(var(--panel-rgb),.72);border:1px solid rgba(var(--core-rgb),.28);border-radius:16px}
+#jsLog .msg{max-width:92%}
+.jscomposer{display:flex;gap:6px;align-items:flex-end;flex:0 0 auto}
+.jscomposer textarea{flex:1;min-width:0;min-height:56px;max-height:132px;resize:none;background:var(--panel);border:1px solid rgba(var(--core-rgb),.35);color:#e6fbff;border-radius:16px;padding:10px 12px;font-family:inherit;font-size:16px;line-height:1.35;outline:none}
+.jsbtns{display:flex;flex-direction:column;gap:4px;flex:0 0 auto}
+.jsbtns button{border:1px solid rgba(var(--core-rgb),.4);border-radius:14px;min-width:62px;height:34px;font-weight:800;font-size:12px;padding:0 9px;background:rgba(var(--panel-rgb),.9);color:var(--bright)}
+.jsbtns button.primary{background:linear-gradient(135deg,var(--ring),var(--core));color:var(--dark);border:0}
+.jsrow{display:flex;gap:5px;justify-content:center;flex-wrap:wrap;flex:0 0 auto}
+.jsrow button{border:1px solid rgba(var(--core-rgb),.4);background:rgba(var(--panel-rgb),.92);color:var(--bright);border-radius:999px;padding:7px 11px;font-size:12px;font-weight:700}
 </style>
 </head>
 <body>
@@ -67,6 +84,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     <div><h1>CLICKER</h1><div class="small" id="modeLine">On this phone</div></div>
   </div>
   <div class="headbtns">
+    <button class="mini" id="jarvisBtn">Jarvis</button>
     <button class="mini" id="aiBtn">AI</button>
     <button class="mini" id="phoneBtn">Phone</button>
     <button class="mini" id="pcBtn">PC</button>
@@ -91,9 +109,17 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
 
 <div class="composer">
   <button class="iconBtn" id="micBtn" title="Talk">Mic</button>
-  <input id="input" placeholder="Ask anything or say: open YouTube" autocomplete="off" autocapitalize="sentences">
+  <textarea id="input" rows="1" placeholder="Ask anything or say: open YouTube" autocomplete="off" autocapitalize="sentences"></textarea>
   <button id="speakBtn" class="iconBtn" title="Voice replies">Voice</button>
   <button id="sendBtn">Send</button>
+</div>
+
+<div id="jarvisScreen" class="jarvisscreen" hidden>
+  <div class="jshead"><h2>J A R V I S</h2><small id="jsWho">tap the character to talk</small><button id="jsCloseBtn" type="button">Close</button></div>
+  <div class="jstage"><canvas id="jarvisCanvas" width="260" height="260" aria-label="Jarvis character"></canvas><div id="jsState">Ready</div><div class="jshint">Tap the character or Talk to speak. Speak anytime to interrupt Jarvis.</div></div>
+  <div id="jsLog"></div>
+  <div class="jscomposer"><textarea id="jsInput" rows="2" placeholder="Type to Jarvis... (Shift+Enter for a new line)" autocomplete="off" enterkeyhint="send"></textarea><div class="jsbtns"><button class="primary" id="jsSendBtn" type="button">Send</button><button id="jsTalkBtn" type="button">Talk</button><button id="jsConvoBtn" type="button">Hands-free: Off</button></div></div>
+  <div class="jsrow"><button id="jsStopBtn" type="button">Stop</button><button id="jsPhoneCallBtn" type="button">Call a number</button></div>
 </div>
 
 <div class="panel" id="colorPanel">
@@ -155,6 +181,9 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
 <div class="panel" id="phonePanel">
   <div class="panelHead"><h2>Phone</h2><button class="mini" data-close="phonePanel">Close</button></div>
   <div class="infoBox" id="phoneInfoBox">Tap Phone info to check battery and storage.</div>
+  <label>My phone number (so Jarvis can call you)<input id="myNumber" type="tel" placeholder="+1 555 123 4567" autocomplete="off"></label>
+  <div class="row"><button class="primary" id="saveMyNumber">Save my number</button></div>
+  <div id="myNumberMsg" class="small"></div>
   <h3>PHONE SETTINGS</h3>
   <div class="grid" id="settingsGrid"></div>
   <h3>PHONE CONTROL</h3>
@@ -240,6 +269,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     el.textContent = text;
     $('chat').appendChild(el);
     $('chat').scrollTop = $('chat').scrollHeight;
+    if (jVisible() && role === 'assistant' && String(text).trim() !== 'Thinking...') { jAdd('bot', text); jarvisMirror = String(text); }
     return el;
   }
 
@@ -255,10 +285,257 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     addMessage('assistant', 'Hi. I am Clicker on your phone. I can chat with AI, open apps, check battery and storage, open phone settings, and read the screen when phone control is on. Tap AI to pick Freebuff AI, ChatGPT, Gemini, Clicker Free or any AI. Tap PC to connect to your computer or stay on the phone.');
   }
 
-  function speakText(text){
-    if (!A || !cfg.speak || !text) { return; }
-    try { A.speak(String(text).replace(/[*#`_]/g, '').slice(0, 4000)); } catch(e){}
+  var heardCb = null, listenEndCb = null, listenErrCb = null, spokeCb = null, speakGen = 0;
+  var speakingActive = false, speakingText = '', liveCb = null, liveStopCb = null;
+  var bargeActive = false, bargeHeard = '', bargeTimer = null, bargeSawSpeech = false;
+  var jarvisConvo = false, jarvisTurn = 0, jarvisState = 'ready', jarvisMirror = '', jarvisPhase = 0, lastTs = 0;
+  var phoneCallCallback = null;
+  window.clickerSpokeDone = function(){ var cb = spokeCb; spokeCb = null; speakingActive = false; speakingText = ''; if (cb) cb(); };
+  function jVisible(){ return $('jarvisScreen') && !$('jarvisScreen').hidden; }
+  function jSetState(s){
+    jarvisState = s || 'ready';
+    var label = $('jsState');
+    if (label) label.textContent = {ready:'Ready', listening:'Listening...', thinking:'Thinking...', speaking:'Speaking...', working:'Working...'}[jarvisState] || 'Ready';
   }
+  function jAdd(cls, text){
+    var box = $('jsLog'); if (!box) return null;
+    var d = document.createElement('div'); d.className = 'msg ' + cls; d.textContent = text; box.appendChild(d); box.scrollTop = box.scrollHeight; return d;
+  }
+  function jUpdateConvoBtn(){
+    var b = $('jsConvoBtn'), t = $('jsTalkBtn');
+    if (b) b.textContent = 'Hands-free: ' + (jarvisConvo ? 'On' : 'Off');
+    if (t) t.textContent = jarvisConvo ? 'Stop' : 'Talk';
+  }
+  function stopSpeak(){
+    speakGen++; spokeCb = null; speakingActive = false; speakingText = '';
+    try { if (A && A.stopSpeak) A.stopSpeak(); } catch(e){}
+  }
+  function speakText(text, done){
+    if (!A || !cfg.speak || !text) { if (done) done(); return; }
+    var gen = ++speakGen; speakingActive = true; speakingText = String(text || '');
+    if (jVisible()) jSetState('speaking');
+    var finish = function(){
+      if (gen !== speakGen) return;
+      speakingActive = false; speakingText = '';
+      if (done) done();
+      else if (jVisible()) { if (jarvisConvo) jarvisListenOnce(); else jSetState('ready'); }
+    };
+    spokeCb = finish;
+    try { A.speak(String(text).replace(/[*#`_]/g, '').slice(0, 4000)); } catch(e){ spokeCb = null; finish(); }
+  }
+  function cleanWords(text){ return String(text || '').toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').split(/\s+/).filter(Boolean); }
+  function isStopPhrase(text){ return /^(?:stop|stop jarvis|stop clicker|cancel|abort|wait|quiet|be quiet|enough|never mind)$/i.test(String(text || '').trim()); }
+  function echoOfJarvis(text){
+    if (!speakingActive) return false;
+    var words = cleanWords(text); if (!words.length) return true;
+    var jarvis = cleanWords(speakingText); if (!jarvis.length) return false;
+    var inside = 0; words.forEach(function(w){ if (jarvis.indexOf(w) >= 0) inside++; });
+    return inside / words.length >= 0.65;
+  }
+  window.clickerLivePartial = function(text){ if (liveCb) liveCb(String(text || ''), false); };
+  window.clickerLiveHeard = function(text){ if (liveCb) { var cb = liveCb; liveCb = null; cb(String(text || ''), true); } };
+  window.clickerLiveStopped = function(){ liveCb = null; var cb = liveStopCb; liveStopCb = null; if (cb) cb(); };
+  function startLiveListen(onSpeech, onStop){
+    stopLiveListen(); liveCb = onSpeech || null; liveStopCb = onStop || null;
+    if (A && A.listenLive) { try { A.listenLive(); return; } catch(e){} }
+    liveCb = null; liveStopCb = null;
+  }
+  function stopLiveListen(){
+    liveCb = null; liveStopCb = null;
+    if (A && A.stopLiveListen) { try { A.stopLiveListen(); } catch(e){} }
+  }
+  function finishBarge(){
+    bargeActive = false; bargeSawSpeech = false; bargeHeard = '';
+    if (bargeTimer) { clearTimeout(bargeTimer); bargeTimer = null; }
+    stopLiveListen();
+  }
+  function startBarge(onInterrupt){
+    if (bargeActive) return;
+    bargeActive = true; bargeSawSpeech = false; bargeHeard = '';
+    var stopAndSend = function(kind, text){ finishBarge(); if (onInterrupt) onInterrupt(kind, text); };
+    function begin(){
+      if (!bargeActive) return;
+      startLiveListen(function(text, isFinal){
+        if (!bargeActive) return;
+        text = String(text || '').trim(); if (!text) return;
+        if (!bargeSawSpeech) {
+          if (isStopPhrase(text)) { stopSpeak(); stopAndSend('__stop__', text); return; }
+          if (speakingActive && echoOfJarvis(text)) {
+            if (isFinal) setTimeout(function(){ if (bargeActive && !bargeSawSpeech) begin(); }, 120);
+            return;
+          }
+          var words = cleanWords(text);
+          if (!isFinal && words.length < 2) return;
+          bargeSawSpeech = true; bargeHeard = text; stopSpeak();
+          if (onInterrupt) onInterrupt('__barge__', text);
+        } else if (text.length >= bargeHeard.length) { bargeHeard = text; }
+        if (isFinal) { stopAndSend('__speech__', bargeHeard); return; }
+        if (bargeTimer) clearTimeout(bargeTimer);
+        bargeTimer = setTimeout(function(){ if (!bargeActive) return; var t = bargeHeard; stopAndSend('__speech__', t); }, 900);
+      }, function(){
+        if (!bargeActive) return;
+        if (bargeSawSpeech && bargeHeard) { var t = bargeHeard; stopAndSend('__speech__', t); }
+        else if (speakingActive) { setTimeout(function(){ if (bargeActive && !bargeSawSpeech) begin(); }, 150); }
+        else { finishBarge(); }
+      });
+    }
+    begin();
+  }
+  function jarvisInterrupt(kind, text){
+    if (!jVisible()) return;
+    if (kind === '__stop__') { jarvisTurn++; if (jarvisConvo) jarvisListenOnce(); else jSetState('ready'); return; }
+    if (kind === '__barge__') { jSetState('listening'); return; }
+    if (kind === '__speech__') { jarvisTurn++; sendText(String(text || '').trim()); }
+  }
+  function jarvisListenOnce(){
+    if (!jarvisConvo || !jVisible()) return;
+    finishBarge();
+    var token = ++jarvisTurn;
+    jSetState('listening');
+    heardCb = function(text){
+      if (token !== jarvisTurn) return;
+      heardCb = null; listenEndCb = null; listenErrCb = null;
+      text = String(text || '').trim();
+      if (!text) { setTimeout(jarvisListenOnce, 300); return; }
+      sendText(text);
+    };
+    listenEndCb = function(){
+      if (token !== jarvisTurn) return;
+      if (jarvisConvo && jVisible() && jarvisState === 'listening') setTimeout(jarvisListenOnce, 350);
+      else if (jarvisState === 'listening') jSetState('ready');
+    };
+    listenErrCb = function(message){
+      if (token !== jarvisTurn) return;
+      jarvisConvo = false; jUpdateConvoBtn(); jSetState('ready'); jAdd('note', 'Problem: ' + (message || 'Mic problem'));
+    };
+    if (!A || !A.listen) { listenErrCb('Voice input needs the Clicker Android app.'); return; }
+    try { A.listen(); } catch(e){ listenErrCb('Mic problem'); }
+  }
+  function jarvisSpeakReply(text){
+    speakText(text, function(){
+      if (!jVisible()) return;
+      if (jarvisConvo) jarvisListenOnce(); else jSetState('ready');
+    });
+    if (jarvisConvo && jVisible() && A && A.listenLive) startBarge(jarvisInterrupt);
+  }
+  function setJarvisConvo(on, forceListen){
+    on = !!on;
+    if (on === jarvisConvo && !forceListen) { jUpdateConvoBtn(); return; }
+    jarvisConvo = on; jUpdateConvoBtn();
+    if (on) { finishBarge(); stopSpeak(); jarvisTurn++; jarvisListenOnce(); }
+    else { jarvisTurn++; finishBarge(); stopSpeak(); jSetState('ready'); }
+  }
+  function showJarvis(){
+    $('jarvisScreen').hidden = false;
+    jUpdateConvoBtn();
+    jSetState(jarvisConvo ? 'listening' : 'ready');
+    if (jarvisConvo) jarvisListenOnce();
+  }
+  function hideJarvis(){
+    jarvisConvo = false; jUpdateConvoBtn(); jarvisTurn++; finishBarge(); stopSpeak();
+    $('jarvisScreen').hidden = true; jSetState('ready');
+  }
+  function phoneCallResult(target){
+    target = String(target || '').trim();
+    if (!target) return 'Say who to call, a contact name or a phone number.';
+    if (!A || !A.callNumber) return 'Phone calling needs the updated Clicker Android app. Install the new Clicker.apk.';
+    try { return String(A.callNumber(target)); } catch(e){ return 'Could not start the call.'; }
+  }
+  function jPalette(){
+    var cs = getComputedStyle(document.documentElement);
+    return {
+      core: (cs.getPropertyValue('--core') || '').trim() || '#22d3ee',
+      bright: (cs.getPropertyValue('--bright') || '').trim() || '#a5f3fc',
+      ring: (cs.getPropertyValue('--ring') || '').trim() || '#0e7490',
+      dark: (cs.getPropertyValue('--dark') || '').trim() || '#04121f',
+      gold: (cs.getPropertyValue('--gold') || '').trim() || '#f5c15c'
+    };
+  }
+  function jStateColors(state){
+    var p = jPalette();
+    if (state === 'listening') { p.core = '#34d399'; p.ring = '#047857'; p.bright = '#a7f3d0'; }
+    else if (state === 'thinking') { p.core = '#818cf8'; p.ring = '#4338ca'; p.bright = '#c7d2fe'; }
+    else if (state === 'speaking') { p.core = '#38bdf8'; p.ring = '#0369a1'; p.bright = '#e0f2fe'; }
+    return p;
+  }
+  function jPoly(ctx, pts, fill, stroke, lw){
+    ctx.beginPath(); pts.forEach(function(pt, i){ if (i === 0) ctx.moveTo(pt[0], pt[1]); else ctx.lineTo(pt[0], pt[1]); }); ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+  }
+  function jShapePoints(shape, cx, cy, r){
+    var pts = [];
+    if (shape === 'hexagon') { for (var i=0;i<6;i++) { var a=Math.PI/180*(60*i-90); pts.push([cx+Math.cos(a)*r, cy+Math.sin(a)*r]); } }
+    else if (shape === 'diamond') { pts.push([cx, cy-r], [cx+r*0.82, cy], [cx, cy+r], [cx-r*0.82, cy]); }
+    else if (shape === 'star') { for (var k=0;k<10;k++) { var rr=k%2===0?r:r*0.44; var b=Math.PI/180*(36*k-90); pts.push([cx+Math.cos(b)*rr, cy+Math.sin(b)*rr]); } }
+    else if (shape === 'shield') { pts.push([cx-r*0.74, cy-r*0.9], [cx+r*0.74, cy-r*0.9], [cx+r*0.86, cy-r*0.18], [cx+r*0.55, cy+r*0.55], [cx, cy+r], [cx-r*0.55, cy+r*0.55], [cx-r*0.86, cy-r*0.18]); }
+    else if (shape === 'robot') { pts.push([cx-r*0.75, cy-r*0.78], [cx+r*0.75, cy-r*0.78], [cx+r*0.85, cy+r*0.78], [cx-r*0.85, cy+r*0.78]); }
+    return pts;
+  }
+  function jVoiceBars(ctx, cx, baseY, t, col, count, gap, width, amp){
+    var startX = cx - (count - 1) * gap / 2;
+    for (var i=0;i<count;i++){
+      var level = 0.35 + 0.35 * Math.abs(Math.sin(t * 5.5 + i * 0.9)) + 0.30 * Math.abs(Math.sin(t * 8.7 + i * 1.7));
+      var h = 5 + level * amp;
+      ctx.strokeStyle = i % 2 === 0 ? col.bright : col.core; ctx.lineWidth = width; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(startX + i * gap, baseY); ctx.lineTo(startX + i * gap, baseY - h); ctx.stroke();
+    }
+  }
+  function drawJarvis(t){
+    var canvas = $('jarvisCanvas'); if (!canvas || !jVisible()) return;
+    var ctx = canvas.getContext('2d'); if (!ctx) return;
+    var W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
+    ctx.clearRect(0, 0, W, H);
+    var state = jarvisState === 'ready' ? 'idle' : jarvisState;
+    var col = jStateColors(state), pal = jPalette();
+    var glow = ctx.createRadialGradient(cx, cy, 12, cx, cy, W * 0.5);
+    glow.addColorStop(0, col.ring + '88'); glow.addColorStop(0.62, col.ring + '22'); glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, W * 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.shadowColor = col.core; ctx.shadowBlur = 20; ctx.fillStyle = pal.dark;
+    ctx.beginPath(); ctx.arc(cx, cy, 86, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = col.ring; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
+    ctx.strokeStyle = col.ring; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, 106, 0, Math.PI * 2); ctx.stroke();
+    var fast = (state === 'thinking' || state === 'working'), rot = t * (fast ? 1.1 : 0.35);
+    for (var i=0;i<36;i++){
+      var a = rot + i * Math.PI * 2 / 36, lit = (i + Math.floor(t)) % 4 === 0;
+      var r1 = lit ? 82 : 87;
+      ctx.strokeStyle = lit ? col.bright : col.ring; ctx.lineWidth = lit ? 2.6 : 1.2;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * 100, cy + Math.sin(a) * 100); ctx.stroke();
+    }
+    ctx.save(); ctx.translate(0, Math.sin(t * 0.8) * 3);
+    var shape = avatarShape();
+    if (shape !== 'orb' && jShapePoints(shape, cx, cy, 62).length) {
+      jPoly(ctx, jShapePoints(shape, cx, cy, 62), pal.dark, col.ring, 3);
+      jPoly(ctx, jShapePoints(shape, cx, cy, 42), null, col.core, 3);
+      if (shape === 'robot') { ctx.strokeStyle = col.core; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy - 62); ctx.lineTo(cx, cy - 80); ctx.stroke(); ctx.fillStyle = col.bright; ctx.beginPath(); ctx.arc(cx, cy - 83, 5, 0, Math.PI * 2); ctx.fill(); }
+    } else {
+      var rotDeg = rot * 57.2958;
+      for (var j=0;j<3;j++) { ctx.strokeStyle = col.core; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(cx, cy, 64, (rotDeg + j * 120) * Math.PI / 180, (rotDeg + j * 120 + 56) * Math.PI / 180); ctx.stroke(); }
+    }
+    ctx.strokeStyle = col.bright; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(cx, cy, 44 + Math.sin(t * 2.2) * 4, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = col.ring; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, 29, 0, Math.PI * 2); ctx.stroke();
+    var radius = 20 + (state === 'speaking' ? 4.5 : 0) + Math.sin(t * 3) * 2.5;
+    ctx.save(); ctx.shadowColor = col.core; ctx.shadowBlur = 26; ctx.fillStyle = col.ring; ctx.beginPath(); ctx.arc(cx, cy, radius + 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col.core; ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx, cy - 1, 6.5, 0, Math.PI * 2); ctx.fill();
+    if (shape === 'robot') { ctx.fillStyle = col.bright; ctx.beginPath(); ctx.arc(cx - 26, cy - 26, 6, 0, Math.PI * 2); ctx.arc(cx + 26, cy - 26, 6, 0, Math.PI * 2); ctx.fill(); }
+    if (state === 'listening') {
+      for (var k=0;k<2;k++) { var rr = 56 + (((t * 1.3 + k * 0.5) % 1) * 38); ctx.strokeStyle = col.bright; ctx.globalAlpha = 0.35 + 0.5 * (1 - (rr - 56) / 38); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.globalAlpha = 1; jVoiceBars(ctx, cx, 228, t, col, 7, 11, 4, 20);
+    } else if (state === 'speaking') {
+      jVoiceBars(ctx, cx, 232, t, col, 11, 12, 5, 44);
+      ctx.fillStyle = col.bright; ctx.globalAlpha = 0.18; ctx.beginPath(); ctx.arc(cx, cy, 104 + Math.sin(t * 3.2) * 5, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    } else if (state === 'thinking' || state === 'working') {
+      var speed = state === 'thinking' ? 2.8 : 1.8;
+      for (var m=0;m<6;m++) { var ma = t * speed + m * Math.PI * 2 / 6, px = cx + Math.cos(ma) * 72, py = cy + Math.sin(ma) * 72; ctx.fillStyle = col.bright; ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill(); }
+    }
+    ctx.restore();
+  }
+  function jarvisFrame(ts){
+    requestAnimationFrame(jarvisFrame);
+    var dt = Math.min(0.06, (ts - lastTs) / 1000 || 0.016); lastTs = ts; jarvisPhase += dt * 3.2;
+    drawJarvis(jarvisPhase);
+  }
+  requestAnimationFrame(jarvisFrame);
 
   function chatUrl(base){
     var b = String(base || '').trim().replace(/\/+$/, '');
@@ -268,17 +545,28 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     return b + '/chat/completions';
   }
 
+  var activeReqId = '';
   function setBusy(value){
     busy = value;
-    $('sendBtn').disabled = value;
+    $('sendBtn').disabled = false;
     $('sendBtn').textContent = value ? '...' : 'Send';
   }
 
   function sendText(raw){
     var text = String(raw || '').trim();
-    if (!text || busy) { return; }
+    if (!text) { return; }
+    var jvis = jVisible();
+    if (jvis) {
+      finishBarge(); jarvisTurn++; stopSpeak(); jSetState('thinking');
+      if (A && A.stopListen) { try { A.stopListen(); } catch(e){} }
+    }
+    if (busy) { activeReqId = ''; setBusy(false); }
     addMessage('user', text);
-    if (handleLocalCommand(text)) { return; }
+    var beforeMirror = jarvisMirror;
+    if (handleLocalCommand(text)) {
+      if (jvis && !speakingActive && jarvisMirror !== beforeMirror) { jarvisSpeakReply(jarvisMirror); }
+      return;
+    }
     if (!A) {
       addMessage('assistant', 'AI chat and phone actions need the Clicker Android app.');
       return;
@@ -297,15 +585,19 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     history.push({role:'user', content:text});
     var thinking = addMessage('assistant', 'Thinking...');
     var reqId = 'r' + (++reqSeq);
-    pending[reqId] = {thinking:thinking};
+    activeReqId = reqId;
+    pending[reqId] = {thinking:thinking, jthinking: jvis ? jAdd('work', 'Clicker is thinking...') : null};
     var messages = [{role:'system', content:SYSTEM_PROMPT}].concat(history.slice(-10));
     var payload = {model: cfg.model, messages: messages};
     setBusy(true);
     try {
       A.aiPost(chatUrl(cfg.base), String(cfg.key || '').trim(), JSON.stringify(payload), reqId);
+      if (jvis && jarvisConvo && A && A.listenLive) { startBarge(jarvisInterrupt); }
     } catch(e){
       delete pending[reqId];
+      if (pending[reqId] && pending[reqId].jthinking) pending[reqId].jthinking.remove();
       thinking.textContent = 'Could not start the request: ' + e;
+      if (jvis) { jAdd('bot', 'Could not start the request: ' + e); jSetState('ready'); }
       setBusy(false);
     }
   }
@@ -314,18 +606,28 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     var item = pending[id];
     if (!item) { return; }
     delete pending[id];
+    if (activeReqId && id !== activeReqId) {
+      if (item.thinking && item.thinking.parentNode) item.thinking.parentNode.removeChild(item.thinking);
+      if (item.jthinking && item.jthinking.parentNode) item.jthinking.parentNode.removeChild(item.jthinking);
+      return;
+    }
+    activeReqId = '';
     setBusy(false);
+    if (item.jthinking && item.jthinking.parentNode) item.jthinking.parentNode.removeChild(item.jthinking);
     var result = null;
     try { result = JSON.parse(resultText); } catch(e){ result = null; }
     if (!result || !result.ok || !String(result.text || '').trim()) {
-      item.thinking.textContent = (result && result.error) ? result.error : 'The AI service sent an empty or broken reply. Try again.';
+      var errText = (result && result.error) ? result.error : 'The AI service sent an empty or broken reply. Try again.';
+      item.thinking.textContent = errText;
+      if (jVisible()) { jAdd('note', errText); jSetState('ready'); }
       scrollChat();
       return;
     }
     var reply = String(result.text).trim();
     item.thinking.textContent = reply;
     history.push({role:'assistant', content:reply});
-    speakText(reply);
+    if (jVisible()) { jAdd('bot', reply); jarvisSpeakReply(reply); }
+    else speakText(reply);
     scrollChat();
   };
 
@@ -541,6 +843,13 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     var avatarMatch = text.match(/^avatar\s+(orb|hexagon|diamond|star|shield|robot)$/i);
     if (avatarMatch) { cfg.avatar = avatarMatch[1].toLowerCase(); saveConfig(); applyAvatar(cfg.avatar); addMessage('assistant', 'Avatar changed to ' + cfg.avatar + ' on your phone.'); return true; }
     if (!A) { return false; }
+    var callMatch = text.match(/^(?:call|dial)\s+(.+)$/i);
+    if (callMatch) {
+      var who = callMatch[1].trim();
+      if (/^(jarvis|clicker)$/i.test(who)) { showJarvis(); addMessage('assistant', 'Jarvis is open. Tap Talk for hands-free voice.'); return true; }
+      addMessage('assistant', phoneCallResult(who));
+      return true;
+    }
     if (/^(clear|clear chat)$/.test(t)) { clearChat(); return true; }
     if (/^(phone info|phone stats|battery|storage|check my phone|how is my phone)$/.test(t)) { showPhoneInfo(true); return true; }
     if (/^(apps|open apps|show apps|my apps)$/.test(t)) { openAppsPanel(); return true; }
@@ -815,19 +1124,57 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     sendText(action);
   });
 
+  function growInput(el){ if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(120, Math.max(44, el.scrollHeight || 44)) + 'px'; }
   $('sendBtn').addEventListener('click', function(){
     var input = $('input');
     var text = input.value.trim();
     if (!text) { return; }
-    input.value = '';
+    input.value = ''; growInput(input);
     sendText(text);
   });
 
+  $('input').addEventListener('input', function(){ growInput($('input')); });
   $('input').addEventListener('keydown', function(e){
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       $('sendBtn').click();
     }
+  });
+
+  function jsGrow(){ var el = $('jsInput'); if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(132, Math.max(56, el.scrollHeight || 56)) + 'px'; }
+  function jsSubmit(){ var el = $('jsInput'); if (!el) return; var text = el.value.trim(); if (!text) return; el.value = ''; jsGrow(); sendText(text); }
+  function jsStopAll(){
+    jarvisConvo = false; jUpdateConvoBtn(); jarvisTurn++; finishBarge(); stopSpeak(); activeReqId = '';
+    if (busy) { setBusy(false); }
+    if (A && A.stopListen) { try { A.stopListen(); } catch(e){} }
+    jSetState('ready');
+  }
+  $('jarvisBtn').addEventListener('click', showJarvis);
+  $('jsCloseBtn').addEventListener('click', hideJarvis);
+  $('jsInput').addEventListener('input', jsGrow);
+  $('jsInput').addEventListener('keydown', function(e){ if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); jsSubmit(); } });
+  $('jsSendBtn').addEventListener('click', jsSubmit);
+  $('jsTalkBtn').addEventListener('click', function(){
+    if (jarvisConvo) { finishBarge(); jarvisTurn++; if (A && A.stopListen) { try { A.stopListen(); } catch(e){} } stopSpeak(); jarvisConvo = false; jUpdateConvoBtn(); jSetState('ready'); }
+    else setJarvisConvo(true);
+  });
+  $('jsConvoBtn').addEventListener('click', function(){ setJarvisConvo(!jarvisConvo); });
+  $('jarvisCanvas').addEventListener('click', function(){
+    if (speakingActive) { stopSpeak(); finishBarge(); jarvisTurn++; setJarvisConvo(true, true); }
+    else if (jarvisConvo) { finishBarge(); jarvisTurn++; if (A && A.stopListen) { try { A.stopListen(); } catch(e){} } jarvisConvo = false; jUpdateConvoBtn(); jSetState('ready'); }
+    else setJarvisConvo(true);
+  });
+  $('jsStopBtn').addEventListener('click', function(){ jsStopAll(); jAdd('note', 'Stopped.'); });
+  $('jsPhoneCallBtn').addEventListener('click', function(){
+    var target = prompt('Who should Jarvis call? Type a contact name or phone number.', '');
+    if (!target || !target.trim()) return;
+    var result = phoneCallResult(target);
+    jAdd('bot', result);
+    if (!speakingActive) jarvisSpeakReply(result);
+  });
+  $('saveMyNumber').addEventListener('click', function(){
+    if (!A || !A.setMyNumber) { $('myNumberMsg').textContent = 'Saving your number needs the Clicker Android app.'; return; }
+    try { $('myNumberMsg').textContent = A.setMyNumber($('myNumber').value || ''); } catch(e){ $('myNumberMsg').textContent = 'Could not save your number.'; }
   });
 
   $('speakBtn').addEventListener('click', function(){
@@ -849,12 +1196,29 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
 
   window.clickerHeard = function(text){
     $('micBtn').textContent = 'Mic';
+    if (jVisible() && heardCb) {
+      var cb = heardCb; heardCb = null; listenEndCb = null; listenErrCb = null;
+      cb(text || '');
+      return;
+    }
     $('input').value = text || '';
+    growInput($('input'));
     if (text && text.trim()) { sendText(text); }
   };
-  window.clickerListenStopped = function(){ $('micBtn').textContent = 'Mic'; };
+  window.clickerListenStopped = function(){
+    $('micBtn').textContent = 'Mic';
+    if (jVisible() && listenEndCb) {
+      var endCb = listenEndCb; listenEndCb = null; heardCb = null; listenErrCb = null;
+      endCb();
+    }
+  };
   window.clickerListenError = function(message){
     $('micBtn').textContent = 'Mic';
+    if (jVisible() && listenErrCb) {
+      var errCb = listenErrCb; listenErrCb = null; heardCb = null; listenEndCb = null;
+      errCb(message);
+      return;
+    }
     addMessage('assistant', message || 'Voice input did not work. Type your message instead.');
   };
 
@@ -900,6 +1264,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
   applyAvatar(avatarShape());
   $('speakBtn').textContent = cfg.speak ? 'Voice' : 'Mute';
   $('speakBtn').style.opacity = cfg.speak ? '1' : '.55';
+  try { if (A && A.getMyNumber) $('myNumber').value = A.getMyNumber() || ''; } catch(e){}
   setModeLine();
   openPhoneSettingsGrid();
   if (!$('aiPanel').classList.contains('open')) { welcome(); }
@@ -907,6 +1272,8 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     addMessage('note', 'Your saved PC link did not answer. Clicker is working on the phone by itself. Tap PC to try your computer again.');
   }
   $('sendBtn').disabled = false;
+  jUpdateConvoBtn();
+  if (!/[?&]chat=1/.test(location.search)) { setTimeout(function(){ if (!jVisible()) showJarvis(); }, 250); }
 })();
 </script>
 </body>

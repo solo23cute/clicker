@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.provider.CallLog;
+import android.provider.ContactsContract;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
@@ -21,7 +22,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -68,6 +71,8 @@ import java.util.Set;
  */
 public class MainActivity extends Activity {
     private static final int REQ_LISTEN = 77;
+    private static final int REQ_CALL = 89;
+    private static final int REQ_CONTACTS = 90;
 
     private WebView web;
     private TextToSpeech tts;
@@ -75,6 +80,11 @@ public class MainActivity extends Activity {
     private volatile boolean ttsFailed = false;
     private volatile String currentUtteranceId = null;
     private boolean listening = false;
+    private SpeechRecognizer liveRecognizer = null;
+    private boolean liveListening = false;
+    private String livePartialText = "";
+    private String pendingCallNumber = "";
+    private String pendingCallTarget = "";
     private String pendingSpeak = null;
     private volatile String chosenTtsVoice = "";
     private WindowManager overlayWindow;
@@ -371,6 +381,225 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    /** Live microphone listening without leaving the page, so the user can talk over Jarvis. */
+    @JavascriptInterface
+    public void listenLive() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                startLiveListening();
+            }
+        });
+    }
+
+    private void startLiveListening() {
+        try {
+            if (liveRecognizer != null) {
+                try { liveRecognizer.cancel(); } catch (Exception ignored) {}
+                try { liveRecognizer.destroy(); } catch (Exception ignored) {}
+                liveRecognizer = null;
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(MainActivity.this)) {
+                liveListening = false;
+                jsCall("window.clickerLiveStopped && window.clickerLiveStopped()");
+                return;
+            }
+            liveRecognizer = SpeechRecognizer.createSpeechRecognizer(MainActivity.this);
+            liveListening = true;
+            livePartialText = "";
+            liveRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override
+                public void onReadyForSpeech(Bundle params) {
+                }
+
+                @Override
+                public void onBeginningOfSpeech() {
+                }
+
+                @Override
+                public void onRmsChanged(float rmsdB) {
+                }
+
+                @Override
+                public void onBufferReceived(byte[] buffer) {
+                }
+
+                @Override
+                public void onEndOfSpeech() {
+                }
+
+                @Override
+                public void onError(int error) {
+                    liveListening = false;
+                    String text = livePartialText == null ? "" : livePartialText.trim();
+                    livePartialText = "";
+                    if (!text.isEmpty()) {
+                        jsCall("window.clickerLiveHeard && window.clickerLiveHeard(" + JSONObject.quote(text) + ")");
+                    } else {
+                        jsCall("window.clickerLiveStopped && window.clickerLiveStopped()");
+                    }
+                }
+
+                @Override
+                public void onResults(Bundle results) {
+                    liveListening = false;
+                    ArrayList<String> list = results == null ? null : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    String text = list != null && !list.isEmpty() && list.get(0) != null ? list.get(0) : livePartialText;
+                    livePartialText = "";
+                    if (text != null && !text.trim().isEmpty()) {
+                        jsCall("window.clickerLiveHeard && window.clickerLiveHeard(" + JSONObject.quote(text.trim()) + ")");
+                    } else {
+                        jsCall("window.clickerLiveStopped && window.clickerLiveStopped()");
+                    }
+                }
+
+                @Override
+                public void onPartialResults(Bundle partialResults) {
+                    ArrayList<String> list = partialResults == null ? null : partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (list != null && !list.isEmpty() && list.get(0) != null) {
+                        livePartialText = list.get(0);
+                        jsCall("window.clickerLivePartial && window.clickerLivePartial(" + JSONObject.quote(livePartialText) + ")");
+                    }
+                }
+
+                @Override
+                public void onEvent(int eventType, Bundle params) {
+                }
+            });
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB");
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            liveRecognizer.startListening(intent);
+        } catch (Exception exc) {
+            liveListening = false;
+            jsCall("window.clickerLiveStopped && window.clickerLiveStopped()");
+        }
+    }
+
+    @JavascriptInterface
+    public void stopLiveListen() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                liveListening = false;
+                livePartialText = "";
+                if (liveRecognizer != null) {
+                    try { liveRecognizer.cancel(); } catch (Exception ignored) {}
+                    try { liveRecognizer.destroy(); } catch (Exception ignored) {}
+                    liveRecognizer = null;
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String getMyNumber() {
+        String value = prefs().getString("my_number", "");
+        return value == null ? "" : value;
+    }
+
+    @JavascriptInterface
+    public String setMyNumber(final String number) {
+        String value = number == null ? "" : number.trim();
+        prefs().edit().putString("my_number", value).apply();
+        return value.isEmpty() ? "My phone number was cleared." : "Saved your phone number: " + value;
+    }
+
+    private void openDialer(String number) {
+        try {
+            Intent dial = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number)));
+            dial.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(dial);
+        } catch (Exception ignored) {
+            Toast.makeText(MainActivity.this, "Open your Phone app and dial " + number + ".", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String placeCall(String number) {
+        try {
+            Intent call = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number)));
+            call.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(call);
+            return "Calling " + number + " now. The phone app is open on the call.";
+        } catch (Exception exc) {
+            openDialer(number);
+            return "Android did not let Clicker place the call. The dialer is open with " + number + "; tap Call.";
+        }
+    }
+
+    private String resolvePhoneNumber(String target) {
+        String digits = target.replaceAll("[^0-9+]", "");
+        if (digits.length() >= 3 && target.matches(".*\\d.*")) {
+            return digits;
+        }
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return null;
+        }
+        Cursor cursor = null;
+        try {
+            Uri uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(target));
+            cursor = getContentResolver().query(uri,
+                    new String[]{ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME},
+                    null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                String found = cursor.getString(0);
+                if (found != null && !found.trim().isEmpty()) {
+                    return found.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return null;
+    }
+
+    @JavascriptInterface
+    public String callNumber(final String rawTarget) {
+        String target = rawTarget == null ? "" : rawTarget.trim();
+        if (target.isEmpty()) {
+            return "Say who to call, a contact name or a phone number.";
+        }
+        String lower = target.toLowerCase(Locale.US);
+        if (lower.equals("me") || lower.equals("myself") || lower.equals("my phone") || lower.equals("my number")) {
+            String mine = getMyNumber().trim();
+            if (mine.isEmpty()) {
+                return "No saved number for you yet. Open Phone, save My phone number, or say call followed by a number or contact name.";
+            }
+            target = mine;
+        }
+        if (target.toLowerCase(Locale.US).equals("jarvis") || target.toLowerCase(Locale.US).equals("clicker")) {
+            return "Use the Call Jarvis button to start a free voice call inside Clicker.";
+        }
+        final String number = resolvePhoneNumber(target);
+        if (number == null) {
+            if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                pendingCallTarget = target;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQ_CONTACTS);
+                    }
+                });
+                return "Android needs Contacts permission to find " + target + ". Tap Allow, and Jarvis calls the contact. Or say the phone number instead.";
+            }
+            return "I could not find a contact named " + target + ". Say the phone number instead.";
+        }
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            pendingCallNumber = number;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    requestPermissions(new String[]{Manifest.permission.CALL_PHONE}, REQ_CALL);
+                }
+            });
+            return "Android needs Phone permission to place the call to " + number + ". Tap Allow, and the call starts. If you tap Deny, the dialer opens.";
+        }
+        return placeCall(number);
     }
 
     @JavascriptInterface
@@ -1133,8 +1362,52 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_CONTACTS) {
+            final String target = pendingCallTarget;
+            pendingCallTarget = "";
+            if (granted && target != null && !target.isEmpty()) {
+                final String number = resolvePhoneNumber(target);
+                if (number == null) {
+                    Toast.makeText(this, "No contact found named " + target + ".", Toast.LENGTH_LONG).show();
+                } else if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                    pendingCallNumber = number;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            requestPermissions(new String[]{Manifest.permission.CALL_PHONE}, REQ_CALL);
+                        }
+                    });
+                } else {
+                    placeCall(number);
+                }
+            }
+            return;
+        }
+        if (requestCode == REQ_CALL) {
+            final String number = pendingCallNumber;
+            pendingCallNumber = "";
+            if (number != null && !number.isEmpty()) {
+                if (granted) {
+                    placeCall(number);
+                } else {
+                    openDialer(number);
+                }
+            }
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         listening = false;
+        liveListening = false;
+        if (liveRecognizer != null) {
+            try { liveRecognizer.cancel(); } catch (Exception ignored) {}
+            try { liveRecognizer.destroy(); } catch (Exception ignored) {}
+            liveRecognizer = null;
+        }
         currentUtteranceId = null;
         ttsReady = false;
         if (tts != null) {
