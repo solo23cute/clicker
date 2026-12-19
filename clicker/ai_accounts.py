@@ -378,6 +378,9 @@ def gemini_api_models(api_key, timeout=8):
         methods = item.get("supportedGenerationMethods") or item.get("supportedActions") or []
         if not name or not any("generateContent" in str(m) for m in methods):
             continue
+        low_name = (name + " " + str(item.get("displayName") or "")).lower()
+        if any(word in low_name for word in ("tts", "text-to-speech", "audio", "embedding", "imagen", "image", "veo", "live", "aqa")):
+            continue
         rows.append({"id": name, "label": str(item.get("displayName") or name), "note": str(item.get("description") or "")})
     return rows
 
@@ -753,13 +756,17 @@ def _run_codex_exec(codex, model, prompt, image_paths, timeout):
 
 def _run_antigravity(agy, model, prompt, timeout):
     folder = tempfile.mkdtemp(prefix="clicker_agy_")
-    cmd = _cmd_prefix(agy) + ["-p", prompt, "--output-format", "json", "--disable-slash-commands"]
+    # Send the prompt on stdin as stream-json. Windows limits command-line arguments
+    # to about 32 KB, and Clicker's full instructions can be longer than that.
+    cmd = _cmd_prefix(agy) + ["--input-format", "stream-json", "--output-format", "stream-json", "--print=",
+                              "--disable-slash-commands"]
     model = str(model or "").strip()
     if model and model.lower() != "auto":
         cmd += ["--model", model]
+    user_event = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=timeout, cwd=folder, stdin=subprocess.DEVNULL, creationflags=_no_window())
+        proc = subprocess.run(cmd, input=user_event, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout, cwd=folder, creationflags=_no_window())
     except subprocess.TimeoutExpired:
         raise RuntimeError("Gemini took too long to answer. Try again or pick a faster model.")
     except Exception as exc:
@@ -768,17 +775,35 @@ def _run_antigravity(agy, model, prompt, timeout):
         shutil.rmtree(folder, ignore_errors=True)
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
-    try:
-        data = json.loads(out)
-    except ValueError:
-        data = None
-    if isinstance(data, dict):
-        status = str(data.get("status") or "").upper()
-        response = data.get("response") or data.get("text") or ""
+    deltas = []
+    result = None
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("event")
+        if kind == "result" and isinstance(event.get("result"), dict):
+            result = event["result"]
+        elif kind == "step_update":
+            update = event.get("step_update") or {}
+            if update.get("step_type") == "agent_response" and update.get("text_delta"):
+                deltas.append(str(update["text_delta"]))
+    if isinstance(result, dict):
+        status = str(result.get("status") or "").upper()
+        response = result.get("response") or "".join(deltas)
         if status in ("SUCCESS", "") and isinstance(response, str) and response.strip():
             return response.strip()
-        failure = data.get("error") or data.get("message") or response or (err or out)
+        failure = result.get("error") or result.get("message") or response or (err or out)
         raise RuntimeError(_friendly_cli_error(GEMINI_CLI_PROVIDER, str(failure)))
+    joined = "".join(deltas).strip()
+    if joined:
+        return joined
     if proc.returncode != 0:
         raise RuntimeError(_friendly_cli_error(GEMINI_CLI_PROVIDER, err or out or "exit code %s" % proc.returncode))
     if out:

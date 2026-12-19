@@ -454,6 +454,14 @@ class JarvisWindow:
 
     def _open_ai_accounts(self):
         from .app import AccountsWindow
+        existing = getattr(self.app, "accounts_win", None)
+        if existing is not None:
+            try:
+                existing.win.lift()
+                existing.win.focus_force()
+                return
+            except Exception:
+                self.app.accounts_win = None
         AccountsWindow(self.app)
 
     def _open_full_settings(self):

@@ -449,8 +449,10 @@ class InputBar:
 class AccountsWindow:
     """Sign in to ChatGPT and Gemini accounts and switch models for PC and phone."""
 
-    def __init__(self, app):
+    def __init__(self, app, owner=None):
         self.app = app
+        self.owner = owner
+        self.app.accounts_win = self
         self.win = tk.Toplevel(app.root)
         self.win.title("Clicker AI Accounts and Models")
         self.win.configure(bg=BG)
@@ -477,6 +479,7 @@ class AccountsWindow:
         self.sections = {}
         self.refresh()
         try:
+            self.win.lift()
             self.win.focus_force()
         except Exception:
             pass
@@ -588,6 +591,10 @@ class AccountsWindow:
                 self._button(act, "Save Gemini key", lambda v=key_var: self.save_key(v.get())).pack(side="left", padx=(6, 0))
             self.sections[provider] = {"var": var}
         self.msg.config(text="")
+        try:
+            self.win.lift()
+        except Exception:
+            pass
 
     def login(self, provider):
         result = ai_accounts.start_login(provider)
@@ -626,9 +633,22 @@ class AccountsWindow:
 
     def close(self):
         try:
+            if getattr(self.app, "accounts_win", None) is self:
+                self.app.accounts_win = None
+        except Exception:
+            pass
+        try:
             self.win.destroy()
         except Exception:
             pass
+        owner = self.owner
+        if owner is not None:
+            try:
+                if owner.win.winfo_exists():
+                    owner.win.attributes("-topmost", True)
+                    owner.win.lift()
+            except Exception:
+                pass
 
 
 class SettingsWindow:
@@ -642,7 +662,11 @@ class SettingsWindow:
         self.win.title("Clicker Settings")
         self.win.configure(bg=BG)
         self.win.attributes("-topmost", True)
-        self.win.geometry("620x1090")
+        try:
+            screen_h = self.win.winfo_screenheight()
+        except Exception:
+            screen_h = 1080
+        self.win.geometry("620x%d" % max(520, min(900, screen_h - 80)))
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.label_to_key = {info["label"]: key for key, info in PROVIDERS.items()}
         self.key_to_label = {key: info["label"] for key, info in PROVIDERS.items()}
@@ -661,8 +685,58 @@ class SettingsWindow:
             tk.Label(self.win, text=note, bg=BG, fg=ERROR, font=("Segoe UI", -10),
                      wraplength=580, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
 
-        form = tk.Frame(self.win, bg=BG)
-        form.pack(fill="x", padx=16, pady=2)
+        footer = tk.Frame(self.win, bg=BG)
+        footer.pack(fill="x", padx=16, pady=(4, 10), side="bottom")
+        self.error_label = tk.Label(footer, text="", bg=BG, fg=ERROR, font=("Segoe UI", -10),
+                                    wraplength=580, justify="left")
+        self.error_label.pack(anchor="w", pady=(0, 4))
+        buttons = tk.Frame(footer, bg=BG)
+        buttons.pack(fill="x")
+        tk.Button(buttons, text="Welcome tutorial", command=self.replay_tutorial, bg=PANEL, fg=TEXT,
+                  activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
+                  bd=0, font=("Segoe UI", -12), padx=14, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="left")
+        tk.Button(buttons, text="AI Accounts", command=self.open_accounts, bg="#0e7490", fg=TEXT,
+                  activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
+                  bd=0, font=("Segoe UI", -12, "bold"), padx=14, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="left", padx=(8, 0))
+        tk.Button(buttons, text="Save", command=self.save, bg="#0e7490", fg=TEXT,
+                  activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
+                  bd=0, font=("Segoe UI", -13, "bold"), padx=18, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="right")
+        tk.Button(buttons, text="Cancel", command=self.close, bg=PANEL, fg=TEXT,
+                  activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
+                  bd=0, font=("Segoe UI", -13), padx=14, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="right", padx=8)
+
+        body = tk.Frame(self.win, bg=BG)
+        body.pack(fill="both", expand=True, padx=(16, 0), pady=2)
+        self.form_canvas = tk.Canvas(body, bg=BG, highlightthickness=0, bd=0)
+        vbar = tk.Scrollbar(body, orient="vertical", command=self.form_canvas.yview)
+        self.form_canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y")
+        self.form_canvas.pack(side="left", fill="both", expand=True)
+        form = tk.Frame(self.form_canvas, bg=BG)
+        form_id = self.form_canvas.create_window((0, 0), window=form, anchor="nw")
+        form.bind("<Configure>", lambda _e: self.form_canvas.configure(scrollregion=self.form_canvas.bbox("all")))
+        self.form_canvas.bind("<Configure>", lambda e: self.form_canvas.itemconfigure(form_id, width=max(200, e.width - 2)))
+
+        def _settings_wheel(event, canvas=self.form_canvas):
+            try:
+                if not self.win.winfo_exists():
+                    return
+                if getattr(event, "num", None) == 4:
+                    step = -1
+                elif getattr(event, "num", None) == 5:
+                    step = 1
+                else:
+                    step = -1 if getattr(event, "delta", 0) > 0 else 1
+                canvas.yview_scroll(step, "units")
+            except Exception:
+                pass
+        self.win.bind_all("<MouseWheel>", _settings_wheel, add="+")
+        self.win.bind_all("<Button-4>", _settings_wheel, add="+")
+        self.win.bind_all("<Button-5>", _settings_wheel, add="+")
         form.columnconfigure(1, weight=1)
 
         self.provider_var = tk.StringVar(value=self.key_to_label.get(cfg.get("provider"), PROVIDERS["free"]["label"]))
@@ -832,29 +906,6 @@ class SettingsWindow:
                  anchor="w").grid(row=row, column=1, sticky="w", padx=6, pady=2)
         row += 1
 
-        self.error_label = tk.Label(self.win, text="", bg=BG, fg=ERROR, font=("Segoe UI", -10),
-                                    wraplength=580, justify="left")
-        self.error_label.pack(anchor="w", padx=16, pady=(4, 0))
-
-        buttons = tk.Frame(self.win, bg=BG)
-        buttons.pack(fill="x", padx=16, pady=(6, 12), side="bottom")
-        tk.Button(buttons, text="Welcome tutorial", command=self.replay_tutorial, bg=PANEL, fg=TEXT,
-                  activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
-                  bd=0, font=("Segoe UI", -12), padx=14, pady=7, cursor="hand2",
-                  highlightthickness=0).pack(side="left")
-        tk.Button(buttons, text="AI Accounts", command=self.open_accounts, bg="#0e7490", fg=TEXT,
-                  activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
-                  bd=0, font=("Segoe UI", -12, "bold"), padx=14, pady=7, cursor="hand2",
-                  highlightthickness=0).pack(side="left", padx=(8, 0))
-        tk.Button(buttons, text="Save", command=self.save, bg="#0e7490", fg=TEXT,
-                  activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
-                  bd=0, font=("Segoe UI", -13, "bold"), padx=18, pady=7, cursor="hand2",
-                  highlightthickness=0).pack(side="right")
-        tk.Button(buttons, text="Cancel", command=self.close, bg=PANEL, fg=TEXT,
-                  activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
-                  bd=0, font=("Segoe UI", -13), padx=14, pady=7, cursor="hand2",
-                  highlightthickness=0).pack(side="right", padx=8)
-
         self.provider_changed(self.provider_var.get())
         self.win.update_idletasks()
         try:
@@ -914,7 +965,19 @@ class SettingsWindow:
         self.error("")
 
     def open_accounts(self):
-        AccountsWindow(self.app)
+        existing = getattr(self.app, "accounts_win", None)
+        if existing is not None:
+            try:
+                existing.win.lift()
+                existing.win.focus_force()
+                return
+            except Exception:
+                self.app.accounts_win = None
+        try:
+            self.win.attributes("-topmost", False)
+        except Exception:
+            pass
+        AccountsWindow(self.app, owner=self)
 
     def refresh_provider_fields(self):
         cfg = self.app.cfg
@@ -1058,6 +1121,12 @@ class SettingsWindow:
 
     def close(self):
         self.app.settings_win = None
+        try:
+            self.win.unbind_all("<MouseWheel>")
+            self.win.unbind_all("<Button-4>")
+            self.win.unbind_all("<Button-5>")
+        except Exception:
+            pass
         try:
             self.win.destroy()
         except Exception:

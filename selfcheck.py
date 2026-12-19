@@ -2455,7 +2455,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.7"' in manifest)
+          and 'android:versionName="3.5.8"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3724,7 +3724,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.7"' in manifest)
+          and 'android:versionName="3.5.8"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3852,7 +3852,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.7"' in manifest)
+          and 'android:versionName="3.5.8"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4326,7 +4326,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.7"' in manifest and 'android:versionCode="15"' in manifest
+          'android:versionName="3.5.8"' in manifest and 'android:versionCode="16"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -5553,8 +5553,10 @@ def test_ai_accounts():
                 "    print('gemini-helium-high\\tGemini Helium (High)')",
                 "    print('gemini-helium-low\\tGemini Helium (Low)')",
                 "    sys.exit(0)",
-                "if '-p' in args:",
-                "    print(json.dumps({'status':'SUCCESS','response':'fake gemini reply'})); sys.exit(0)",
+                "if '--input-format' in args:",
+                "    try: sys.stdin.read()",
+                "    except Exception: pass",
+                "    print(json.dumps({'event':'result','result':{'status':'SUCCESS','response':'fake gemini reply'}})); sys.exit(0)",
                 "sys.exit(1)",
             ]))
         fake_agy_cmd = os.path.join(folder, "agy.cmd")
@@ -5603,11 +5605,38 @@ def test_ai_accounts():
                   "key": saved2.get("api_key"), "profiles": saved2.get("provider_profiles")}})[:900])
         r_codex = ai.chat([{"role": "user", "content": "hi"}], dict(cfg, provider="chatgpt", model="gpt-6-luna"), timeout=20)
         r_gem = ai.chat([{"role": "user", "content": "hi"}], dict(cfg, provider="gemini_cli", model="gemini-helium-low"), timeout=20)
+        r_long = ai.chat([{"role": "system", "content": "x" * 40000}, {"role": "user", "content": "long prompt"}],
+                         dict(cfg, provider="gemini_cli", model="gemini-helium-low"), timeout=20)
+        acc_src = open("clicker/ai_accounts.py", encoding="utf-8").read()
         check("chat routes ChatGPT accounts to Codex and Gemini accounts to Antigravity CLI",
-              r_codex.get("content") == "fake codex reply" and r_gem.get("content") == "fake gemini reply",
-              str((r_codex, r_gem))[:220])
+              r_codex.get("content") == "fake codex reply" and r_gem.get("content") == "fake gemini reply"
+              and r_long.get("content") == "fake gemini reply"
+              and '"--input-format", "stream-json"' in acc_src and '"--output-format", "stream-json"' in acc_src
+              and "text-to-speech" in acc_src,
+              str((r_codex, r_gem, r_long))[:260])
         login_g = ai_accounts.start_login("gemini_cli")
         check("Gemini sign-in button launches Antigravity CLI login", login_g.get("ok") and "Google sign-in" in login_g.get("message", ""), str(login_g))
+
+        class FakeResp:
+            def __init__(self, data):
+                self.data = data
+            def read(self):
+                return self.data
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+        fake_payload = json.dumps({"models": [
+            {"name": "models/gemini-2.5-flash-preview-tts", "displayName": "Gemini 2.5 Flash TTS", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/gemini-chat", "displayName": "Gemini Chat", "supportedGenerationMethods": ["generateContent"]},
+        ]}).encode("utf-8")
+        orig_open = ai_accounts.urllib.request.urlopen
+        ai_accounts.urllib.request.urlopen = lambda *a, **k: FakeResp(fake_payload)
+        try:
+            picked = ai_accounts.gemini_api_models("test-key")
+        finally:
+            ai_accounts.urllib.request.urlopen = orig_open
+        check("Gemini API model list leaves out audio and image models", [m["id"] for m in picked] == ["gemini-chat"], str(picked))
         phone_src = open("clicker/phone.py", encoding="utf-8").read()
         page = phone_mod.PHONE_PAGE
         app_src = open("clicker/app.py", encoding="utf-8").read()
@@ -5618,7 +5647,8 @@ def test_ai_accounts():
                                       "function loadJarvisAi", "function jarvisAiSelect", "/api/ai/select"))
               and all(s in phone_src for s in ('"/api/ai"', '"/api/ai/select"', '"/api/ai/login"', '"/api/ai/key"'))
               and all(s in app_src for s in ("class AccountsWindow", "Sign in with ChatGPT", "Sign in with Google",
-                                              "Use phone pick", "Use PC pick", "AI Accounts"))
+                                              "Use phone pick", "Use PC pick", "AI Accounts", "self.form_canvas",
+                                              "self.form_canvas.yview", "accounts_win", "owner.win.attributes"))
               and "sign in to your ChatGPT or Google Gemini account" in standalone_src)
     finally:
         for key, value in old_env.items():

@@ -47,6 +47,14 @@ images, 3D, games and voices need no key.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
 
+## Clicker 3.5.8: Fixes found while testing the built EXE
+
+- **Gemini account chat now works with long prompts.** On a real Windows run, asking Clicker through the phone page failed with `[WinError 206] The filename or extension is too long` because the full instructions went on the command line. Clicker now sends the whole prompt to Antigravity CLI on standard input with stream-json, so long prompts work. Tested on this PC with a 40,000-character prompt.
+- **Settings buttons stay on screen.** Settings was 1090 pixels tall, so on a 1080p screen the **AI Accounts**, **Save** and **Cancel** buttons were cut off below the screen. Settings now fits the screen height, the form scrolls with the mouse wheel, and the buttons stay at the bottom.
+- **Gemini API model list leaves out audio and image models.** The key-based Gemini list showed TTS models as the phone and PC picks. Audio, image, embedding and other non-chat models are now filtered out.
+- **AI Accounts stays in front of Settings.** While AI Accounts is open, Settings is no longer always-on-top, so Settings cannot cover the account buttons. Closing AI Accounts brings Settings back to the front.
+- **Builds:** `Clicker.apk` (version 3.5.8, versionCode 16) and `Clicker.exe` are rebuilt for this release. The APK was checked for manifest version and packaging; no Android phone was connected to this PC, so it was not installed on a real phone.
+
 ## Clicker 3.5.7: ChatGPT and Google Gemini account sign-in with model switching
 
 - **Sign in to both accounts and switch without signing out.** Clicker Settings now has an **AI Accounts** button (also Jarvis > AI Accounts & models, and phone Jarvis > AI model). **Sign in with ChatGPT** opens the official Codex CLI browser login; **Sign in with Google** opens the official Google Antigravity CLI (`agy`) browser login, or Gemini CLI if that is installed. The Google Gemini API key option is still there as a backup. Both sign-ins stay saved when you switch between them, and each provider keeps its own saved key, address and model.
