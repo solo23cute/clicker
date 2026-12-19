@@ -27,8 +27,9 @@ from . import overlay as overlay_mod
 from .overlay import LiveBar, Overlay
 from . import panel as panel_mod
 from .panel import PanelWindow
-from .personas import (EDGE_VOICE_CHOICES, EDGE_VOICE_LABELS, PERSONAS, PERSONA_LABELS, edge_voice,
-                       persona_key, persona_name, voice_prefer)
+from .personas import (EDGE_VOICE_CHOICES, EDGE_VOICE_LABELS, PERSONAS, PERSONA_LABELS, add_custom_voice,
+                       edge_voice, persona_key, persona_name, voice_choices, voice_key_for_label,
+                       voice_prefer, voice_settings)
 from .phone import PhoneServer, apk_path, install_link, make_code, qr_png
 from .share import stop_shares
 from .pet import DesktopPet
@@ -452,7 +453,7 @@ class SettingsWindow:
         self.win.title("Clicker Settings")
         self.win.configure(bg=BG)
         self.win.attributes("-topmost", True)
-        self.win.geometry("620x910")
+        self.win.geometry("620x980")
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.label_to_key = {info["label"]: key for key, info in PROVIDERS.items()}
         self.key_to_label = {key: info["label"] for key, info in PROVIDERS.items()}
@@ -461,8 +462,9 @@ class SettingsWindow:
                  font=("Segoe UI", -20, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
         tk.Label(
             self.win,
-            text="Clicker uses your own free AI key. Google Gemini has a free plan and no card is needed. "
-                 "Images are made for free with Pollinations and need no key.",
+            text="Clicker works with no key by default: Clicker Free gives free online chat, and Ollama on this PC "
+                 "is free and unlimited for chat and PC tools. You can still add your own free Google Gemini key for vision and voice input. "
+                 "Images, voices, games and projects need no key.",
             bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=580, justify="left",
         ).pack(anchor="w", padx=16, pady=(0, 4))
         if note:
@@ -473,11 +475,17 @@ class SettingsWindow:
         form.pack(fill="x", padx=16, pady=2)
         form.columnconfigure(1, weight=1)
 
-        self.provider_var = tk.StringVar(value=self.key_to_label.get(cfg.get("provider"), PROVIDERS["gemini"]["label"]))
+        self.provider_var = tk.StringVar(value=self.key_to_label.get(cfg.get("provider"), PROVIDERS["free"]["label"]))
         self.persona_var = tk.StringVar(value=PERSONAS[persona_key(cfg)]["label"])
         saved_voice = str(cfg.get("voice") or "auto").strip().lower()
-        self.voice_var = tk.StringVar(value=EDGE_VOICE_CHOICES.get(saved_voice, EDGE_VOICE_CHOICES["auto"]))
-        self.accent_var = tk.StringVar(value=theme.PALETTE_CHOICES[theme.key_for(cfg)])
+        self.voice_choices = voice_choices(cfg)
+        self.voice_var = tk.StringVar(value=self.voice_choices.get(saved_voice, self.voice_choices["auto"]))
+        self.accent_var = tk.StringVar(value=theme.palette_label(cfg))
+        self.custom_color_var = tk.StringVar(value=cfg.get("accent", "") if str(cfg.get("accent", "")).startswith("#") else "")
+        self.new_voice_var = tk.StringVar(value="")
+        self.new_voice_base_var = tk.StringVar(value=EDGE_VOICE_CHOICES["auto"])
+        self.new_voice_rate_var = tk.StringVar(value="1.0")
+        self.new_voice_pitch_var = tk.StringVar(value="0")
         self.key_var = tk.StringVar(value=cfg.get("api_key", ""))
         self.url_var = tk.StringVar(value=cfg.get("base_url", ""))
         self.model_var = tk.StringVar(value=cfg.get("model", ""))
@@ -524,14 +532,37 @@ class SettingsWindow:
         persona_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
         row += 1
         self._label(form, "Voice", row)
-        voice_menu = tk.OptionMenu(form, self.voice_var, *EDGE_VOICE_CHOICES.values())
-        self._style(voice_menu, bg=PANEL)
-        voice_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        self.voice_menu = tk.OptionMenu(form, self.voice_var, *self.voice_choices.values())
+        self._style(self.voice_menu, bg=PANEL)
+        self.voice_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
+        self._label(form, "New voice", row)
+        nv = tk.Frame(form, bg=BG)
+        nv.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
+        tk.Entry(nv, textvariable=self.new_voice_var, bg=FIELD, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True, ipady=3)
+        tk.Button(nv, text="Add voice", command=self.add_custom_voice_click, bg=PANEL, fg=TEXT,
+                  activebackground="#22d3ee", activeforeground=BG, relief="flat", bd=0,
+                  font=("Segoe UI", -10, "bold"), padx=8, pady=3, cursor="hand2").pack(side="left", padx=(6, 0))
+        row += 1
+        self._label(form, "Voice style", row)
+        vs = tk.Frame(form, bg=BG)
+        vs.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
+        base_menu = tk.OptionMenu(vs, self.new_voice_base_var, *EDGE_VOICE_CHOICES.values())
+        self._style(base_menu, bg=PANEL)
+        base_menu.configure(font=("Segoe UI", -9))
+        base_menu.pack(side="left", fill="x", expand=True)
+        tk.Label(vs, text="Speed", bg=BG, fg="#9fd8ea", font=("Segoe UI", -9)).pack(side="left", padx=(6, 2))
+        tk.Entry(vs, textvariable=self.new_voice_rate_var, width=4, bg=FIELD, fg=TEXT, relief="flat").pack(side="left")
+        tk.Label(vs, text="Pitch", bg=BG, fg="#9fd8ea", font=("Segoe UI", -9)).pack(side="left", padx=(6, 2))
+        tk.Entry(vs, textvariable=self.new_voice_pitch_var, width=4, bg=FIELD, fg=TEXT, relief="flat").pack(side="left")
         row += 1
         self._label(form, "Color", row)
-        accent_menu = tk.OptionMenu(form, self.accent_var, *theme.PALETTE_CHOICES.values())
-        self._style(accent_menu, bg=PANEL)
-        accent_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        self.accent_menu = tk.OptionMenu(form, self.accent_var, *theme.choices(cfg).values())
+        self._style(self.accent_menu, bg=PANEL)
+        self.accent_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
+        self._entry(form, "Own color (#hex)", row, self.custom_color_var)
         row += 1
         self._entry(form, "Ask hotkey", row, self.hotkey_var)
         row += 1
@@ -614,8 +645,32 @@ class SettingsWindow:
                               activeforeground="#04121f", font=("Segoe UI", -11))
         return widget
 
+    def add_custom_voice_click(self):
+        """Save a new voice style from the Settings window and select it."""
+        name = self.new_voice_var.get().strip()
+        if not name:
+            self.error("Give your new voice a name first.")
+            return
+        base_key = next((k for k, v in EDGE_VOICE_CHOICES.items() if v == self.new_voice_base_var.get()), "auto")
+        cfg = self.app.cfg
+        try:
+            key, label = add_custom_voice(cfg, name, base_key, self.new_voice_rate_var.get(), self.new_voice_pitch_var.get())
+            save_config(cfg)
+        except Exception as exc:
+            self.error("Could not save voice: %s" % exc)
+            return
+        self.app.cfg = cfg
+        self.voice_choices = voice_choices(cfg)
+        menu = self.voice_menu["menu"]
+        menu.delete(0, "end")
+        for choice_label in self.voice_choices.values():
+            menu.add_command(label=choice_label, command=tk._setit(self.voice_var, choice_label))
+        self.voice_var.set(label)
+        self.new_voice_var.set("")
+        self.error("")
+
     def provider_changed(self, _label=None):
-        key = self.label_to_key.get(self.provider_var.get(), "gemini")
+        key = self.label_to_key.get(self.provider_var.get(), "free")
         info = PROVIDERS[key]
         self.url_var.set(info["base_url"])
         self.model_var.set(info["model"])
@@ -623,7 +678,10 @@ class SettingsWindow:
             self.hint.config(text="Get a free key: %s" % info["key_url"])
             self.key_link.pack(side="left")
         else:
-            if key == "ollama_uncensored":
+            if key == "free":
+                self.hint.config(text="No key is needed. Clicker Free uses a free online AI service (about one reply every 45 seconds when busy). "
+                                       "For unlimited free chats with PC tools, pick Ollama on this PC. Voice input needs Gemini.")
+            elif key == "ollama_uncensored":
                 self.hint.config(text="No key is needed. Install Ollama 0.40.5 or newer, then run: "
                                        "ollama pull abliterant/qwen3.5-rana:9b (about 6.5 GB). This free local abliterated "
                                        "model sees the screen and uses PC tools. Voice input still needs Gemini.")
@@ -633,7 +691,7 @@ class SettingsWindow:
             self.key_link.pack_forget()
 
     def open_key_page(self):
-        key = self.label_to_key.get(self.provider_var.get(), "gemini")
+        key = self.label_to_key.get(self.provider_var.get(), "free")
         url = PROVIDERS[key].get("key_url")
         if url:
             webbrowser.open(url)
@@ -642,9 +700,15 @@ class SettingsWindow:
         self.error_label.config(text=text)
 
     def save(self):
-        key = self.label_to_key.get(self.provider_var.get(), "gemini")
+        key = self.label_to_key.get(self.provider_var.get(), "free")
         info = PROVIDERS[key]
         cfg = dict(self.app.cfg)
+        own_color = theme.normalize_key(self.custom_color_var.get()) if self.custom_color_var.get().strip() else ""
+        if self.custom_color_var.get().strip() and not own_color:
+            self.error("Use a color like #ff8800, or clear the own color box.")
+            return
+        chosen_accent = own_color or theme.PALETTE_LABELS.get(self.accent_var.get(), theme.DEFAULT)
+        chosen_voice = voice_key_for_label(cfg, self.voice_var.get())
         cfg.update({
             "provider": key,
             "api_key": self.key_var.get().strip(),
@@ -655,8 +719,8 @@ class SettingsWindow:
             "dictate_hotkey": self.dictate_var.get().strip().lower(),
             "pause_hotkey": self.pause_var.get().strip().lower(),
             "persona": PERSONA_LABELS.get(self.persona_var.get(), "jarvis"),
-            "voice": EDGE_VOICE_LABELS.get(self.voice_var.get(), "auto"),
-            "accent": theme.PALETTE_LABELS.get(self.accent_var.get(), theme.DEFAULT),
+            "voice": chosen_voice,
+            "accent": chosen_accent,
             "custom_instructions": self.custom_var.get().strip(),
             "speak": bool(self.speak_var.get()),
             "wake_word": bool(self.wake_var.get()),
@@ -887,8 +951,10 @@ class _Hooks:
         self.app.post(lambda: self.app.set_pet("working"))
         self.app.post(lambda t=text: self.app.livebar.show(t))
         if self.app.cfg.get("speak", True):
-            self.app.speaker.speak(text, float(self.app.cfg.get("speech_rate", 1.0)),
-                                   prefer=voice_prefer(self.app.cfg), edge_voice=edge_voice(self.app.cfg))
+            edge_id, vrate, vpitch = voice_settings(self.app.cfg)
+            extra = {"pitch": vpitch} if vpitch else {}
+            self.app.speaker.speak(text, vrate, prefer=voice_prefer(self.app.cfg),
+                                   edge_voice=edge_id, **extra)
 
     def confirm(self, message):
         def ask():
@@ -1435,17 +1501,19 @@ class ClickerApp:
                 self.root.after(250, on_done)
             return
         voice = speaker or self.speaker
+        edge_id, vrate, vpitch = voice_settings(self.cfg)
+        extra = {"pitch": vpitch} if vpitch else {}
         if on_done is not None:
             def finished():
                 try:
                     self.post(on_done)
                 except Exception:
                     pass
-            voice.speak(spoken, float(self.cfg.get("speech_rate", 1.0)),
-                        prefer=voice_prefer(self.cfg), edge_voice=edge_voice(self.cfg), on_done=finished)
+            voice.speak(spoken, vrate, prefer=voice_prefer(self.cfg),
+                        edge_voice=edge_id, on_done=finished, **extra)
         else:
-            voice.speak(spoken, float(self.cfg.get("speech_rate", 1.0)),
-                        prefer=voice_prefer(self.cfg), edge_voice=edge_voice(self.cfg))
+            voice.speak(spoken, vrate, prefer=voice_prefer(self.cfg),
+                        edge_voice=edge_id, **extra)
         if with_pet:
             self._speech_gen += 1
             gen = self._speech_gen

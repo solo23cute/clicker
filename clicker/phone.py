@@ -682,10 +682,25 @@ def manifest(accent=None):
     }
 
 
-def themed_page(secure_url, accent=None):
-    """Phone page with the user's Jarvis color applied."""
-    page = PHONE_PAGE.replace("__SECURE_URL__", secure_url or "")
+def synth_voice(text, voice_key, cfg):
+    """Make MP3 bytes for one of the app voices (built-in, persona, or custom)."""
+    from . import personas, voice as voice_mod
+    edge_id, rate, pitch = personas.voice_settings(cfg, voice_key)
+    if not edge_id:
+        raise ValueError("This voice plays with the phone built-in speech.")
+    return voice_mod.synthesize_edge_mp3(text, edge_id, rate, pitch, timeout=25)
+
+
+def themed_page(secure_url, accent=None, cfg=None):
+    """Phone page with the user's color applied, plus all color swatches."""
+    page = PHONE_PAGE
     if accent:
+        core = accent.get("core", "#22d3ee")
+        try:
+            rgb = tuple(int(core.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+            page = page.replace("rgba(34,211,238,", "rgba(%d,%d,%d," % rgb)
+        except (ValueError, IndexError):
+            pass
         page = (page
                 .replace("#22d3ee", accent.get("core", "#22d3ee"))
                 .replace("#a5f3fc", accent.get("bright", "#a5f3fc"))
@@ -697,6 +712,17 @@ def themed_page(secure_url, accent=None):
                 .replace("#0b1020", accent.get("dark", "#0b1020"))
                 .replace("#0e4a63", accent.get("ring", "#0e4a63"))
                 .replace("#0b3a4f", accent.get("edge", "#0b3a4f")))
+    from . import personas as personas_mod
+    from . import theme as theme_mod
+    cfg = cfg or {}
+    swatches = []
+    for key, info in theme_mod.PALETTES.items():
+        swatches.append('<button type="button" class="swatch" data-accent="%s" title="%s" style="background:%s;color:%s">%s</button>'
+                        % (html.escape(key, quote=True), html.escape(info["label"], quote=True),
+                           info["core"], info["dark"], html.escape(info["label"].split(" (")[0])))
+    page = (page.replace("__THEME_OPTIONS__", "".join(swatches))
+            .replace("__PERSONA_NAME__", html.escape(personas_mod.persona_name(cfg)))
+            .replace("__SECURE_URL__", secure_url or ""))
     return page
 
 
@@ -744,6 +770,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 #talk.on{background:radial-gradient(circle,#fca5a5 0,#dc2626 80%);color:#fff;border-color:#fecaca;animation:pulse 1.2s infinite}
 .chiprow{display:flex;justify-content:space-between;align-items:center;padding:0 14px;color:#7dd3fc;font-size:12px}
 .chiprow label{display:flex;align-items:center;gap:6px;min-height:32px}
+.miniBtn{background:rgba(11,31,51,.92);color:#a5f3fc;border:1px solid rgba(34,211,238,.4);border-radius:999px;padding:6px 10px;font-size:12px;font-weight:800;cursor:pointer;min-height:30px}
 .wave{display:flex;gap:4px;align-items:center;justify-content:center;height:26px;padding:2px 0;color:#22d3ee}
 .wave[hidden]{display:none}
 .wave i{display:block;width:3px;height:6px;background:linear-gradient(180deg,#a5f3fc,#22d3ee);border-radius:2px;animation:bounce .9s ease-in-out infinite}
@@ -757,13 +784,29 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 #callTime{font-size:26px;font-weight:800;letter-spacing:2px}
 #callText{max-width:520px;font-size:15px;line-height:1.45;min-height:48px}
 #hangBtn{background:radial-gradient(circle,#fca5a5,#dc2626);color:#fff;border:2px solid #fecaca;border-radius:999px;padding:12px 34px;font-size:16px;font-weight:800;cursor:pointer;animation:pulse 1.2s infinite}
+.jarvisbar{display:flex;justify-content:center;padding:8px 12px 2px}
+#jarvisBtn{display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f;border:1px solid #a5f3fc;border-radius:999px;padding:9px 20px 9px 10px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 0 16px rgba(34,211,238,.45)}
+#jarvisBtn small{font-size:11px;font-weight:600;opacity:.8;margin-left:2px}
+.jorb{width:30px;height:30px;border-radius:50%;background:radial-gradient(circle,#fff 0,#a5f3fc 35%,#22d3ee 70%,#0e7490 100%);box-shadow:0 0 10px #22d3ee;display:inline-block;flex:0 0 auto}
+.panel{position:fixed;inset:0;z-index:70;background:rgba(2,10,20,.97);padding:18px;overflow:auto;color:#e6fbff}
+.panel[hidden]{display:none}
+.panel h2{color:#22d3ee;margin:4px 0 8px}.panel h3{color:#a5f3fc;margin:16px 0 6px;font-size:16px}
+.panel p{color:#a5f3fc;line-height:1.45;font-size:14px}
+.panel select,.panel input{width:100%;background:#0b1f33;color:#e6fbff;border:1px solid rgba(34,211,238,.4);border-radius:12px;padding:11px;font-size:15px;margin:6px 0}
+.panel label{display:block;color:#7dd3fc;font-size:13px;margin-top:6px}
+.panel button{border:0;border-radius:999px;padding:10px 16px;font-size:14px;font-weight:800;cursor:pointer;margin:4px 6px 4px 0;background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f}
+.panel button.alt{background:#0b1f33;color:#e6fbff;border:1px solid rgba(34,211,238,.45)}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.swatch{border:1px solid #a5f3fc !important;border-radius:10px !important;padding:9px 11px !important;font-size:12px !important;font-weight:800;cursor:pointer;text-shadow:0 1px 2px rgba(0,0,0,.55)}
+#voiceMsg,#colorMsg{color:#fde68a;font-size:13px;min-height:18px;margin-top:6px}
 </style>
 </head>
 <body>
 <header><span class="dot" id="dot"></span><h1>Clicker Remote</h1><small id="who">connecting...</small></header>
+<div class="jarvisbar"><button id="jarvisBtn" type="button"><span class="jorb"></span>Jarvis <small>tap and talk</small></button></div>
 <div id="wave" class="wave" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <div id="log"></div>
-<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:10px;align-items:center"><button id="callBtn" type="button">Call Clicker</button><label><input type="checkbox" id="speak" checked> Speak replies</label></span></div>
+<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
 <div id="chips">
 <button data-say="Help me plan my day. Ask me what I need to do, then make a simple plan and set reminders for the important things.">Plan my day</button>
 <button data-say="What is on my schedule and reminders today?">My schedule</button>
@@ -795,9 +838,33 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <p style="color:#7dd3fc;font-size:13px">Only the Clicker Android app can control other apps. Chrome on the phone cannot. Android needs Accessibility and Display over other apps permissions. Some games block automation or need a human player; Clicker cannot make payments or earn rewards.</p>
   <div id="pcApps"></div>
 </div>
+<div id="voicePanel" class="panel" hidden>
+  <h2>Voice Studio</h2>
+  <p>All free neural voices are here. Pick one for Jarvis and the phone, tap Preview to hear it, or make your own voice with a base voice, speed and pitch. Voices play over your PC's internet; the phone built-in voice is the offline fallback.</p>
+  <select id="voiceSelect"></select>
+  <div><button id="voiceSave" type="button">Use this voice</button><button id="voicePreview" type="button" class="alt">Preview</button><button id="voiceClose" type="button" class="alt">Close</button></div>
+  <div id="voiceMsg"></div>
+  <h3>Create your own voice</h3>
+  <input id="cvName" placeholder="Voice name, like Deep Jarvis" maxlength="40">
+  <label>Base voice</label><select id="cvBase"></select>
+  <label>Speed (0.5 slow to 1.5 fast)</label><input id="cvRate" type="number" min="0.5" max="1.5" step="0.05" value="1">
+  <label>Pitch (-20 deep to 20 high)</label><input id="cvPitch" type="number" min="-20" max="20" step="1" value="0">
+  <button id="cvCreate" type="button">Create voice</button>
+  <p>Tip: the free online voice list needs internet on the PC. Pick "Phone built-in voice" to use the voices already on your phone.</p>
+</div>
+<div id="colorPanel" class="panel" hidden>
+  <h2>Colors</h2>
+  <p>Pick any color for Clicker on your PC and on this phone page. The whole app changes color.</p>
+  <div id="swatches" class="swatches">__THEME_OPTIONS__</div>
+  <label>Or type your own color</label>
+  <input id="customColor" placeholder="#ff8800" maxlength="7">
+  <div><button id="applyColor" type="button">Use my color</button><button id="colorClose" type="button" class="alt">Close</button></div>
+  <div id="colorMsg"></div>
+</div>
 <div id="callOverlay" hidden>
   <div id="callOrb"></div>
-  <div id="callState">Calling Clicker...</div>
+  <div id="callTitle" style="font-size:20px;font-weight:800;letter-spacing:1px">__PERSONA_NAME__</div>
+  <div id="callState">Calling...</div>
   <div id="callTime">00:00</div>
   <div id="callText"></div>
   <button id="hangBtn" type="button">Hang up</button>
@@ -845,26 +912,49 @@ async function api(path, body){
   return data;
 }
 const Android = window.ClickerAndroid || null;
+const personaName = "__PERSONA_NAME__";
 let heardCb = null, listenEndCb = null, listenErrCb = null, spokeCb = null, rec = null, speakGen = 0;
+let selectedVoice = 'auto', ttsAudio = null, ttsUrl = null, voiceData = [], voiceBuiltin = [];
 window.clickerHeard = (t)=>{ const cb=heardCb; heardCb=null; listenEndCb=null; listenErrCb=null; if(cb) cb(t||''); };
 window.clickerListenStopped = ()=>{ heardCb=null; const cb=listenEndCb; listenEndCb=null; listenErrCb=null; if(cb) cb(); };
 window.clickerListenError = (m)=>{ heardCb=null; listenEndCb=null; const cb=listenErrCb; listenErrCb=null; if(cb) cb(m||'Mic problem'); };
 window.clickerSpokeDone = ()=>{ const cb=spokeCb; spokeCb=null; if(cb) cb(); };
 function canListen(){ return !!Android || !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
-function speakNative(text, done){
-  const gen = ++speakGen;
-  const finish = ()=>{ if(gen === speakGen && done) done(); };
+function cleanupAudio(){
+  if(ttsAudio){ try{ ttsAudio.pause(); }catch(e){} ttsAudio = null; }
+  if(ttsUrl){ try{ URL.revokeObjectURL(ttsUrl); }catch(e){} ttsUrl = null; }
+}
+function nativeSpeak(text, finish){
   if(Android){ spokeCb = finish; try{ Android.speak(text); }catch(e){ spokeCb=null; finish(); } return; }
   if(!('speechSynthesis' in window)){ finish(); return; }
   try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.05; u.onend=finish; u.onerror=finish; speechSynthesis.speak(u); }catch(e){ finish(); }
 }
-function stopSpeaking(){ speakGen++; spokeCb=null; if(Android){ try{ Android.stopSpeak(); }catch(e){} } if('speechSynthesis' in window){ try{ speechSynthesis.cancel(); }catch(e){} } }
+function speakNative(text, done, voiceOverride){
+  const gen = ++speakGen;
+  const finish = ()=>{ if(gen === speakGen && done) done(); };
+  const v = voiceOverride || selectedVoice || 'auto';
+  if(v === 'device' || !code || !text){ nativeSpeak(text, finish); return; }
+  cleanupAudio();
+  fetch('/api/tts', {method:'POST', headers:{'Content-Type':'application/json','X-Clicker-Code':code}, body: JSON.stringify({code: code, text: text, voice: v})})
+    .then(function(r){ if(!r.ok) throw new Error('tts'); return r.blob(); })
+    .then(function(blob){
+      if(gen !== speakGen) return;
+      ttsUrl = URL.createObjectURL(blob);
+      const a = new Audio(ttsUrl); ttsAudio = a;
+      a.onended = function(){ if(gen === speakGen){ cleanupAudio(); finish(); } };
+      a.onerror = function(){ cleanupAudio(); if(gen === speakGen) nativeSpeak(text, finish); };
+      const pr = a.play();
+      if(pr && pr.catch){ pr.catch(function(){ cleanupAudio(); if(gen === speakGen) nativeSpeak(text, finish); }); }
+    })
+    .catch(function(){ if(gen === speakGen) nativeSpeak(text, finish); });
+}
+function stopSpeaking(){ speakGen++; spokeCb=null; cleanupAudio(); if(Android){ try{ Android.stopSpeak(); }catch(e){} } if('speechSynthesis' in window){ try{ speechSynthesis.cancel(); }catch(e){} } }
 function speak(text, done){
   if(!$('speak').checked){ waveOn(false); if(done) done(); return; }
   waveOn(true);
   speakNative(text, ()=>{ waveOn(false); if(done) done(); });
 }
-function speakNow(text, done){ speakNative(text, ()=>{ if(done) done(); }); }
+function speakNow(text, done, voiceOverride){ speakNative(text, ()=>{ if(done) done(); }, voiceOverride); }
 function listenOnce(onText, onEnd, onError){
   heardCb = onText ? (t)=>{ listenEndCb=null; onText(t); } : null;
   listenEndCb = onEnd || null;
@@ -993,7 +1083,8 @@ function startCall(){
   if(listingTalk){ stopListening(); setTalkUi(false); }
   stopSpeaking();
   inCall = true; callSecs = 0; $('callTime').textContent = '00:00';
-  $('callOrb').classList.add('on'); $('callText').textContent = 'Connecting...'; callLabel('Calling Clicker...');
+  $('callTitle').textContent = personaName;
+  $('callOrb').classList.add('on'); $('callText').textContent = 'Connecting...'; callLabel('Calling ' + personaName + '...');
   $('callOverlay').hidden = false;
   if(callTimer) clearInterval(callTimer);
   callTimer = setInterval(callTick, 1000);
@@ -1011,8 +1102,8 @@ function startCall(){
     }
     if(!inCall) return;
     callLabel('Connected'); waveOn(true);
-    const greet = 'Hello! It is Clicker. How is your day going?';
-    $('callText').textContent = 'Clicker: ' + greet; add('bot', greet);
+    const greet = 'Hello! ' + personaName + ' here. I am listening. How can I help you?';
+    $('callText').textContent = personaName + ': ' + greet; add('bot', greet);
     speakNow(greet, ()=>{ setTimeout(()=>{ if(inCall) callHearYou(); }, 350); });
   }, 500);
 }
@@ -1032,13 +1123,13 @@ function callHearYou(){
   );
 }
 async function callAskBot(text){
-  callLabel('Clicker is thinking...');
+  callLabel(personaName + ' is thinking...');
   try{
     if(!code) askCode();
     const data = await api('/api/ask', {text: text});
     if(!inCall) return;
-    $('callText').textContent = 'Clicker: ' + data.reply; add('bot', data.reply);
-    callLabel('Clicker is speaking...');
+    $('callText').textContent = personaName + ': ' + data.reply; add('bot', data.reply);
+    callLabel(personaName + ' is speaking...');
     speakNow(data.reply, ()=>{ setTimeout(()=>{ if(inCall) callHearYou(); }, 350); });
   }catch(err){
     if(!inCall) return;
@@ -1054,7 +1145,68 @@ function endCall(){
   add('bot', 'Call ended.');
 }
 $('callBtn').addEventListener('click', startCall);
+$('jarvisBtn').addEventListener('click', startCall);
 $('hangBtn').addEventListener('click', endCall);
+async function loadVoices(){
+  if(!code) askCode();
+  try{
+    const res = await fetch('/api/voices?code=' + encodeURIComponent(code));
+    const d = await res.json();
+    if(!d.ok) throw new Error(d.error || 'Could not load voices');
+    voiceData = d.voices || []; voiceBuiltin = d.builtin || []; selectedVoice = d.selected || 'auto';
+    const sel = $('voiceSelect'), base = $('cvBase');
+    sel.innerHTML = ''; base.innerHTML = '';
+    voiceData.forEach(function(v){ const o=document.createElement('option'); o.value=v.key; o.textContent=v.label; sel.appendChild(o); });
+    voiceBuiltin.forEach(function(v){ const o=document.createElement('option'); o.value=v.key; o.textContent=v.label; base.appendChild(o); });
+    sel.value = selectedVoice;
+    const personaOpt = base.querySelector('option[value="auto"]'); if(personaOpt) base.value = 'auto';
+  }catch(e){ $('voiceMsg').textContent = 'Voices: ' + e.message; }
+}
+$('voiceBtn').addEventListener('click', function(){ $('voicePanel').hidden = false; $('voiceMsg').textContent = ''; loadVoices(); });
+$('voiceClose').addEventListener('click', function(){ $('voicePanel').hidden = true; });
+$('voiceSave').addEventListener('click', async function(){
+  try{
+    selectedVoice = $('voiceSelect').value;
+    await api('/api/voices/select', {voice: selectedVoice});
+    $('voiceMsg').textContent = 'Voice saved for Jarvis and this phone.';
+  }catch(e){ $('voiceMsg').textContent = 'Problem: ' + e.message; }
+});
+$('voicePreview').addEventListener('click', function(){
+  stopSpeaking();
+  $('voiceMsg').textContent = 'Playing preview...';
+  speakNow('Hello, I am ' + personaName + '. This is my voice.', function(){ $('voiceMsg').textContent = 'Preview done.'; }, $('voiceSelect').value);
+});
+$('cvCreate').addEventListener('click', async function(){
+  const name = $('cvName').value.trim();
+  if(!name){ $('voiceMsg').textContent = 'Give your voice a name first.'; return; }
+  try{
+    const d = await api('/api/voices/save', {name: name, base: $('cvBase').value, rate: $('cvRate').value, pitch: $('cvPitch').value});
+    await loadVoices();
+    $('voiceSelect').value = d.key; selectedVoice = d.key;
+    $('voiceMsg').textContent = 'Created voice "' + name + '". Tap Preview to hear it.';
+    $('cvName').value = '';
+  }catch(e){ $('voiceMsg').textContent = 'Problem: ' + e.message; }
+});
+$('colorBtn').addEventListener('click', function(){ $('colorPanel').hidden = false; $('colorMsg').textContent = ''; });
+$('colorClose').addEventListener('click', function(){ $('colorPanel').hidden = true; });
+document.querySelectorAll('#swatches .swatch').forEach(function(b){
+  b.addEventListener('click', function(){ const c=b.getAttribute('data-accent'); $('customColor').value = c; applyAccent(c); });
+});
+async function applyAccent(accent){
+  const a = String(accent || '').trim().toLowerCase();
+  if(!a){ $('colorMsg').textContent = 'Pick a color or type a hex color like #ff8800.'; return; }
+  try{
+    $('colorMsg').textContent = 'Saving color...';
+    await api('/api/theme', {accent: a});
+    $('colorMsg').textContent = 'Color saved. Reloading...';
+    location.reload();
+  }catch(e){ $('colorMsg').textContent = 'Problem: ' + e.message; }
+}
+$('applyColor').addEventListener('click', function(){
+  let c = $('customColor').value.trim().toLowerCase();
+  if(c && c[0] !== '#') c = '#' + c;
+  applyAccent(c);
+});
 if(Android){
   const b = document.createElement('button');
   b.textContent = 'Change PC';
@@ -1074,6 +1226,7 @@ if (window.visualViewport) {
   const keepVisible = () => { log.scrollTop = log.scrollHeight; };
   vv.addEventListener('resize', keepVisible);
 }
+loadVoices();
 ping(); setInterval(ping, 5000);
 })();
 </script>
@@ -1163,7 +1316,9 @@ class PhoneServer:
                 except Exception:
                     pal = None
                 if url.path in ("/", "/index.html"):
-                    page = themed_page(getattr(self.server, "clicker_https_url", "") or "", pal)
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    page = themed_page(getattr(self.server, "clicker_https_url", "") or "", pal,
+                                       getattr(app_obj, "cfg", None) or {})
                     self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
                     return
                 if url.path == "/manifest.webmanifest":
@@ -1279,7 +1434,24 @@ class PhoneServer:
                     self._json(403, {"ok": False, "error": "Bad code"})
                     return
                 if url.path == "/api/status":
-                    self._json(200, {"ok": True, "busy": bool(getattr(self.server.clicker_app, "busy", False)), "name": "Clicker"})
+                    from . import personas as personas_mod
+                    cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
+                    self._json(200, {"ok": True, "busy": bool(getattr(self.server.clicker_app, "busy", False)),
+                                      "name": "Clicker", "persona": personas_mod.persona_name(cfg_now),
+                                      "voice": cfg_now.get("voice", "auto")})
+                    return
+                if url.path == "/api/voices":
+                    from . import personas as personas_mod
+                    cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
+                    choices = personas_mod.voice_choices(cfg_now, include_device=True)
+                    self._json(200, {
+                        "ok": True,
+                        "voices": [{"key": k, "label": v} for k, v in choices.items()],
+                        "builtin": [{"key": k, "label": v} for k, v in personas_mod.EDGE_VOICE_CHOICES.items()],
+                        "selected": str(cfg_now.get("voice") or "auto"),
+                        "persona": personas_mod.persona_name(cfg_now),
+                        "custom": personas_mod.custom_voices(cfg_now),
+                    })
                     return
                 if url.path == "/api/tasks":
                     store = getattr(self.server.clicker_app, "store", None)
@@ -1418,6 +1590,77 @@ class PhoneServer:
                         "source": info.get("source", ""), "levels": info.get("levels", 0),
                         "open": base + "index.html", "install": base + "index.html?install=1",
                     }})
+                    return
+                if url.path == "/api/tts":
+                    text = str(body.get("text", "")).strip()
+                    if not text:
+                        self._json(400, {"ok": False, "error": "No text to speak."})
+                        return
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None) or {}
+                    voice = str(body.get("voice") or cfg_now.get("voice") or "auto").strip().lower()
+                    try:
+                        audio = synth_voice(text, voice, cfg_now)
+                    except Exception as exc:
+                        self._json(500, {"ok": False, "error": str(exc)[:180]})
+                        return
+                    self._raw(200, audio, "audio/mpeg", cache="no-store")
+                    return
+                if url.path == "/api/voices/select":
+                    from . import personas as personas_mod
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    voice = str(body.get("voice") or "auto").strip().lower()
+                    if voice not in personas_mod.voice_choices(cfg_now, include_device=True):
+                        self._json(400, {"ok": False, "error": "That voice is not in the list."})
+                        return
+                    cfg_now["voice"] = voice
+                    try:
+                        config_mod.save_config(cfg_now)
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save voice: %s" % exc})
+                        return
+                    self._json(200, {"ok": True, "selected": voice})
+                    return
+                if url.path == "/api/voices/save":
+                    from . import personas as personas_mod
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    name = str(body.get("name", "")).strip()
+                    base = str(body.get("base") or "auto").strip().lower()
+                    try:
+                        key, label = personas_mod.add_custom_voice(cfg_now, name, base, body.get("rate", 1.0), body.get("pitch", 0))
+                        config_mod.save_config(cfg_now)
+                    except ValueError as exc:
+                        self._json(400, {"ok": False, "error": str(exc)})
+                        return
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save voice: %s" % exc})
+                        return
+                    self._json(200, {"ok": True, "key": key, "label": label,
+                                      "custom": personas_mod.custom_voices(cfg_now)})
+                    return
+                if url.path == "/api/theme":
+                    from . import theme as theme_mod
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    key = theme_mod.normalize_key(body.get("accent"))
+                    if not key:
+                        self._json(400, {"ok": False, "error": "Pick a color like #ff8800 or a named theme."})
+                        return
+                    cfg_now["accent"] = key
+                    try:
+                        config_mod.save_config(cfg_now)
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save color: %s" % exc})
+                        return
+                    pal = theme_mod.palette(cfg_now)
+                    self._json(200, {"ok": True, "accent": key, "palette": pal})
                     return
                 if url.path == "/api/stop":
                     app.post(app.cancel_running)

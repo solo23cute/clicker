@@ -621,8 +621,10 @@ def test_tools():
               and "British woman - Sonia" in personas.EDGE_VOICE_CHOICES.values())
         check("unknown persona falls back", personas.persona_name({"persona": "martian"}) == "Jarvis")
         from clicker import theme
-        check("color themes available", all(k in theme.PALETTES for k in ("cyan", "blue", "green", "purple", "pink", "red", "orange", "gold", "teal", "ice"))
-              and theme.key_for({"accent": "purple"}) == "purple" and theme.key_for({"accent": "bogus"}) == "cyan"
+        check("color themes available", all(k in theme.PALETTES for k in ("clicker", "cyan", "blue", "green", "purple", "pink", "red", "orange", "gold", "teal", "ice", "rainbow"))
+              and len(theme.PALETTES) >= 30
+              and theme.DEFAULT == "clicker" and theme.key_for({"accent": "purple"}) == "purple"
+              and theme.key_for({"accent": "bogus"}) == "clicker"
               and theme.palette("green")["core"] == "#34d399")
         old_pal = theme.palette()
         theme.set_accent("orange")
@@ -653,7 +655,7 @@ def test_tools():
         check("talks counter saves", _store.talks() == 2 and _MemoryStore(_mem_path).talks() == 2
               and _MemoryStore(_mem_path).snapshot().get("profile", {}).get("talks") == 2)
         from clicker import phone as _phone
-        check("phone app call mode", all(s in _phone.PHONE_PAGE for s in ("callOverlay", "Call Clicker", "clickerHeard", "clickerSpokeDone", "callHearYou", "Hang up", "Change PC"))
+        check("phone app call mode", all(s in _phone.PHONE_PAGE for s in ("callOverlay", "Call Jarvis", "jarvisBtn", "clickerHeard", "clickerSpokeDone", "callHearYou", "Hang up", "Change PC"))
               and "Free voice call over your Wi-Fi" in _phone.PHONE_PAGE)
         check("phone speech does not end a reply early", "Android.speak(text)" in _phone.PHONE_PAGE
               and "Android.stopSpeak(); Android.speak" not in _phone.PHONE_PAGE
@@ -1090,7 +1092,9 @@ def test_config_roundtrip():
     os.environ["CLICKER_CONFIG"] = path
     try:
         cfg = config.load_config()
-        check("default provider is gemini", cfg["provider"] == "gemini" and cfg["model"], str(cfg))
+        check("default provider is free with no key", cfg["provider"] == "free" and cfg["model"]
+              and not config.PROVIDERS["free"]["needs_key"] and "pollinations" in cfg["base_url"]
+              and cfg["accent"] == "clicker" and cfg.get("custom_voices") == [], str(cfg))
         check("control switches default on", cfg["allow_control"] and cfg["allow_files"] and cfg["allow_commands"] and cfg["ask_commands"])
         check("pet on by default", cfg["show_pet"] is True)
         check("new defaults present", cfg["dictate_hotkey"] == "ctrl+alt+d" and cfg["bridge_port"] == 32123 and cfg["custom_instructions"] == "")
@@ -1198,6 +1202,7 @@ def main():
     test_bluetooth_audio()
     test_game_remake()
     test_projects_and_more()
+    test_free_colors_voices()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -3035,6 +3040,141 @@ def test_projects_and_more():
               and "drag_mouse" in prompt.SYSTEM_PROMPT and "PLAN.md" in prompt.SYSTEM_PROMPT
               and "Project folders from any idea" in readme and "Mouse drag and drop" in readme)
     finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_free_colors_voices():
+    import shutil
+    import urllib.error
+    from clicker import ai, config as config_mod, personas, phone as phone_mod, theme
+
+    check("many colors plus custom hex", len(theme.PALETTES) >= 30 and theme.key_for({"accent": "#FF8800"}) == "#ff8800"
+          and theme.palette("#ff8800")["core"] == "#ff8800" and theme.palette("#ff8800")["dark"] != "#ff8800"
+          and theme.normalize_key("not a color") == "" and "#ff8800" in theme.choices({"accent": "#ff8800"})
+          and theme.palette_label({"accent": "#ff8800"}) == "Custom color #ff8800")
+
+    cfg = config_mod.default_config()
+    check("free provider and extras listed", config_mod.PROVIDERS["free"]["label"].startswith("Clicker Free")
+          and config_mod.PROVIDERS["free"]["needs_key"] is False
+          and "pollinations" in config_mod.PROVIDERS["free"]["base_url"])
+    key, label = personas.add_custom_voice(cfg, "Deep Jarvis", "ryan", 0.9, -5)
+    check("custom voice is created and saved in config", key == "custom-deep-jarvis" and "Deep Jarvis" in label
+          and any(v["id"] == key for v in personas.custom_voices(cfg))
+          and personas.edge_voice_for(cfg, key) == "en-GB-RyanNeural"
+          and personas.voice_settings(cfg, key) == ("en-GB-RyanNeural", 0.9, -5)
+          and label in personas.voice_choices(cfg).values())
+    bad_voice = False
+    try:
+        personas.add_custom_voice(cfg, "", "auto", 1, 0)
+    except ValueError:
+        bad_voice = True
+    check("custom voice checks the name", bad_voice and "device" in personas.voice_choices(cfg, include_device=True))
+    check("many built-in neural voices", len(personas.EDGE_VOICE_CHOICES) >= 35
+          and all(k in personas.EDGE_VOICE_CHOICES for k in ("denise", "katja", "xiaoxiao", "ryan", "auto")))
+
+    sent = []
+    def fake_post(url, payload, headers, timeout=60):
+        sent.append(payload)
+        if "tools" in payload:
+            raise ai.AIError("The AI service returned error 400: bad request")
+        if len(sent) == 1:
+            raise ai.AIError('The AI service returned error 413: PAYLOAD_TOO_LARGE')
+        return {"choices": [{"message": {"role": "assistant", "content": "Free answer"}}]}
+    orig_post = ai._post
+    ai._post = fake_post
+    try:
+        msgs = [{"role": "system", "content": "x" * 9000}, {"role": "user", "content": [
+            {"type": "text", "text": "What is on my screen?"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc"}}]}]
+        answer = ai.chat(msgs, cfg, tools=[{"type": "function", "function": {"name": "x", "parameters": {}}}])
+        first = sent[0]
+        retry = sent[-1]
+        check("free chat uses the Pollinations endpoint directly", ai.chat_url("https://text.pollinations.ai/openai") == "https://text.pollinations.ai/openai")
+        check("free chat shortens prompt, drops pictures and tools, and retries on 413",
+              answer.get("content") == "Free answer"
+              and "tools" not in first and isinstance(first["messages"][1]["content"], str)
+              and "What is on my screen?" in first["messages"][1]["content"]
+              and "You are Clicker" in first["messages"][0]["content"]
+              and len(first["messages"][0]["content"]) < 300
+              and len(retry["messages"][0]["content"]) < 200 and "tools" not in retry)
+    finally:
+        ai._post = orig_post
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    pport = sock.getsockname()[1]
+    sock.close()
+
+    class VoiceStub:
+        def __init__(self):
+            self.cfg = {"persona": "jarvis", "voice": "auto", "accent": "clicker", "custom_voices": []}
+            self.busy = False
+
+        def remote_ask(self, text, speaker=None):
+            return "Reply: " + text
+
+    folder = tempfile.mkdtemp(prefix="clicker_voice_api_")
+    old_cfg = os.environ.get("CLICKER_CONFIG")
+    os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+    stub = VoiceStub()
+    ph = phone_mod.PhoneServer(stub, port=pport, code="VOICE1", bind="127.0.0.1", https_port=0)
+
+    def post_json(path, payload, code="VOICE1"):
+        data = dict(payload)
+        data["code"] = code
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (pport, path), data=json.dumps(data).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        return urllib.request.urlopen(req, timeout=8)
+
+    ph.start()
+    orig_synth = phone_mod.synth_voice
+    try:
+        base = "http://127.0.0.1:%d" % pport
+        page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+        check("phone page has Jarvis talk button, Voice Studio and Colors",
+              'id="jarvisBtn"' in page and 'id="voiceBtn"' in page and 'id="colorBtn"' in page
+              and "Voice Studio" in page and "Create your own voice" in page and "/api/tts" in page
+              and 'data-accent="rainbow"' in page and "__THEME_OPTIONS__" not in page
+              and "__PERSONA_NAME__" not in page, page[:80])
+        voices = json.loads(urllib.request.urlopen(base + "/api/voices?code=VOICE1", timeout=5).read().decode())
+        vmap = {v["key"]: v["label"] for v in voices.get("voices", [])}
+        check("phone voice list has all voices and device voice", voices.get("ok") and "auto" in vmap and "ryan" in vmap
+              and "device" in vmap and len(voices.get("builtin", [])) >= 35 and voices.get("persona") == "Jarvis", str(voices)[:120])
+        created = json.loads(post_json("/api/voices/save", {"name": "My Calm Voice", "base": "ryan", "rate": 0.85, "pitch": -3}).read().decode())
+        check("phone creates a custom voice", created.get("ok") and created.get("key") == "custom-my-calm-voice"
+              and stub.cfg["custom_voices"][0]["name"] == "My Calm Voice", str(created))
+        picked = json.loads(post_json("/api/voices/select", {"voice": created["key"]}).read().decode())
+        check("phone selects custom voice", picked.get("ok") and stub.cfg["voice"] == created["key"])
+        bad_http = False
+        try:
+            post_json("/api/voices/select", {"voice": "nope"})
+        except urllib.error.HTTPError as exc:
+            bad_http = exc.code == 400
+        check("phone refuses unknown voice", bad_http)
+        colored = json.loads(post_json("/api/theme", {"accent": "#FF8800"}).read().decode())
+        check("phone changes app color to custom hex", colored.get("ok") and stub.cfg["accent"] == "#ff8800"
+              and colored.get("palette", {}).get("core") == "#ff8800")
+        saved_cfg = json.load(open(os.environ["CLICKER_CONFIG"], encoding="utf-8"))
+        check("phone color and voice are saved to config file", saved_cfg.get("accent") == "#ff8800"
+              and saved_cfg.get("voice") == created["key"])
+        page2 = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+        check("phone page uses the custom color", "#ff8800" in page2 and "rgba(255,136,0," in page2)
+        phone_mod.synth_voice = lambda text, key, c: b"ID3FAKE-MP3-DATA"
+        req = urllib.request.Request(base + "/api/tts", data=json.dumps({"code": "VOICE1", "text": "Hello", "voice": "auto"}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        resp = urllib.request.urlopen(req, timeout=8)
+        audio = resp.read()
+        check("phone TTS returns MP3 audio", resp.headers.get("Content-Type", "").startswith("audio/mpeg")
+              and audio == b"ID3FAKE-MP3-DATA", str(audio[:20]))
+        status = json.loads(urllib.request.urlopen(base + "/api/status?code=VOICE1", timeout=5).read().decode())
+        check("phone status names Jarvis and voice", status.get("persona") == "Jarvis" and status.get("voice") == created["key"], str(status))
+    finally:
+        phone_mod.synth_voice = orig_synth
+        ph.stop()
+        if old_cfg is None:
+            os.environ.pop("CLICKER_CONFIG", None)
+        else:
+            os.environ["CLICKER_CONFIG"] = old_cfg
         shutil.rmtree(folder, ignore_errors=True)
 
 

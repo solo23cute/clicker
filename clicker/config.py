@@ -5,6 +5,13 @@ import os
 
 # Each provider is an OpenAI-compatible chat endpoint.
 PROVIDERS = {
+    "free": {
+        "label": "Clicker Free (no key, online)",
+        "base_url": "https://text.pollinations.ai/openai",
+        "model": "openai-fast",
+        "needs_key": False,
+        "key_url": "",
+    },
     "gemini": {
         "label": "Google Gemini (free API key)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -57,8 +64,9 @@ def config_path():
     return os.path.join(data_dir(), "config.json")
 
 
-def default_config(provider="gemini"):
-    preset = PROVIDERS[provider]
+def default_config(provider="free"):
+    preset = PROVIDERS.get(provider) or PROVIDERS["free"]
+    provider = provider if provider in PROVIDERS else "free"
     return {
         "provider": provider,
         "api_key": "",
@@ -81,7 +89,8 @@ def default_config(provider="gemini"):
         "uncensored": False,
         "speech_rate": 1.0,
         "voice": "auto",
-        "accent": "cyan",
+        "custom_voices": [],
+        "accent": "clicker",
         "max_image_width": 1280,
         "max_tokens": 1200,
         "max_steps": 12,

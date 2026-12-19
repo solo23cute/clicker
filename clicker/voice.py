@@ -13,6 +13,42 @@ SAMPLE_RATE = 16000
 SPEECH_RMS = 450.0  # microphone level (int16) that counts as speech, not room noise
 
 
+def synthesize_edge_mp3(text, voice_id, rate=1.0, pitch=0, timeout=30):
+    """Make MP3 bytes with a free Microsoft Edge neural voice. Needs internet and edge-tts."""
+    import asyncio
+    import edge_tts
+
+    text = str(text or "").strip()[:1200]
+    if not text:
+        raise ValueError("No text to speak.")
+    try:
+        rate = float(rate)
+    except (TypeError, ValueError):
+        rate = 1.0
+    percent = max(-40, min(60, int(round((rate - 1.0) * 50))))
+    try:
+        pitch = int(round(float(pitch)))
+    except (TypeError, ValueError):
+        pitch = 0
+    pitch_hz = max(-20, min(20, pitch))
+
+    async def synth():
+        talk = edge_tts.Communicate(text, voice_id, rate="%+d%%" % percent, pitch="%+dHz" % pitch_hz)
+        chunks = []
+        async for part in talk.stream():
+            if part.get("type") == "audio" and part.get("data"):
+                chunks.append(part["data"])
+        return b"".join(chunks)
+
+    try:
+        audio = asyncio.run(asyncio.wait_for(synth(), timeout))
+    except Exception as exc:
+        raise RuntimeError("Voice service could not make audio: %s" % exc)
+    if len(audio) < 300:
+        raise RuntimeError("Voice service returned no audio.")
+    return audio
+
+
 class Recorder:
     """Record from the default microphone on demand."""
 
@@ -101,7 +137,7 @@ class Speaker:
         self._mci_alias = None
         self._mci_file = None
 
-    def speak(self, text, rate=1.0, prefer=None, edge_voice=None, on_done=None):
+    def speak(self, text, rate=1.0, prefer=None, edge_voice=None, on_done=None, pitch=0):
         text = (text or "").strip()
         if not text:
             return
@@ -112,7 +148,7 @@ class Speaker:
             gen = self._gen
             self._stop_locked()
         worker = threading.Thread(
-            target=self._run, args=(gen, text, rate, prefer, edge_voice, on_done), daemon=True
+            target=self._run, args=(gen, text, rate, prefer, edge_voice, on_done, pitch), daemon=True
         )
         worker.start()
 
@@ -140,8 +176,9 @@ class Speaker:
         with self._lock:
             return gen != self._gen
 
-    def _run(self, gen, text, rate, prefer, edge_voice, on_done=None):
-        if edge_voice and self._speak_edge(gen, text, rate, edge_voice, on_done):
+    def _run(self, gen, text, rate, prefer, edge_voice, on_done=None, pitch=0):
+        if edge_voice and (self._speak_edge(gen, text, rate, edge_voice, on_done, pitch) if pitch
+                           else self._speak_edge(gen, text, rate, edge_voice, on_done)):
             return
         if not self._stale(gen):
             self._speak_windows(gen, text, rate, prefer, on_done)
@@ -155,32 +192,21 @@ class Speaker:
         except Exception:
             pass
 
-    def _speak_edge(self, gen, text, rate, edge_voice, on_done=None):
+    def _speak_edge(self, gen, text, rate, edge_voice, on_done=None, pitch=0):
         try:
-            import asyncio
             import tempfile
             import uuid
-
-            import edge_tts
         except Exception:
             return False
-        try:
-            percent = int(round((float(rate) - 1.0) * 50))
-        except (TypeError, ValueError):
-            percent = 0
-        percent = max(-40, min(60, percent))
         path = os.path.join(tempfile.gettempdir(), "clicker_voice_%s.mp3" % uuid.uuid4().hex[:10])
-
-        async def synth():
-            talk = edge_tts.Communicate(text, edge_voice, rate="%+d%%" % percent)
-            await talk.save(path)
-
         try:
-            asyncio.run(asyncio.wait_for(synth(), 25))
+            audio = synthesize_edge_mp3(text, edge_voice, rate, pitch, timeout=25)
+            with open(path, "wb") as f:
+                f.write(audio)
         except Exception:
             self._remove(path)
             return False
-        if self._stale(gen) or not os.path.isfile(path) or os.path.getsize(path) < 500:
+        if self._stale(gen) or not os.path.isfile(path) or os.path.getsize(path) < 300:
             self._remove(path)
             return False
         return self._play_mp3(gen, path, on_done)

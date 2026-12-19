@@ -8,8 +8,13 @@ live progress and annotations on screen.
 
 Clicker brings together the common features of open-source Clicky replacements
 (OpenClicky, Clacky, clicky-desktop), open-source Jarvis assistants and OpenAI
-Skydive's ideas. It uses your own free Google Gemini key for the brain. Web
-search, weather, images, 3D and games need no key. No subscription is needed.
+Skydive's ideas. Every Clicker feature is free with no subscription, no paywall
+and no paid tier. Clicker works with no key by default: **Clicker Free** gives
+free online chat with no key, and **Ollama on this PC** gives unlimited free
+chat and PC tools with no key and no internet. The free online service allows
+about one reply every 45 seconds when busy. You can still add your own free
+Google Gemini key for vision and voice input. Web search, weather, images,
+3D, games and voices need no key.
 
 ## Download, QR codes and GitHub
 
@@ -176,7 +181,16 @@ search, weather, images, 3D and games need no key. No subscription is needed.
   **Friday** (female Jarvis), or anime-style buddies **Sakura** (cheerful),
   **Yuki** (cool), **Mika** (playful) and **Kenji** (hero). Each one changes the
   words and the default voice.
-- **Many voices, British and more.** Under **Voice** in Settings pick from 50
+- **All voices inside the app, plus your own voices.** When you install the app
+  it already includes 70+ free voices (British, American, Australian, anime,
+  multilingual and more; see the list below). Open **Voice Studio** on the phone
+  page or **Voice** in Settings on the PC. Pick a voice, tap **Preview**, or
+  create your own custom voice: give it a name, pick a base voice, set speed
+  and pitch, and save it. Custom voices are stored in your config and work on
+  the PC and phone. The phone plays voices through your PC (server TTS) so all
+  voices sound the same there; if that fails it uses the phone's built-in
+  voice. Phone built-in voice is also a choice in Voice Studio for offline use.
+- **British and more neural voices.** Pick from these
   free neural voices: British men (**Ryan**, **Thomas**, **Oliver**) and women
   (**Sonia**, **Libby**, **Maisie**, **Hollie**); **Australian** (**Natasha**,
   **William**); plus New Zealand, Irish, Canadian, South African, Indian and
@@ -192,9 +206,18 @@ search, weather, images, 3D and games need no key. No subscription is needed.
   of real film actors. They need internet and use the free `edge-tts` package. When offline,
   Clicker falls back to the Windows voice, preferring any matching voice on the
   PC. Choose **Windows built-in voices only** for offline talking.
-- **Your Jarvis color.** Under **Color** in Settings pick cyan, blue, green,
-  purple, pink, red, orange, gold, teal or ice white. The orb, progress bar,
-  answer cards, ask bar, panel and phone page all use it.
+- **All colors and your own color.** Clicker has its own signature magenta
+  glow color. Under **Color** in Settings on the PC or **Colors** on the phone
+  page, pick from 30+ colors including Clicker signature, cyan, blue, green,
+  purple, pink, red, orange, gold, teal, ice white, rainbow, mint, coral, rose,
+  sky, amber and more. Or type any custom hex color like `#ff8800`. The orb,
+  progress bar, answer cards, ask bar, panel and phone page all use it.
+- **Jarvis on your phone: press and talk.** On the phone page tap the big
+  **Jarvis — tap and talk** button (or **Call Jarvis**). It opens a voice call
+  with Jarvis: Jarvis greets you, listens to what you say, answers out loud
+  with the chosen voice, and keeps listening until you hang up. It works over
+  your Wi-Fi from your PC while Clicker is running. On Android or iPhone web
+  speech is used for listening and the server voice is used for speaking.
 - **Say it as you dream it.** Describe any game, art or design in your own
   words, like "a game about a cat astronaut who collects stars on the moon".
   Clicker picks the best kind or builds a custom one, picks the title, colors,
@@ -328,10 +351,13 @@ Example requests:
 
 ## Free options and safety
 
-- **Providers.** Gemini is the default and handles voice input. OpenRouter has
-  free vision models. Ollama runs free and offline (voice needs Gemini). Images
-  use free Pollinations. Web search, page reading, weather, 3D, games and zip
-  files need no key.
+- **Providers.** Clicker Free is the default and needs no key: it uses a free
+  public online AI service (about one reply every 45 seconds per network when
+  busy). Ollama on this PC is free, unlimited and offline, with PC tools; you
+  need to install Ollama and pull a model. Gemini (your own free key) adds
+  vision and voice input. OpenRouter has free vision models. Images use free
+  Pollinations. Web search, page reading, weather, 3D, games, projects, voices
+  and zip files need no key. No feature is held back for a paid plan.
 - **Switches.** In **Settings** you can turn off mouse and keyboard control,
   file access, commands, the pet, or voice replies. "Ask me before Clicker runs
   a command" is on by default, and deleting a file always asks first.
@@ -481,7 +507,8 @@ holds facts, reminders, skills and activity. Keep them private.
 | `phone_port`, `phone_https_port`, `phone_code` | Phone chat page ports (plain and secure) and code; `phone_port` `0` turns it off, `phone_https_port` `0` turns off the secure link |
 | `speak`, `speech_rate` | Spoken replies and speed |
 | `voice` | `auto`, a voice key from Settings (British, Australian, anime and more), or `windows` (built-in only) |
-| `accent` | Jarvis color: `cyan`, `blue`, `green`, `purple`, `pink`, `red`, `orange`, `gold`, `teal` or `ice` |
+| `accent` | App color: `clicker` (signature magenta), `cyan`, `blue`, `green`, `purple`, `pink`, `red`, `orange`, `gold`, `teal`, `ice`, `rainbow` and more, or any hex color like `#ff8800` |
+| `custom_voices` | Your own voices: name, base voice, speed and pitch |
 | `allow_control` | Mouse, keyboard, apps, windows, clipboard, annotations, lock |
 | `allow_files` | Files, images, 3D models, games, zip, sharing, screenshots |
 | `allow_commands`, `ask_commands` | Run PowerShell, and ask first |

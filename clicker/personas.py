@@ -108,6 +108,27 @@ EDGE_VOICE_CHOICES = {
     "emma_multi": "American woman - Emma (cheerful, bright)",
     "andrew_multi": "American man - Andrew (warm, confident)",
     "brian_multi": "American man - Brian (casual, friendly)",
+    # More languages, all free neural voices through edge-tts
+    "denise": "French woman - Denise",
+    "henri": "French man - Henri",
+    "elvira": "Spanish woman - Elvira",
+    "alvaro": "Spanish man - Alvaro",
+    "katja": "German woman - Katja",
+    "conrad": "German man - Conrad",
+    "elsa": "Italian woman - Elsa",
+    "diego": "Italian man - Diego",
+    "francisca": "Portuguese woman - Francisca",
+    "antonio": "Portuguese man - Antonio",
+    "sunhi": "Korean woman - SunHi",
+    "injoon": "Korean man - InJoon",
+    "xiaoxiao": "Chinese woman - Xiaoxiao",
+    "yunxi": "Chinese man - Yunxi",
+    "swara": "Hindi woman - Swara",
+    "madhur": "Hindi man - Madhur",
+    "salma": "Arabic woman - Salma",
+    "shahir": "Arabic man - Shahir",
+    "svetlana": "Russian woman - Svetlana",
+    "dmitry": "Russian man - Dmitry",
 }
 
 EDGE_VOICE_LABELS = {label: key for key, label in EDGE_VOICE_CHOICES.items()}
@@ -163,6 +184,26 @@ EDGE_FOR_KEY = {
     "emma_multi": "en-US-EmmaMultilingualNeural",
     "andrew_multi": "en-US-AndrewMultilingualNeural",
     "brian_multi": "en-US-BrianMultilingualNeural",
+    "denise": "fr-FR-DeniseNeural",
+    "henri": "fr-FR-HenriNeural",
+    "elvira": "es-ES-ElviraNeural",
+    "alvaro": "es-ES-AlvaroNeural",
+    "katja": "de-DE-KatjaNeural",
+    "conrad": "de-DE-ConradNeural",
+    "elsa": "it-IT-ElsaNeural",
+    "diego": "it-IT-DiegoNeural",
+    "francisca": "pt-BR-FranciscaNeural",
+    "antonio": "pt-BR-AntonioNeural",
+    "sunhi": "ko-KR-SunHiNeural",
+    "injoon": "ko-KR-InJoonNeural",
+    "xiaoxiao": "zh-CN-XiaoxiaoNeural",
+    "yunxi": "zh-CN-YunxiNeural",
+    "swara": "hi-IN-SwaraNeural",
+    "madhur": "hi-IN-MadhurNeural",
+    "salma": "ar-EG-SalmaNeural",
+    "shahir": "ar-EG-ShahirNeural",
+    "svetlana": "ru-RU-SvetlanaNeural",
+    "dmitry": "ru-RU-DmitryNeural",
 }
 
 PERSONA_EDGE = {
@@ -270,11 +311,138 @@ def voice_prefer(cfg):
     return tuple(persona_info(cfg).get("voice_prefer") or ())
 
 
-def edge_voice(cfg):
-    """Neural voice id for this config, or None for Windows voices only."""
-    key = str((cfg or {}).get("voice") or "auto").strip().lower()
-    if key == "windows":
+def _safe_rate(value, default=1.0):
+    try:
+        rate = float(value)
+    except (TypeError, ValueError):
+        rate = default
+    return round(max(0.5, min(1.5, rate)), 2)
+
+
+def _safe_pitch(value):
+    try:
+        pitch = int(round(float(value)))
+    except (TypeError, ValueError):
+        pitch = 0
+    return max(-20, min(20, pitch))
+
+
+def custom_voices(cfg):
+    """The user's own saved voice styles from the config."""
+    out = []
+    seen = set()
+    for item in (cfg or {}).get("custom_voices") or []:
+        if not isinstance(item, dict):
+            continue
+        name = " ".join(str(item.get("name") or "").split())[:40]
+        if not name:
+            continue
+        vid = str(item.get("id") or "").strip().lower()
+        if not vid:
+            vid = "custom-" + ("".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-")[:24] or "voice")
+        base = str(item.get("base") or "auto").strip().lower()
+        if base == "device":
+            base = "auto"
+        suffix = 2
+        original = vid
+        while vid in seen or vid in EDGE_FOR_KEY:
+            vid = "%s-%d" % (original, suffix)
+            suffix += 1
+        seen.add(vid)
+        out.append({"id": vid, "name": name, "base": base,
+                    "rate": _safe_rate(item.get("rate"), 1.0), "pitch": _safe_pitch(item.get("pitch"))})
+    return out
+
+
+def voice_choices(cfg=None, include_device=False):
+    """All built-in voices plus the user's custom voices. Device voice is for the phone."""
+    out = dict(EDGE_VOICE_CHOICES)
+    if include_device:
+        out["device"] = "Phone built-in voice (offline)"
+    for item in custom_voices(cfg):
+        out[item["id"]] = "My voice - " + item["name"]
+    return out
+
+
+def voice_key_for_label(cfg, label, include_device=False):
+    choices = voice_choices(cfg, include_device=include_device)
+    for key, value in choices.items():
+        if value == label:
+            return key
+    return "auto"
+
+
+def add_custom_voice(cfg, name, base="auto", rate=1.0, pitch=0):
+    """Save a new custom voice in cfg and return (key, label)."""
+    name = " ".join(str(name or "").split())[:40]
+    if not name:
+        raise ValueError("Give your voice a name first.")
+    base = str(base or "auto").strip().lower()
+    if base not in EDGE_FOR_KEY and base != "auto":
+        base = "auto"
+    slug = "".join(ch if ch.isalnum() else "-" for ch in name.lower()).strip("-")[:24] or "voice"
+    vid = "custom-" + slug
+    existing = custom_voices(cfg)
+    taken = {item["id"] for item in existing}
+    suffix = 2
+    base_id = vid
+    while vid in taken or vid in EDGE_FOR_KEY:
+        vid = "%s-%d" % (base_id, suffix)
+        suffix += 1
+    entry = {"id": vid, "name": name, "base": base, "rate": _safe_rate(rate), "pitch": _safe_pitch(pitch)}
+    voices = list((cfg or {}).get("custom_voices") or [])
+    voices.append(entry)
+    cfg["custom_voices"] = voices
+    return vid, "My voice - " + name
+
+
+def custom_voice(cfg, key):
+    want = str(key or "").strip().lower()
+    for item in custom_voices(cfg):
+        if item["id"] == want:
+            return item
+    return None
+
+
+def edge_voice_for(cfg, key=None):
+    """Neural voice id for a voice key (custom, built-in, auto, windows or device)."""
+    cfg = cfg or {}
+    if key is None:
+        key = cfg.get("voice") or "auto"
+    key = str(key or "auto").strip().lower()
+    if key in ("windows", "device"):
         return None
+    if key.startswith("custom-"):
+        item = custom_voice(cfg, key)
+        if item:
+            base = item.get("base") or "auto"
+            if base == "auto":
+                return PERSONA_EDGE.get(persona_key(cfg), "en-GB-RyanNeural")
+            return EDGE_FOR_KEY.get(base) or (base if "-" in base and base.endswith("Neural") else None)
+        return PERSONA_EDGE.get(persona_key(cfg), "en-GB-RyanNeural")
     if key in EDGE_FOR_KEY:
         return EDGE_FOR_KEY[key]
+    if key.endswith("neural") and "-" in key:
+        return key
     return PERSONA_EDGE.get(persona_key(cfg), "en-GB-RyanNeural")
+
+
+def edge_voice(cfg):
+    """Neural voice id for this config, or None for built-in voices only."""
+    return edge_voice_for(cfg, (cfg or {}).get("voice") or "auto")
+
+
+def voice_settings(cfg, key=None):
+    """Return (edge voice id, rate, pitch Hz) for a voice key or the saved voice."""
+    cfg = cfg or {}
+    if key is None:
+        key = cfg.get("voice") or "auto"
+    key = str(key or "auto").strip().lower()
+    rate = _safe_rate(cfg.get("speech_rate"), 1.0)
+    pitch = 0
+    if key.startswith("custom-"):
+        item = custom_voice(cfg, key)
+        if item:
+            rate = item["rate"]
+            pitch = item["pitch"]
+    return edge_voice_for(cfg, key), rate, pitch

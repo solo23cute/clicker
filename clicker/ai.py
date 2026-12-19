@@ -20,10 +20,16 @@ def _friendly_error(code, body):
             "The AI service refused the API key (error %d). "
             "Check the key in Settings. %s" % (code, snippet)
         )
+    if code == 402 and "free_limit" in (body or "").lower():
+        return (
+            "Clicker Free is taking a short pause: the free online service allows one reply every 45 seconds "
+            "on this network. Wait about a minute and try again, or pick Ollama on this PC in Settings "
+            "for unlimited free chats and PC tools with no key. Voice input needs Gemini."
+        )
     if code == 429:
         return (
-            "The free usage limit is reached (error 429). "
-            "Wait a few minutes, or pick another provider in Settings."
+            "The free online service is busy or rate-limited right now (error 429). "
+            "Wait a few minutes, or pick Ollama on this PC in Settings for free offline use with no limit."
         )
     return "The AI service returned error %d: %s" % (code, snippet)
 
@@ -57,6 +63,9 @@ def chat_url(base_url):
     if not base:
         raise AIError("No API address is set. Open Settings and add one.")
     if base.endswith("/chat/completions"):
+        return base
+    if "text.pollinations.ai" in base.lower() and base.lower().endswith("/openai"):
+        # Pollinations' free OpenAI-compatible URL is complete by itself.
         return base
     return base + "/chat/completions"
 
@@ -97,27 +106,72 @@ def chat(messages, cfg, tools=None, timeout=120):
     if not model:
         raise AIError("No model is set. Open Settings and add one.")
     url = chat_url(cfg.get("base_url"))
+    free_online = (str(cfg.get("provider") or "").lower() == "free"
+                   or "pollinations" in str(cfg.get("base_url") or "").lower())
     headers = {}
     key = (cfg.get("api_key") or "").strip()
     if key:
         headers["Authorization"] = "Bearer " + key
-    payload = {"model": model, "messages": messages}
+    clean_messages = messages
+    if free_online:
+        # Pollinations free chat is text-only and has a 16,000 character prompt limit.
+        clean_messages = []
+        for item in messages:
+            role = item.get("role")
+            content = item.get("content")
+            if isinstance(content, list):
+                words = [part.get("text", "") for part in content if isinstance(part, dict) and part.get("text")]
+                content = " ".join(words).strip() or "Help me with the task in my message."
+            text_value = str(content or "")
+            if role == "system":
+                # The free service can reject the long PC-control prompt as a bad model request.
+                # Free chat has no PC tools, so a short friendly system message is enough.
+                text_value = ("You are Clicker, a friendly, honest AI assistant. "
+                              "Answer in simple, clear language and keep answers short unless asked for detail.")
+            else:
+                text_value = text_value[:1200]
+            clean_messages.append({"role": role, "content": text_value})
+        systems = [m for m in clean_messages if m.get("role") == "system"]
+        others = [m for m in clean_messages if m.get("role") != "system"][-5:]
+        clean_messages = systems + others
+    payload = {"model": model, "messages": clean_messages}
     max_tokens = int(cfg.get("max_tokens") or 1200)
     payload["max_tokens"] = max_tokens
-    if tools:
+    if tools and not free_online:
         payload["tools"] = tools
     try:
         data = _post(url, payload, headers, timeout=timeout)
     except AIError as exc:
         text = str(exc).lower()
-        if "error 400" in text and ("max_tokens" in text or "max_completion_tokens" in text):
+        if free_online and "error 400" in text and "max_tokens" in text:
             payload.pop("max_tokens", None)
             payload["max_completion_tokens"] = max_tokens
+            data = _post(url, payload, headers, timeout=timeout)
+        elif free_online and "invalid model" in text:
+            # The free service sometimes renames its one anonymous model; try the other name once.
+            payload["model"] = "openai" if payload.get("model") != "openai" else "openai-fast"
+            data = _post(url, payload, headers, timeout=timeout)
+        elif free_online and "error 400" in text:
+            # Last try for the free online service: answer as plain chat without tools or pictures.
+            payload.pop("tools", None)
+            payload.pop("max_tokens", None)
+            data = _post(url, payload, headers, timeout=timeout)
+        elif free_online and ("error 413" in text or "payload_too_large" in text):
+            # Retry with a short system prompt and only the latest messages.
+            short = []
+            for item in clean_messages:
+                if item.get("role") == "system":
+                    short.append({"role": "system", "content": "You are Clicker, a helpful, honest, friendly AI assistant. Answer briefly in simple language. The user chat follows."})
+                else:
+                    short.append({"role": item.get("role"), "content": str(item.get("content") or "")[:900]})
+            payload["messages"] = short[:1] + short[1:][-4:]
+            payload.pop("tools", None)
+            payload.pop("max_tokens", None)
             data = _post(url, payload, headers, timeout=timeout)
         elif tools and "error 400" in text and ("tool" in text or "function" in text):
             raise AIError(
                 "This model or provider does not accept tools. "
-                "Pick Google Gemini in Settings, or use a model that supports tools."
+                "Pick Clicker Free for plain chat, Ollama on this PC for free tools, or Google Gemini in Settings."
             )
         else:
             raise

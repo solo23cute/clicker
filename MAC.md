@@ -28,9 +28,12 @@ Clicker comes from GitHub. These steps run the Clicker Mac launcher on macOS.
    version includes Tkinter for the window.
 
 4. In Clicker for Mac:
-   - Type a message in the chat box to talk with AI. Add your free Gemini key or
-     use a local Ollama model in the config file (`~/Clicker/config.json`, or set
-     `GEMINI_API_KEY` in Terminal before starting).
+   - Type a message in the chat box to talk with AI. Clicker Free needs no key
+     (free online chat, about one reply every 45 seconds when busy). For
+     unlimited free chat and PC tools, use a local Ollama model. You can also
+     add your own free Gemini key for vision and voice input in the config file
+     (`~/Clicker/config.json`, or set `GEMINI_API_KEY` in Terminal before
+     starting).
    - Tap **Show phone QR codes** to open Clicker on an iPhone, iPad or Android
      phone on the same Wi-Fi.
    - Tap **Open games folder** or **Open projects folder** to find the games and
