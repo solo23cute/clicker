@@ -186,6 +186,8 @@ def tool_schemas():
          _obj({"query": _STR}, ["query"])),
         ("open_webpage", "Open a web page and return its readable text and title. Use a full web address.",
          _obj({"url": _STR, "max_chars": _INT}, ["url"])),
+        ("browser", "Control the user's real Chrome browser through the Clicker Chrome extension. Use this for the current tab, selected text, page text, clicking links or buttons, filling fields, pressing keys, scrolling, switching tabs, going back or forward, reloading, opening pages, finding text or selecting text on the page. action: 'status' checks the extension connection; 'tab' reads the current Chrome tab; 'read_page' reads page text; 'selection' reads selected text; 'tabs' lists open tabs; 'open_url' opens a web address in the current tab or a new tab (new_tab true); 'click' clicks an element by selector or by visible text; 'fill' types into a field by selector or by field label/placeholder and can submit with enter; 'press_key' sends a key to the page; 'scroll' scrolls up or down; 'back', 'forward' and 'reload' move the current tab; 'switch_tab' brings a tab forward by tab_id, title or url; 'close_tab' closes a tab; 'find' finds text on the page; 'select_text' selects matching text. The Chrome extension must be installed and Chrome must be open. If status says not connected, tell the user how to load the chrome_extension folder.",
+         _obj({"action": {"type": "string", "enum": ["status", "tab", "read_page", "selection", "tabs", "open_url", "click", "fill", "press_key", "scroll", "back", "forward", "reload", "switch_tab", "close_tab", "find", "select_text"]}, "selector": _STR, "text": _STR, "field": _STR, "url": _STR, "new_tab": _BOOL, "submit": _BOOL, "key": _STR, "direction": _STR, "amount": _INT, "y": _INT, "tab_id": _INT, "title": _STR, "index": _INT, "max_chars": _INT, "timeout": _INT}, ["action"])),
         ("get_weather", "Get today's weather for a city: temperature, feels like, humidity, wind, rain chance and high and low. This is free and needs no key.",
          _obj({"city": _STR}, ["city"])),
         ("daily_briefing", "Make a short Jarvis-style daily briefing: date and time, weather if a city is given, PC status, pending reminders and tasks, smart home status and active workflows. Use when the user says good morning, asks to be briefed or wants a daily check-in. If the user wants weather and no city is known, ask for the city once.",
@@ -550,6 +552,105 @@ def open_webpage(url, max_chars=6000):
     cut = len(body) > max_chars
     body = body[:max_chars] + ("\n... (page text cut)" if cut else "")
     return "Title: %s\nURL: %s\n\n%s" % (title or "(no title)", final, body)
+
+
+def browser_control(args, cfg=None, hooks=None):
+    """Use the Chrome extension to read or control the user's Chrome browser."""
+    args = args or {}
+    raw_action = str(args.get("action") or "status").strip().lower()
+    action = raw_action
+    action = {"current_tab": "tab", "selected_text": "selection", "page_text": "read_page",
+              "navigate": "open_url", "type": "fill", "type_text": "fill", "click_text": "click",
+              "press": "press_key", "scroll_up": "scroll", "scroll_down": "scroll",
+              "new_tab": "open_url", "close": "close_tab", "back_page": "back",
+              "forward_page": "forward", "reload_page": "reload", "go_back": "back",
+              "go_forward": "forward", "list_tabs": "tabs"}.get(action, action)
+    app = getattr(hooks, "app", None) if hooks is not None else None
+    bridge = getattr(app, "bridge", None) if app is not None else None
+    if bridge is None or not hasattr(bridge, "extension_status"):
+        return ("The Clicker local bridge is not running. Start Clicker and keep it open, then load the "
+                "chrome_extension folder in Chrome.")
+    status = bridge.extension_status()
+    if action in ("status", "connect", "connected"):
+        if status.get("connected"):
+            extra = " Last tab: %s" % status.get("title") if status.get("title") else ""
+            return "Chrome extension is connected to Clicker." + extra
+        return ("Chrome extension is not connected. In Chrome open chrome://extensions, turn on Developer mode, "
+                "click Load unpacked and pick the chrome_extension folder. Keep Chrome open and click the "
+                "Clicker extension icon once.")
+    if action not in ("tab", "read_page", "selection", "tabs", "open_url", "click", "fill", "press_key",
+                      "scroll", "back", "forward", "reload", "switch_tab", "close_tab", "find", "select_text"):
+        return ("Unknown browser action '%s'. Use status, tab, read_page, selection, tabs, open_url, click, fill, "
+                "press_key, scroll, back, forward, reload, switch_tab, close_tab, find or select_text." % action)
+    if not status.get("connected"):
+        latest = getattr(bridge, "latest_context", {}) or {}
+        if action in ("tab", "selection") and latest and (latest.get("title") or latest.get("text")):
+            title = latest.get("title") or "Chrome tab"
+            if action == "selection":
+                return "Saved selected text from Chrome: %s\n%s" % (title, latest.get("selection") or "(no selected text)")
+            return "Saved Chrome tab: %s\n%s\n\n%s" % (title, latest.get("url") or "",
+                                                              str(latest.get("text") or "")[:6000])
+        return ("Chrome extension is not connected, so Clicker cannot control the browser. Ask the user to load the "
+                "chrome_extension folder in Chrome with Load unpacked and keep Chrome open.")
+    cmd_action = {"tab": "get_page", "read_page": "get_page", "selection": "get_page",
+                  "tabs": "list_tabs"}.get(action, action)
+    params = {}
+    for key in ("selector", "text", "field", "url", "key", "direction", "title", "query"):
+        if args.get(key) is not None:
+            params[key] = args.get(key)
+    for key in ("new_tab", "submit"):
+        if args.get(key) is not None:
+            params[key] = bool(args.get(key))
+    for key in ("amount", "y", "tab_id", "index", "max_chars"):
+        if args.get(key) is not None:
+            try:
+                params[key] = int(args.get(key))
+            except (TypeError, ValueError):
+                pass
+    if raw_action == "new_tab" and "url" in params:
+        params["new_tab"] = True
+    if raw_action == "scroll_up" and not params.get("direction"):
+        params["direction"] = "up"
+    if raw_action == "scroll_down" and not params.get("direction"):
+        params["direction"] = "down"
+    try:
+        timeout = int(args.get("timeout") or 20)
+    except (TypeError, ValueError):
+        timeout = 20
+    timeout = max(3, min(60, timeout))
+    res = bridge.browser_command(cmd_action, params, timeout=timeout)
+    if not res.get("ok"):
+        return "Chrome error: " + str(res.get("error") or "The Chrome extension could not do that.")
+    result = res.get("result") if isinstance(res.get("result"), dict) else {}
+    if cmd_action == "get_page":
+        title = str(result.get("title") or "(no title)")
+        url = str(result.get("url") or "")
+        selection = str(result.get("selection") or "")
+        text = str(result.get("text") or "")
+        if action == "selection":
+            return ("Selected text on %s (%s):\n%s" % (title, url, selection or "(no text is selected)"))
+        try:
+            max_chars = max(500, min(20000, int(args.get("max_chars") or 6000)))
+        except (TypeError, ValueError):
+            max_chars = 6000
+        cut = len(text) > max_chars
+        body = text[:max_chars] + ("\n... (page text cut)" if cut else "")
+        lines = ["Chrome tab: %s" % title, "URL: %s" % url]
+        if selection:
+            lines.append("Selected text: %s" % selection[:2000])
+        lines.append("Page text:\n" + (body or "(no readable text on the page)"))
+        return "\n".join(lines)
+    if cmd_action == "list_tabs":
+        tabs = result.get("tabs") if isinstance(result.get("tabs"), list) else []
+        if not tabs:
+            return "No Chrome tabs were returned."
+        rows = []
+        for tab in tabs[:40]:
+            mark = "*" if tab.get("active") else "-"
+            rows.append("%s [%s] %s - %s" % (mark, tab.get("id", ""), tab.get("title", "(no title)"),
+                                            tab.get("url", "")))
+        return "Chrome tabs (* is active):\n" + "\n".join(rows)
+    return str(result.get("message") or "Done.")
 
 
 def get_weather(city, cfg=None):
@@ -1213,6 +1314,8 @@ def execute_tool(name, args, cfg, hooks=None):
             return web_search(args.get("query", ""), cfg=cfg)
         if name == "open_webpage":
             return open_webpage(args.get("url", ""), args.get("max_chars", 6000))
+        if name == "browser":
+            return browser_control(args, cfg=cfg, hooks=hooks)
         if name == "get_weather":
             return get_weather(args.get("city", ""), cfg=cfg)
         if name == "computer_mode":

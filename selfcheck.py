@@ -1289,6 +1289,7 @@ def _run_checks():
     test_skydive_heyclicky_freefall()
     test_jarvis_screen_and_controls()
     test_realtime_voice_mode()
+    test_chrome_extension()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -2451,7 +2452,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.2"' in manifest)
+          and 'android:versionName="3.5.3"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3720,7 +3721,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.2"' in manifest)
+          and 'android:versionName="3.5.3"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3848,7 +3849,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.2"' in manifest)
+          and 'android:versionName="3.5.3"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4322,7 +4323,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.2"' in manifest and 'android:versionCode="10"' in manifest
+          'android:versionName="3.5.3"' in manifest and 'android:versionCode="11"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -5128,6 +5129,174 @@ def test_realtime_voice_mode():
               ("type hello", False, True) in early_events
               and not any(e[1] is False and e[2] is False for e in early_events),
               str(early_events))
+
+
+def test_chrome_extension():
+    import inspect
+    import zipfile
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import bridge as bridge_mod
+    from clicker import tools as tools_mod
+
+    ext_dir = os.path.join(ROOT, "chrome_extension")
+    manifest_path = os.path.join(ext_dir, "manifest.json")
+    check("chrome extension manifest exists", os.path.isfile(manifest_path))
+    manifest = json.load(open(manifest_path, "r", encoding="utf-8"))
+    perms = manifest.get("permissions") or []
+    hosts = manifest.get("host_permissions") or []
+    check("chrome extension manifest is MV3", manifest.get("manifest_version") == 3
+          and manifest.get("name") == "Clicker for Chrome" and manifest.get("version") == "1.0.0")
+    check("chrome extension manifest permissions", "scripting" in perms and "tabs" in perms and "alarms" in perms
+          and "<all_urls>" in hosts and "http://127.0.0.1/*" in hosts, str(perms) + str(hosts))
+    check("chrome extension manifest entry points", manifest.get("background", {}).get("service_worker") == "background.js"
+          and manifest.get("action", {}).get("default_popup") == "popup.html")
+    bg_text = open(os.path.join(ext_dir, "background.js"), "r", encoding="utf-8").read()
+    popup_text = open(os.path.join(ext_dir, "popup.js"), "r", encoding="utf-8").read()
+    page_text = open(os.path.join(ext_dir, "popup.html"), "r", encoding="utf-8").read()
+    for action_name in ("get_page", "list_tabs", "open_url", "switch_tab", "close_tab", "back", "forward", "reload",
+                        "click", "fill", "press_key", "scroll", "find", "select_text"):
+        check("chrome extension handles " + action_name, ('"%s"' % action_name) in bg_text)
+    check("chrome extension uses local bridge only", "http://127.0.0.1:32123" in bg_text and "http://127.0.0.1:32123" in popup_text
+          and "chrome.scripting.executeScript" in bg_text and "/extension/next" in bg_text and "/extension/result" in bg_text)
+    check("chrome extension has no remote script or eval", "eval(" not in bg_text and "eval(" not in popup_text
+          and "http://" not in bg_text.replace("http://127.0.0.1:32123", "")
+          and "http://" not in popup_text.replace("http://127.0.0.1:32123", ""))
+    check("chrome popup has send and ask controls", "Send tab to Clicker" in page_text and "Send selected text" in page_text
+          and "Ask Clicker" in page_text and "/extension/send" in popup_text and "Open panel" in page_text
+          and "<script src=\"popup.js\"></script>" in page_text)
+    for size in ("16", "48", "128"):
+        icon_path = os.path.join(ext_dir, "icons", "icon%s.png" % size)
+        check("chrome extension icon " + size, os.path.isfile(icon_path) and os.path.getsize(icon_path) > 80)
+    check("chrome extension README", os.path.isfile(os.path.join(ext_dir, "README.md"))
+          and "Load unpacked" in open(os.path.join(ext_dir, "README.md"), "r", encoding="utf-8").read())
+
+    zip_path = os.path.join(ROOT, "downloads", "ClickerChromeExtension.zip")
+    check("chrome extension zip exists", os.path.isfile(zip_path))
+    if os.path.isfile(zip_path):
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            check("chrome extension zip has files", {"manifest.json", "background.js", "popup.html", "popup.js",
+                  "README.md", "icons/icon16.png", "icons/icon48.png", "icons/icon128.png"}.issubset(names), str(sorted(names))[:200])
+            check("chrome extension zip matches folder", zf.read("manifest.json") == open(manifest_path, "rb").read()
+                  and zf.read("background.js") == open(os.path.join(ext_dir, "background.js"), "rb").read())
+
+    check("app has receive_extension_context", callable(getattr(app_mod.ClickerApp, "receive_extension_context", None)))
+    schema = next((t.get("function", {}) for t in tools_mod.tool_schemas() if t.get("function", {}).get("name") == "browser"), {})
+    check("browser tool schema exists", "Chrome" in schema.get("description", "")
+          and "select_text" in schema.get("parameters", {}).get("properties", {}).get("action", {}).get("enum", []))
+    check("prompt has browser rule", "49. Chrome browser extension" in prompt.SYSTEM_PROMPT
+          and "browser" in prompt.SYSTEM_PROMPT and "Load unpacked" in prompt.SYSTEM_PROMPT)
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    class ExtStubApp:
+        def __init__(self):
+            self.cfg = {"bridge_port": port}
+            self.calls = []
+            self.asked = []
+            self.contexts = []
+
+        def post(self, fn):
+            self.calls.append(fn)
+
+        def request_from_bridge(self, text):
+            self.asked.append(text)
+
+        def receive_extension_context(self, context):
+            self.contexts.append(context)
+
+    stub = ExtStubApp()
+    local = bridge_mod.LocalBridge(stub)
+    local.start()
+    base = "http://127.0.0.1:%d" % port
+    hooks = SimpleNamespace(app=SimpleNamespace(bridge=local, cfg=stub.cfg))
+
+    def run_calls():
+        for fn in stub.calls:
+            fn()
+        stub.calls.clear()
+
+    def post_json(path, payload):
+        req = urllib.request.Request(base + path, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "text/plain;charset=UTF-8"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read().decode())
+
+    try:
+        if local.server is None:
+            check("extension bridge started", False, "port busy")
+        out = tools_mod.execute_tool("browser", {"action": "status"}, stub.cfg, hooks)
+        check("browser status offline explains install", "not connected" in out and "Load unpacked" in out, out)
+        out = tools_mod.execute_tool("browser", {"action": "click", "text": "Buy"}, stub.cfg, hooks)
+        check("browser offline command refuses", "not connected" in out and not stub.calls, out)
+        reply = post_json("/extension/send", {"action": "tab", "tab": {"tabId": 7, "title": "Example page", "url": "https://example.com/a",
+                                                 "text": "Hello page text about apples and pears.", "selection": ""}})
+        run_calls()
+        check("extension send tab accepted", reply.get("ok") is True and len(stub.contexts) == 1
+              and stub.contexts[0].get("title") == "Example page" and stub.contexts[0].get("text", "").startswith("Hello"))
+        check("bridge stores latest tab context", local.latest_context.get("url") == "https://example.com/a"
+              and local.extension_status().get("connected") is True)
+        out = tools_mod.execute_tool("browser", {"action": "status"}, stub.cfg, hooks)
+        check("browser status reports connected", "connected" in out and "Example page" in out, out)
+        reply = post_json("/extension/send", {"action": "ask", "prompt": "What is this page about?",
+                                             "tab": {"title": "Example page", "url": "https://example.com/a", "text": "Page body", "selection": "Selected words"}})
+        run_calls()
+        check("extension ask sends prompt and context", reply.get("ok") is True and stub.asked
+              and "What is this page about?" in stub.asked[-1] and "Selected words" in stub.asked[-1]
+              and "Example page" in stub.asked[-1], str(stub.asked[-1:])[:200])
+        # Simulated extension: GET /extension/next, then POST /extension/result for two commands.
+        received = []
+
+        def fake_extension():
+            for _ in range(2):
+                deadline = time.time() + 5
+                command = None
+                while time.time() < deadline and command is None:
+                    with urllib.request.urlopen(base + "/extension/next", timeout=5) as resp:
+                        command = json.loads(resp.read().decode()).get("command")
+                    if command is None:
+                        time.sleep(0.05)
+                received.append(command)
+                if command and command.get("action") == "get_page":
+                    post_json("/extension/result", {"id": command["id"], "ok": True, "result": {"title": "Live tab", "url": "https://live.example/",
+                                "text": "Live page words", "selection": "picked text", "tabId": 12}})
+                elif command:
+                    post_json("/extension/result", {"id": command["id"], "ok": True, "result": {"message": "Clicked button: Save"}})
+
+        worker = threading.Thread(target=fake_extension, daemon=True)
+        worker.start()
+        out = tools_mod.execute_tool("browser", {"action": "read_page"}, stub.cfg, hooks)
+        check("browser read_page gets live tab", "Live tab" in out and "Live page words" in out and "https://live.example/" in out, out[:200])
+        check("extension get_page command format", received and received[0] and received[0].get("action") == "get_page"
+              and received[0].get("id"))
+        check("bridge updates context from get_page", local.latest_context.get("title") == "Live tab")
+        out = tools_mod.execute_tool("browser", {"action": "click", "text": "Save"}, stub.cfg, hooks)
+        worker.join(timeout=6)
+        check("browser click command reaches extension", len(received) > 1 and received[1] and received[1].get("action") == "click"
+              and received[1].get("params", {}).get("text") == "Save", str(received[-1:]))
+        check("browser click returns extension message", out == "Clicked button: Save", out)
+        with local.lock:
+            local.last_seen = 0.0
+        out = tools_mod.execute_tool("browser", {"action": "selection"}, stub.cfg, hooks)
+        check("browser selection offline fallback uses saved context", "picked text" in out, out)
+        with local.lock:
+            local.last_seen = 0.0
+        out = tools_mod.execute_tool("browser", {"action": "play_game"}, stub.cfg, hooks)
+        check("browser unknown action is rejected", "not connected" in out or "Unknown browser action" in out, out)
+        with local.lock:
+            local.last_seen = time.time()
+        out = tools_mod.execute_tool("browser", {"action": "play_game"}, stub.cfg, hooks)
+        check("browser unknown action message", "Unknown browser action" in out, out)
+        with local.lock:
+            local.last_seen = time.time()
+        res = local.browser_command("get_page", {}, timeout=1)
+        check("browser command timeout is clear", res.get("ok") is False and "did not answer" in res.get("error", ""), str(res))
+    finally:
+        local.stop()
 
 
 def test_downloads_and_mac():

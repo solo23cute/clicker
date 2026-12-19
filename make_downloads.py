@@ -21,6 +21,7 @@ APK_URL = REPO + "/raw/main/downloads/Clicker.apk"
 IOS_URL = PAGES + "ios.html"
 MAC_URL = REPO + "#run-clicker-on-mac-from-github"
 SOURCE_ZIP = REPO + "/archive/refs/heads/main.zip"
+EXT_ZIP = REPO + "/raw/main/downloads/ClickerChromeExtension.zip"
 
 
 def qr(data, path, box_size=8):
@@ -66,6 +67,15 @@ code{background:#04121f;padding:2px 6px;border-radius:6px;color:#a5f3fc}.small{c
 <p><a class="btn" href="ios.html">Open the iPhone and iPad page</a></p>
 <p class="small">There is no App Store download. Apple needs a paid developer account and Mac to sign a native iOS app, so Clicker on iPhone uses Safari's Home Screen web app. Start Clicker on your Windows PC or Mac and keep both devices on the same Wi-Fi. In the PC Clicker window, the phone QR code opens the real Clicker page directly; on iPhone tap Share > Add to Home Screen there too.</p></div></div></div>
 
+<div class="card"><h2>Chrome: Clicker for Chrome extension</h2>
+<p><b>Send the current Chrome tab or selected text to Clicker, and let Clicker click, type, scroll and switch tabs in Chrome.</b></p>
+<p><a class="btn" href="__EXT__">Download ClickerChromeExtension.zip</a> <a class="btn alt" href="__REPO__">Open chrome_extension folder on GitHub</a></p>
+<ol><li>Unzip <code>ClickerChromeExtension.zip</code> to a folder on this PC.</li>
+<li>Open <code>chrome://extensions</code> in Chrome and turn on <b>Developer mode</b>.</li>
+<li>Click <b>Load unpacked</b>, pick the unzipped folder, and pin <b>Clicker for Chrome</b>.</li>
+<li>Keep Clicker open on the PC. Click the Clicker icon on any normal web page to send the tab, send selected text, or ask Clicker.</li></ol>
+<p class="small">Chrome does not install unpacked extensions from a zip directly, so unzip first. The extension talks only to <code>127.0.0.1:32123</code> on your own PC. It cannot read or control <code>chrome://</code> pages, the Chrome Web Store or other extensions' pages, and it is not on the Chrome Web Store.</p></div>
+
 <div class="card"><h2 id="mac">Mac: run Clicker from GitHub</h2>
 <p>Download the source from GitHub and run it on macOS:</p>
 <ol><li>Download the <a href="__ZIP__">Clicker source zip</a>, or run <code>git clone https://github.com/solo23cute/clicker.git</code>.</li>
@@ -79,7 +89,7 @@ code{background:#04121f;padding:2px 6px;border-radius:6px;color:#a5f3fc}.small{c
 <a class="btn alt" href="__ZIP__">Download source zip</a></p>
 <p class="small">Build the Windows app with <code>python make_exe.py</code> and the Android APK with <code>python make_apk.py</code>.</p></div>
 </main></body></html>
-""".replace("__APK__", APK_URL).replace("__ZIP__", SOURCE_ZIP).replace("__MAC__", MAC_URL).replace("__REPO__", REPO).replace("__IOS__", IOS_URL)
+""".replace("__APK__", APK_URL).replace("__EXT__", EXT_ZIP).replace("__ZIP__", SOURCE_ZIP).replace("__MAC__", MAC_URL).replace("__REPO__", REPO).replace("__IOS__", IOS_URL)
 
 
 def ios_page():

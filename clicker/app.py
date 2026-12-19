@@ -2044,6 +2044,43 @@ class ClickerApp:
         self.bar.show()
         self.submit(text)
 
+    def receive_extension_context(self, context):
+        """Show that the Chrome extension sent the current tab or selected text."""
+        context = dict(context or {})
+        self.browser_context = context
+        title = str(context.get("title") or "Chrome tab")[:120]
+        url = str(context.get("url") or "")
+        selection = str(context.get("selection") or "")
+        if selection:
+            summary = "Selected text received from Chrome"
+            detail = "%s\n%s" % (title, " ".join(selection.split())[:500])
+        else:
+            summary = "Chrome tab received: %s" % title
+            detail = "%s\n%s" % (title, url)
+        try:
+            self.livebar.show(summary)
+            if not getattr(self, "busy", False):
+                self.root.after(3800, self.livebar.hide)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "bar", None) is not None:
+                self.bar.show()
+                self.bar.set_status(summary + ". Ask Clicker about it.")
+        except Exception:
+            pass
+        if getattr(self, "jarvis_win", None) is not None:
+            try:
+                self.jarvis_win._append("Chrome", detail, "system")
+                self.jarvis_win.show_status(summary)
+            except Exception:
+                pass
+        if getattr(self, "panel_win", None) is not None:
+            try:
+                self.panel_win.refresh()
+            except Exception:
+                pass
+
     def submit_from_panel(self, prompt):
         prompt = (prompt or "").strip()
         if not prompt:

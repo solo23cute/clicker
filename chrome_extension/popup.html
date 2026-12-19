@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clicker for Chrome</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;width:360px;font-family:'Segoe UI',system-ui,Arial,sans-serif;background:radial-gradient(circle at 50% -20%,#0e4a63 0,transparent 60%),#030a14;color:#e6fbff;padding:14px}
+header{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.dot{width:11px;height:11px;border-radius:50%;background:#f5c15c;box-shadow:0 0 10px #f5c15c;flex:0 0 auto}
+.dot.on{background:#22d3ee;box-shadow:0 0 10px #22d3ee}
+.dot.off{background:#ef4444;box-shadow:0 0 10px #ef4444}
+h1{font-size:16px;margin:0;letter-spacing:1px}
+#conn{margin-left:auto;font-size:11px;color:#7dd3fc}
+p{font-size:12px;line-height:1.45;color:#9fd8ea;margin:6px 0}
+.card{background:#0b1f33;border:1px solid rgba(34,211,238,.3);border-radius:12px;padding:10px;margin:8px 0}
+#tabTitle{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tabUrl{font-size:11px;color:#7dd3fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+#pageInfo{font-size:11px;color:#a5f3fc;margin-top:5px}
+#selPreview{font-size:11px;color:#fde68a;margin-top:5px;max-height:54px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+button{border:0;border-radius:999px;padding:9px 13px;font-size:13px;font-weight:700;cursor:pointer;margin:3px 4px 3px 0;background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f}
+button.alt{background:#0b1f33;color:#e6fbff;border:1px solid rgba(34,211,238,.45)}
+button:disabled{opacity:.5;cursor:default}
+textarea{width:100%;min-height:54px;resize:vertical;background:#0b1f33;border:1px solid rgba(34,211,238,.35);color:#e6fbff;border-radius:10px;padding:9px;font-family:inherit;font-size:13px;outline:none;margin-top:5px}
+#msg{min-height:18px;font-size:12px;color:#fde68a;margin-top:6px}
+.row{display:flex;flex-wrap:wrap;gap:2px}
+footer{font-size:11px;color:#7dd3fc;margin-top:8px;line-height:1.4}
+</style>
+</head>
+<body>
+<header><span class="dot" id="dot"></span><h1>C L I C K E R</h1><span id="conn">checking...</span></header>
+<div class="card">
+  <div id="tabTitle">Reading this tab...</div>
+  <div id="tabUrl"></div>
+  <div id="pageInfo"></div>
+  <div id="selPreview"></div>
+</div>
+<div class="row">
+  <button id="sendTab" type="button">Send tab to Clicker</button>
+  <button id="sendSel" type="button" class="alt">Send selected text</button>
+</div>
+<label for="prompt" style="font-size:12px;color:#9fd8ea">Ask Clicker about this tab or selection</label>
+<textarea id="prompt" placeholder="Example: Summarize this page, or click the Download button." maxlength="1200"></textarea>
+<div class="row">
+  <button id="ask" type="button">Ask Clicker</button>
+  <button id="refresh" type="button" class="alt">Refresh</button>
+  <button id="panel" type="button" class="alt">Open panel</button>
+</div>
+<div id="msg"></div>
+<footer>Clicker must be open on this PC. The extension talks only to 127.0.0.1:32123 and reads or changes pages only when you send the tab or Clicker asks through this bridge.</footer>
+<script src="popup.js"></script>
+</body>
+</html>
