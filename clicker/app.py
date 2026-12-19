@@ -11,12 +11,14 @@ import time
 import traceback
 import webbrowser
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
 from . import agent, ai, autonomy, automation, localcmd, memory, theme, tutorial, workflows
 from .bridge import LocalBridge
 from .config import (
+    AVATAR_SHAPES,
     PROVIDERS,
+    avatar_shape,
     config_path,
     load_config,
     provider_info,
@@ -453,7 +455,7 @@ class SettingsWindow:
         self.win.title("Clicker Settings")
         self.win.configure(bg=BG)
         self.win.attributes("-topmost", True)
-        self.win.geometry("620x980")
+        self.win.geometry("620x1040")
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.label_to_key = {info["label"]: key for key, info in PROVIDERS.items()}
         self.key_to_label = {key: info["label"] for key, info in PROVIDERS.items()}
@@ -463,7 +465,8 @@ class SettingsWindow:
         tk.Label(
             self.win,
             text="Clicker works with no key by default: Clicker Free gives free online chat, and Ollama on this PC "
-                 "is free and unlimited for chat and PC tools. You can still add your own free Google Gemini key for vision and voice input. "
+                 "is free and unlimited for chat and PC tools. You can also pick Freebuff AI, ChatGPT / OpenAI, "
+                 "Claude / Anthropic, DeepSeek, Google Gemini, OpenRouter, or Any AI (OpenAI-compatible) and paste your own key. "
                  "Images, voices, games and projects need no key.",
             bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=580, justify="left",
         ).pack(anchor="w", padx=16, pady=(0, 4))
@@ -477,6 +480,8 @@ class SettingsWindow:
 
         self.provider_var = tk.StringVar(value=self.key_to_label.get(cfg.get("provider"), PROVIDERS["free"]["label"]))
         self.persona_var = tk.StringVar(value=PERSONAS[persona_key(cfg)]["label"])
+        self.avatar_var = tk.StringVar(value=avatar_shape(cfg).title())
+        self.base_dir_var = tk.StringVar(value=str(cfg.get("base_dir") or ""))
         saved_voice = str(cfg.get("voice") or "auto").strip().lower()
         self.voice_choices = voice_choices(cfg)
         self.voice_var = tk.StringVar(value=self.voice_choices.get(saved_voice, self.voice_choices["auto"]))
@@ -531,6 +536,11 @@ class SettingsWindow:
         self._style(persona_menu, bg=PANEL)
         persona_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
         row += 1
+        self._label(form, "Avatar", row)
+        avatar_menu = tk.OptionMenu(form, self.avatar_var, *[s.title() for s in AVATAR_SHAPES])
+        self._style(avatar_menu, bg=PANEL)
+        avatar_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
         self._label(form, "Voice", row)
         self.voice_menu = tk.OptionMenu(form, self.voice_var, *self.voice_choices.values())
         self._style(self.voice_menu, bg=PANEL)
@@ -573,6 +583,15 @@ class SettingsWindow:
         self._entry(form, "Pause hotkey", row, self.pause_var)
         row += 1
         self._entry(form, "Custom rules", row, self.custom_var)
+        row += 1
+        self._label(form, "Clicker folder", row)
+        fd = tk.Frame(form, bg=BG)
+        fd.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
+        tk.Entry(fd, textvariable=self.base_dir_var, bg=FIELD, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True, ipady=3)
+        tk.Button(fd, text="Browse", command=self.browse_base_dir, bg=PANEL, fg=TEXT,
+                  activebackground="#22d3ee", activeforeground=BG, relief="flat", bd=0,
+                  font=("Segoe UI", -10, "bold"), padx=8, pady=3, cursor="hand2").pack(side="left", padx=(6, 0))
         row += 1
 
         checks = [
@@ -645,6 +664,13 @@ class SettingsWindow:
                               activeforeground="#04121f", font=("Segoe UI", -11))
         return widget
 
+    def browse_base_dir(self):
+        start = self.base_dir_var.get().strip() or os.path.join(os.path.expanduser("~"), "Documents")
+        chosen = filedialog.askdirectory(parent=self.win, initialdir=start if os.path.isdir(start) else None,
+                                         title="Pick the Clicker folder for games, designs, projects, art and pictures")
+        if chosen:
+            self.base_dir_var.set(chosen)
+
     def add_custom_voice_click(self):
         """Save a new voice style from the Settings window and select it."""
         name = self.new_voice_var.get().strip()
@@ -675,7 +701,9 @@ class SettingsWindow:
         self.url_var.set(info["base_url"])
         self.model_var.set(info["model"])
         if info["needs_key"]:
-            self.hint.config(text="Get a free key: %s" % info["key_url"])
+            hint = info.get("key_hint") or "Get a key"
+            note = (" " + info["note"]) if info.get("note") else ""
+            self.hint.config(text="%s: %s%s" % (hint, info["key_url"], note))
             self.key_link.pack(side="left")
         else:
             if key == "free":
@@ -686,6 +714,9 @@ class SettingsWindow:
                                        "ollama pull abliterant/qwen3.5-rana:9b (about 6.5 GB). This free local abliterated "
                                        "model sees the screen and uses PC tools. Voice input still needs Gemini.")
                 self.uncensored_var.set(True)
+            elif key == "custom":
+                self.hint.config(text="Use any AI with an OpenAI-compatible API. Add its base URL (often ending in /v1) "
+                                       "and model name, plus a key if the service needs one. PC tools work only if that model supports them.")
             else:
                 self.hint.config(text="No key is needed. Start Ollama first, then ask. Voice input needs Gemini.")
             self.key_link.pack_forget()
@@ -730,7 +761,12 @@ class SettingsWindow:
             "allow_commands": bool(self.commands_var.get()),
             "ask_commands": bool(self.ask_cmd_var.get()),
             "show_pet": bool(self.pet_var.get()),
+            "avatar": (self.avatar_var.get().strip().lower() if self.avatar_var.get().strip().lower() in AVATAR_SHAPES else "orb"),
+            "base_dir": os.path.expanduser(self.base_dir_var.get().strip()),
         })
+        if cfg["base_dir"] and os.path.isfile(cfg["base_dir"]):
+            self.error("The Clicker folder path is a file. Pick a folder instead.")
+            return
         if not cfg["base_url"]:
             self.error("Add the API address.")
             return
@@ -738,7 +774,7 @@ class SettingsWindow:
             self.error("Add a model name.")
             return
         if info["needs_key"] and not cfg["api_key"]:
-            self.error("Paste your API key first. It is free for Gemini.")
+            self.error(info.get("key_error") or "Paste your API key first.")
             return
         try:
             parse_hotkey(cfg["hotkey"])
@@ -1104,6 +1140,7 @@ class ClickerApp:
         self.livebar.speaker = persona_name(self.cfg)
         self.pause_event = threading.Event()
         self.pet = DesktopPet(root, enabled=bool(self.cfg.get("show_pet", True)))
+        self.pet.set_shape(avatar_shape(self.cfg))
         self.recorder = Recorder()
         self.speaker = Speaker()
         self.bar = InputBar(self)
@@ -1335,6 +1372,8 @@ class ClickerApp:
             except Exception:
                 pass
         self.pet.set_enabled(bool(cfg.get("show_pet", True)))
+        if hasattr(self.pet, "set_shape"):
+            self.pet.set_shape(avatar_shape(cfg))
         self.overlay.speaker = persona_name(cfg)
         self.livebar.speaker = persona_name(cfg)
         if (cfg.get("hotkey") != old_hotkey or cfg.get("voice_hotkey") != old_voice

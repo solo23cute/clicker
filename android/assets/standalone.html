@@ -1,0 +1,913 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Clicker Phone</title>
+<style>:root{--core:#ff5cf4;--bright:#ffd1fb;--ring:#a21caf;--dark:#16041a;--bg:#16041a;--panel:#270b33;--edge:#45124f;--text:#e6fbff;--core-rgb:255,92,244;--panel-rgb:39,11,51;--bg-rgb:22,4,26}
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:'Segoe UI',system-ui,Arial,sans-serif;background:var(--bg);color:#e6fbff;overscroll-behavior:none}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;background:radial-gradient(circle at 50% -20%,var(--ring) 0,transparent 55%),var(--bg)}
+button{font-family:inherit;cursor:pointer}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px 8px;border-bottom:1px solid rgba(var(--core-rgb),.2);background:rgba(var(--bg-rgb),.88)}
+.brand{display:flex;align-items:center;gap:9px;min-width:0}
+.orb{width:30px;height:30px;border-radius:50%;flex:none;background:radial-gradient(circle,var(--bright) 0,var(--core) 30%,var(--ring) 68%,var(--dark) 100%);box-shadow:0 0 14px rgba(var(--core-rgb),.7)}
+.orb.av-hexagon{clip-path:polygon(25% 4%,75% 4%,100% 50%,75% 96%,25% 96%,0 50%)}
+.orb.av-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.orb.av-star{clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)}
+.orb.av-shield{clip-path:polygon(50% 0,94% 14%,90% 62%,50% 100%,10% 62%,6% 14%)}
+.orb.av-robot{border-radius:7px;clip-path:polygon(12% 0,88% 0,100% 12%,100% 88%,88% 100%,12% 100%,0 88%,0 12%)}
+textarea{width:100%;margin-top:5px;background:var(--panel);border:1px solid rgba(var(--core-rgb),.35);color:#e6fbff;border-radius:12px;padding:11px 12px;font-size:14px;outline:none;font-family:inherit}
+h1{margin:0;font-size:16px;letter-spacing:2px;color:var(--core);line-height:1.1}
+.small{font-size:11px;color:var(--bright);line-height:1.35}
+.headbtns{display:flex;gap:6px;flex:none}
+.mini{border:1px solid rgba(var(--core-rgb),.45);background:rgba(var(--panel-rgb),.85);color:var(--bright);border-radius:999px;padding:7px 10px;font-size:12px;font-weight:700}
+.mini:active{background:var(--core);color:var(--dark)}
+#chat{flex:1;overflow-y:auto;padding:12px 12px 4px;display:flex;flex-direction:column;gap:8px;min-height:0}
+.msg{max-width:88%;padding:9px 12px;border-radius:16px;font-size:14px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-end;background:linear-gradient(135deg,var(--ring),var(--core));color:var(--dark);border-bottom-right-radius:4px;font-weight:600}
+.msg.assistant{align-self:flex-start;background:rgba(var(--panel-rgb),.9);border:1px solid rgba(var(--core-rgb),.24);border-bottom-left-radius:4px}
+.msg.note{align-self:center;max-width:96%;font-size:11px;color:#fde68a;background:rgba(63,42,6,.45);border:1px solid rgba(253,230,138,.25);text-align:center}
+.chips{display:flex;gap:7px;padding:6px 10px;overflow-x:auto;flex:none;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid rgba(var(--core-rgb),.3);background:rgba(var(--panel-rgb),.8);color:var(--bright);border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600}
+.chip:active{background:var(--core);color:var(--dark)}
+.composer{display:flex;gap:7px;align-items:center;padding:8px 10px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid rgba(var(--core-rgb),.18);background:rgba(var(--bg-rgb),.94);flex:none}
+.composer input{flex:1;min-width:0;background:var(--panel);border:1px solid rgba(var(--core-rgb),.35);color:#e6fbff;border-radius:14px;padding:11px 12px;font-size:15px;outline:none}
+.iconBtn{flex:none;border:1px solid rgba(var(--core-rgb),.45);background:rgba(var(--panel-rgb),.85);color:var(--bright);border-radius:12px;padding:10px 11px;font-size:12px;font-weight:700}
+.iconBtn:active{background:var(--core);color:var(--dark)}
+#sendBtn{flex:none;border:0;border-radius:14px;padding:11px 16px;font-size:14px;font-weight:800;background:linear-gradient(135deg,var(--ring),var(--core));color:var(--dark)}
+#sendBtn:disabled{opacity:.5}
+.panel{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;flex-direction:column;overflow-y:auto;padding:12px 14px calc(28px + env(safe-area-inset-bottom,0px))}
+.panel.open{display:flex}
+.panelHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;position:sticky;top:-12px;background:var(--bg);padding:6px 0;z-index:2}
+.panelHead h2{margin:0;font-size:18px;color:var(--core)}
+label{display:block;font-size:12px;color:var(--bright);margin:10px 0 0}
+input,select{width:100%;margin-top:5px;background:var(--panel);border:1px solid rgba(var(--core-rgb),.35);color:#e6fbff;border-radius:12px;padding:11px 12px;font-size:14px;outline:none}
+select{appearance:auto}
+.hint{font-size:12px;color:var(--bright);line-height:1.45;margin:4px 0 2px;background:rgba(var(--panel-rgb),.7);border:1px solid rgba(var(--core-rgb),.2);border-radius:12px;padding:9px 10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.row button,.grid button{border:1px solid rgba(var(--core-rgb),.38);background:rgba(var(--panel-rgb),.9);color:var(--text);border-radius:12px;padding:10px 12px;font-size:13px;font-weight:600}
+.row button.primary{background:linear-gradient(135deg,var(--ring),var(--core));color:var(--dark);border:0;font-weight:800}
+.row button:active,.grid button:active{background:var(--core);color:var(--dark)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}
+.grid button{text-align:left;line-height:1.3}
+h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
+.infoBox{background:rgba(var(--panel-rgb),.75);border:1px solid rgba(var(--core-rgb),.2);border-radius:12px;padding:10px;font-size:12px;line-height:1.5;color:var(--text);white-space:pre-wrap;word-break:break-word}
+.appItem{width:100%;text-align:left;border:1px solid rgba(var(--core-rgb),.22);background:rgba(var(--panel-rgb),.8);color:#e6fbff;border-radius:12px;padding:11px 12px;margin-top:6px;font-size:14px}
+.appItem:active{background:var(--core);color:var(--dark)}
+.screenItem{width:100%;text-align:left;border:1px solid rgba(var(--core-rgb),.3);background:rgba(var(--panel-rgb),.8);color:var(--bright);border-radius:10px;padding:8px 10px;margin-top:6px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="orb"></span>
+    <div><h1>CLICKER</h1><div class="small" id="modeLine">On this phone</div></div>
+  </div>
+  <div class="headbtns">
+    <button class="mini" id="aiBtn">AI</button>
+    <button class="mini" id="phoneBtn">Phone</button>
+    <button class="mini" id="pcBtn">PC</button>
+  </div>
+</header>
+
+<main id="chat"></main>
+
+<div class="chips" id="chips">
+  <button class="chip" data-action="Briefing">Briefing</button>
+  <button class="chip" data-action="Notes">Notes</button>
+  <button class="chip" data-action="Schedule">Schedule</button>
+  <button class="chip" data-action="Missed calls">Missed calls</button>
+  <button class="chip" data-action="Avatar">Avatar</button>
+  <button class="chip" data-action="Color">Color</button>
+  <button class="chip" data-action="Phone info">Phone info</button>
+  <button class="chip" data-action="Apps">Apps</button>
+  <button class="chip" data-action="Settings">Settings</button>
+  <button class="chip" data-action="Phone control">Phone control</button>
+  <button class="chip" data-action="Clear chat">Clear</button>
+</div>
+
+<div class="composer">
+  <button class="iconBtn" id="micBtn" title="Talk">Mic</button>
+  <input id="input" placeholder="Ask anything or say: open YouTube" autocomplete="off" autocapitalize="sentences">
+  <button id="speakBtn" class="iconBtn" title="Voice replies">Voice</button>
+  <button id="sendBtn">Send</button>
+</div>
+
+<div class="panel" id="colorPanel">
+  <div class="panelHead"><h2>Clicker color</h2><button class="mini" data-close="colorPanel">Close</button></div>
+  <p class="hint">Pick a color for Clicker on this phone. The whole phone UI changes to match. On the PC, pick a color in Settings or on the phone page.</p>
+  <div class="grid" id="colorGrid"></div>
+  <label>Or type your own color like #ff8800<input id="customColor" maxlength="7" placeholder="#ff8800" autocomplete="off" autocapitalize="off"></label>
+  <div class="row"><button class="primary" id="applyCustomColor">Use my color</button></div>
+  <div id="colorMsg" class="small"></div>
+</div>
+
+<div class="panel" id="avatarPanel">
+  <div class="panelHead"><h2>Avatar shape</h2><button class="mini" data-close="avatarPanel">Close</button></div>
+  <p class="hint">Pick the shape for Jarvis on your phone. If you connect to your PC, also pick the shape in the PC Settings or on the phone page.</p>
+  <div class="grid" id="avatarGrid"></div>
+</div>
+
+<div class="panel" id="notesPanel">
+  <div class="panelHead"><h2>Notes &amp; schedule</h2><button class="mini" data-close="notesPanel">Close</button></div>
+  <p class="hint">Notes and meetings are kept on this phone. Connect to your PC to share them with Jarvis and your daily briefing.</p>
+  <textarea id="noteInput" rows="2" placeholder="Quick note or information to keep"></textarea>
+  <div class="row">
+    <button class="primary" id="noteAddBtn">Save note</button>
+    <button id="missedBtn">Missed calls</button>
+  </div>
+  <div id="notesMsg" class="small"></div>
+  <h3>NOTES &amp; MISSED CALLS</h3>
+  <div id="localNotes"></div>
+  <h3>ADD A MEETING OR EVENT</h3>
+  <label>Title<input id="evTitle" maxlength="160" placeholder="Dentist appointment"></label>
+  <label>Start<input id="evStart" placeholder="2026-12-19 14:30"></label>
+  <label>End (optional)<input id="evEnd" placeholder="2026-12-19 15:00"></label>
+  <label>Place (optional)<input id="evPlace" maxlength="120"></label>
+  <div class="row"><button class="primary" id="evAddBtn">Add to schedule</button></div>
+  <h3>SCHEDULE</h3>
+  <div id="localEvents"></div>
+</div>
+
+<div class="panel" id="aiPanel">
+  <div class="panelHead"><h2>Phone AI</h2><button class="mini" data-close="aiPanel">Close</button></div>
+  <div class="hint" id="aiHint"></div>
+  <label>Provider<select id="provider"></select></label>
+  <label>API key (only if the provider needs one)<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>API address<input id="base" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>Model<input id="model" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <div class="row">
+    <button class="primary" id="saveAi">Save AI settings</button>
+    <button id="keyLink" style="display:none">Open key page</button>
+  </div>
+  <p class="small">Your key stays on this phone. Clicker Free needs no key and works when the free online service is not busy. Freebuff AI and Clicker Free are plain chat here. Phone actions still work without any AI key.</p>
+</div>
+
+<div class="panel" id="appsPanel">
+  <div class="panelHead"><h2>Apps on this phone</h2><button class="mini" data-close="appsPanel">Close</button></div>
+  <input id="appSearch" placeholder="Search apps" autocomplete="off">
+  <div id="appList" style="margin-top:6px"></div>
+</div>
+
+<div class="panel" id="phonePanel">
+  <div class="panelHead"><h2>Phone</h2><button class="mini" data-close="phonePanel">Close</button></div>
+  <div class="infoBox" id="phoneInfoBox">Tap Phone info to check battery and storage.</div>
+  <h3>PHONE SETTINGS</h3>
+  <div class="grid" id="settingsGrid"></div>
+  <h3>PHONE CONTROL</h3>
+  <div class="infoBox" id="controlStatus">Checking phone control...</div>
+  <div class="grid">
+    <button id="ctlEnable">1. Turn on phone control</button>
+    <button id="ctlOverlay">2. Allow floating bubble</button>
+    <button id="ctlBubble">3. Show floating bubble</button>
+    <button id="ctlRead">Read screen</button>
+    <button id="ctlBack">Back</button>
+    <button id="ctlHome">Home</button>
+    <button id="ctlRecents">Recents</button>
+    <button id="ctlNotify">Notifications</button>
+    <button id="ctlQuick">Quick settings</button>
+  </div>
+  <div class="infoBox" id="screenBox" style="display:none"></div>
+  <div id="screenItems"></div>
+  <p class="small">Phone control needs Android Accessibility and Display over other apps. Android asks you to allow both once. Chrome on the phone cannot control other apps. Games drawn only with pictures may have no buttons to read.</p>
+</div>
+
+<script>
+(function(){
+  var A = window.ClickerAndroid || null;
+  var $ = function(id){ return document.getElementById(id); };
+  var PROVIDERS = {
+    free: {label:'Clicker Free (no key, online)', base:'https://text.pollinations.ai/openai', model:'openai-fast', needsKey:false,
+      hint:'No key needed. Clicker Free uses a free online AI service. It can be busy. For stronger models pick Freebuff AI, ChatGPT, Gemini or Any AI.'},
+    freebuff: {label:'Freebuff AI (free API key)', base:'https://api.freebuff.page/v1', model:'deepseek/deepseek-v4-flash-fast', needsKey:true,
+      keyUrl:'https://freebuff.com/account/api', hint:'Free API key from Freebuff. Freebuff is plain chat on the phone. Get a key at freebuff.com/account/api.'},
+    openai: {label:'ChatGPT / OpenAI (paid API key)', base:'https://api.openai.com/v1', model:'gpt-4.1-mini', needsKey:true,
+      keyUrl:'https://platform.openai.com/api-keys', hint:'Paid API key from OpenAI. ChatGPT plans do not include API credit. Get a key at platform.openai.com/api-keys.'},
+    anthropic: {label:'Claude / Anthropic (paid API key)', base:'https://api.anthropic.com/v1/', model:'claude-sonnet-5-5', needsKey:true,
+      keyUrl:'https://platform.claude.com/settings/keys', hint:'Paid API key from Anthropic. Claude plans do not include API credit. Get a key at platform.claude.com/settings/keys.'},
+    deepseek: {label:'DeepSeek (paid API key)', base:'https://api.deepseek.com/v1', model:'deepseek-flash', needsKey:true,
+      keyUrl:'https://platform.deepseek.com/api_keys', hint:'Paid API key from DeepSeek. Get a key at platform.deepseek.com/api_keys.'},
+    gemini: {label:'Google Gemini (free API key)', base:'https://generativelanguage.googleapis.com/v1beta/openai/', model:'gemini-3.8-flash', needsKey:true,
+      keyUrl:'https://aistudio.google.com/apikey', hint:'Free API key from Google AI Studio. Get a key at aistudio.google.com/apikey.'},
+    openrouter: {label:'OpenRouter (free key)', base:'https://openrouter.ai/api/v1', model:'qwen/qwen2.5-vl-72b-instruct:free', needsKey:true,
+      keyUrl:'https://openrouter.ai/keys', hint:'Free models with an OpenRouter API key. Get a key at openrouter.ai/keys.'},
+    custom: {label:'Any AI (OpenAI-compatible API)', base:'', model:'', needsKey:false,
+      hint:'Use any AI with an OpenAI-compatible API. Add its base URL (often ending in /v1) and model name. Add a key if the service needs one.'}
+  };
+  var SYSTEM_PROMPT = "You are Clicker, a friendly, honest AI assistant that lives on the user's Android phone. " +
+    "Answer in simple, clear language. Keep answers short unless the user asks for detail. " +
+    "The phone app itself opens apps, reads phone info and handles phone settings. Do not claim you did a phone action unless the phone app reports it.";
+  var cfg = loadConfig();
+  var history = [];
+  var pending = {};
+  var reqSeq = 0;
+  var busy = false;
+
+  function loadConfig(){
+    var saved = {};
+    try {
+      if (A && A.getPhoneConfig) {
+        saved = JSON.parse(A.getPhoneConfig() || '{}') || {};
+      } else {
+        saved = JSON.parse(localStorage.getItem('clicker_phone_ai') || '{}') || {};
+      }
+    } catch(e){ saved = {}; }
+    var key = PROVIDERS[saved.provider] ? saved.provider : 'free';
+    var preset = PROVIDERS[key];
+    return {
+      provider: key,
+      base: typeof saved.base === 'string' && saved.base ? saved.base : preset.base,
+      model: typeof saved.model === 'string' && saved.model ? saved.model : preset.model,
+      key: typeof saved.key === 'string' ? saved.key : '',
+      speak: saved.speak !== false
+    };
+  }
+
+  function saveConfig(){
+    var json = JSON.stringify(cfg);
+    try {
+      if (A && A.savePhoneConfig) { A.savePhoneConfig(json); }
+      else { localStorage.setItem('clicker_phone_ai', json); }
+    } catch(e){}
+  }
+
+  function addMessage(role, text){
+    var el = document.createElement('div');
+    el.className = 'msg ' + role;
+    el.textContent = text;
+    $('chat').appendChild(el);
+    $('chat').scrollTop = $('chat').scrollHeight;
+    return el;
+  }
+
+  function scrollChat(){ $('chat').scrollTop = $('chat').scrollHeight; }
+
+  function clearChat(){
+    $('chat').innerHTML = '';
+    history = [];
+    welcome();
+  }
+
+  function welcome(){
+    addMessage('assistant', 'Hi. I am Clicker on your phone. I can chat with AI, open apps, check battery and storage, open phone settings, and read the screen when phone control is on. Tap AI to pick Freebuff AI, ChatGPT, Gemini, Clicker Free or any AI. Tap PC to connect to your computer or stay on the phone.');
+  }
+
+  function speakText(text){
+    if (!A || !cfg.speak || !text) { return; }
+    try { A.speak(String(text).replace(/[*#`_]/g, '').slice(0, 4000)); } catch(e){}
+  }
+
+  function chatUrl(base){
+    var b = String(base || '').trim().replace(/\/+$/, '');
+    if (!b) { return ''; }
+    if (/\/chat\/completions$/i.test(b)) { return b; }
+    if (b.toLowerCase().indexOf('text.pollinations.ai') >= 0 && /\/openai$/i.test(b)) { return b; }
+    return b + '/chat/completions';
+  }
+
+  function setBusy(value){
+    busy = value;
+    $('sendBtn').disabled = value;
+    $('sendBtn').textContent = value ? '...' : 'Send';
+  }
+
+  function sendText(raw){
+    var text = String(raw || '').trim();
+    if (!text || busy) { return; }
+    addMessage('user', text);
+    if (handleLocalCommand(text)) { return; }
+    if (!A) {
+      addMessage('assistant', 'AI chat and phone actions need the Clicker Android app.');
+      return;
+    }
+    var preset = PROVIDERS[cfg.provider] || PROVIDERS.free;
+    if (!cfg.base || !cfg.model) {
+      addMessage('assistant', 'Add an API address and model in AI settings first.');
+      openAiPanel();
+      return;
+    }
+    if (preset.needsKey && !String(cfg.key || '').trim()) {
+      addMessage('assistant', 'Paste your ' + preset.label.replace(/\s*\(.*\)$/, '') + ' API key in AI settings to chat. Phone actions like Phone info, Apps and Settings still work without a key.');
+      openAiPanel();
+      return;
+    }
+    history.push({role:'user', content:text});
+    var thinking = addMessage('assistant', 'Thinking...');
+    var reqId = 'r' + (++reqSeq);
+    pending[reqId] = {thinking:thinking};
+    var messages = [{role:'system', content:SYSTEM_PROMPT}].concat(history.slice(-10));
+    var payload = {model: cfg.model, messages: messages};
+    setBusy(true);
+    try {
+      A.aiPost(chatUrl(cfg.base), String(cfg.key || '').trim(), JSON.stringify(payload), reqId);
+    } catch(e){
+      delete pending[reqId];
+      thinking.textContent = 'Could not start the request: ' + e;
+      setBusy(false);
+    }
+  }
+
+  window.clickerAiReply = function(id, resultText){
+    var item = pending[id];
+    if (!item) { return; }
+    delete pending[id];
+    setBusy(false);
+    var result = null;
+    try { result = JSON.parse(resultText); } catch(e){ result = null; }
+    if (!result || !result.ok || !String(result.text || '').trim()) {
+      item.thinking.textContent = (result && result.error) ? result.error : 'The AI service sent an empty or broken reply. Try again.';
+      scrollChat();
+      return;
+    }
+    var reply = String(result.text).trim();
+    item.thinking.textContent = reply;
+    history.push({role:'assistant', content:reply});
+    speakText(reply);
+    scrollChat();
+  };
+
+  var CLICKER_THEMES = {"clicker": {"label": "Clicker signature (magenta glow)", "core": "#ff5cf4", "bright": "#ffd1fb", "ring": "#a21caf", "dark": "#16041a", "edge": "#45124f", "panel": "#270b33", "gold": "#ffe08a"}, "cyan": {"label": "Cyan (classic Jarvis)", "core": "#22d3ee", "bright": "#a5f3fc", "ring": "#0e7490", "dark": "#04121f", "edge": "#0b2b3f", "panel": "#0b1f33", "gold": "#f5c15c"}, "blue": {"label": "Blue", "core": "#60a5fa", "bright": "#bfdbfe", "ring": "#1d4ed8", "dark": "#050f24", "edge": "#12264a", "panel": "#0c1c3a", "gold": "#f5c15c"}, "green": {"label": "Green (arc reactor)", "core": "#34d399", "bright": "#a7f3d0", "ring": "#047857", "dark": "#03150f", "edge": "#0b3326", "panel": "#0a261e", "gold": "#fde68a"}, "purple": {"label": "Purple", "core": "#a78bfa", "bright": "#ddd6fe", "ring": "#6d28d9", "dark": "#0d0722", "edge": "#2a1a52", "panel": "#1a1036", "gold": "#f5c15c"}, "pink": {"label": "Pink", "core": "#f472b6", "bright": "#fbcfe8", "ring": "#be185d", "dark": "#1a0714", "edge": "#4a1836", "panel": "#2a1022", "gold": "#fde68a"}, "red": {"label": "Red", "core": "#f87171", "bright": "#fecaca", "ring": "#b91c1c", "dark": "#1a0707", "edge": "#4c1515", "panel": "#2a0f10", "gold": "#fde68a"}, "orange": {"label": "Orange", "core": "#fb923c", "bright": "#fed7aa", "ring": "#c2410c", "dark": "#170b04", "edge": "#45200d", "panel": "#24140a", "gold": "#fde68a"}, "gold": {"label": "Gold", "core": "#fbbf24", "bright": "#fef08a", "ring": "#b45309", "dark": "#141003", "edge": "#3f320c", "panel": "#221b08", "gold": "#fef08a"}, "teal": {"label": "Teal", "core": "#2dd4bf", "bright": "#99f6e4", "ring": "#0f766e", "dark": "#031413", "edge": "#0d3431", "panel": "#0a2422", "gold": "#f5c15c"}, "ice": {"label": "Ice white", "core": "#e2e8f0", "bright": "#ffffff", "ring": "#64748b", "dark": "#080c14", "edge": "#243044", "panel": "#111826", "gold": "#f5c15c"}, "magenta": {"label": "Magenta", "core": "#e879f9", "bright": "#f5d0fe", "ring": "#a21caf", "dark": "#180520", "edge": "#4a1758", "panel": "#2a0d38", "gold": "#ffe08a"}, "violet": {"label": "Violet", "core": "#8b5cf6", "bright": "#ede9fe", "ring": "#6d28d9", "dark": "#0c0620", "edge": "#2a1a52", "panel": "#1a1036", "gold": "#f5c15c"}, "indigo": {"label": "Indigo", "core": "#6366f1", "bright": "#c7d2fe", "ring": "#4338ca", "dark": "#070b20", "edge": "#1c2452", "panel": "#11183a", "gold": "#f5c15c"}, "sky": {"label": "Sky", "core": "#38bdf8", "bright": "#bae6fd", "ring": "#0369a1", "dark": "#04141f", "edge": "#0c3b55", "panel": "#082635", "gold": "#f5c15c"}, "lime": {"label": "Lime", "core": "#a3e635", "bright": "#ecfccb", "ring": "#4d7c0f", "dark": "#0a1203", "edge": "#2b4010", "panel": "#17230a", "gold": "#fde68a"}, "emerald": {"label": "Emerald", "core": "#10b981", "bright": "#a7f3d0", "ring": "#065f46", "dark": "#02140e", "edge": "#0a3a2a", "panel": "#06261c", "gold": "#fde68a"}, "forest": {"label": "Forest", "core": "#4ade80", "bright": "#bbf7d0", "ring": "#166534", "dark": "#03140a", "edge": "#0e3b1f", "panel": "#082614", "gold": "#f5c15c"}, "mint": {"label": "Mint", "core": "#5eead4", "bright": "#ccfbf1", "ring": "#0d9488", "dark": "#021513", "edge": "#0b3c35", "panel": "#072722", "gold": "#f5c15c"}, "aqua": {"label": "Aqua", "core": "#06b6d4", "bright": "#cffafe", "ring": "#0e7490", "dark": "#03131c", "edge": "#0b3b4a", "panel": "#07232d", "gold": "#f5c15c"}, "coral": {"label": "Coral", "core": "#ff7f6e", "bright": "#ffd6cf", "ring": "#c2412d", "dark": "#190806", "edge": "#4b1b14", "panel": "#2b100c", "gold": "#ffe08a"}, "rose": {"label": "Rose", "core": "#fb7185", "bright": "#ffe4e6", "ring": "#be123c", "dark": "#1b060c", "edge": "#4c1224", "panel": "#2a0b15", "gold": "#f5c15c"}, "crimson": {"label": "Crimson", "core": "#ef4444", "bright": "#fecaca", "ring": "#991b1b", "dark": "#170404", "edge": "#451010", "panel": "#260909", "gold": "#f5c15c"}, "ember": {"label": "Ember", "core": "#f97316", "bright": "#fed7aa", "ring": "#9a3412", "dark": "#180a03", "edge": "#4a1e0a", "panel": "#261208", "gold": "#fde68a"}, "amber": {"label": "Amber", "core": "#f59e0b", "bright": "#fde68a", "ring": "#92400e", "dark": "#150e02", "edge": "#402b09", "panel": "#211807", "gold": "#fef3c7"}, "yellow": {"label": "Yellow", "core": "#facc15", "bright": "#fef9c3", "ring": "#a16207", "dark": "#141002", "edge": "#3d3108", "panel": "#1f1905", "gold": "#f5c15c"}, "bronze": {"label": "Bronze", "core": "#d97706", "bright": "#fcd34d", "ring": "#78350f", "dark": "#140b03", "edge": "#3b220a", "panel": "#1d1206", "gold": "#fde68a"}, "slate": {"label": "Slate", "core": "#94a3b8", "bright": "#e2e8f0", "ring": "#475569", "dark": "#080d14", "edge": "#1e293b", "panel": "#111827", "gold": "#f5c15c"}, "silver": {"label": "Silver", "core": "#cbd5e1", "bright": "#f8fafc", "ring": "#64748b", "dark": "#0a0f17", "edge": "#273244", "panel": "#131b28", "gold": "#f5c15c"}, "platinum": {"label": "Platinum", "core": "#a8b3c5", "bright": "#ffffff", "ring": "#566275", "dark": "#0b0e14", "edge": "#2a3342", "panel": "#151b26", "gold": "#ffe08a"}, "rainbow": {"label": "Rainbow (purple to pink)", "core": "#c084fc", "bright": "#f0abfc", "ring": "#7c3aed", "dark": "#12061f", "edge": "#3d165c", "panel": "#200d35", "gold": "#fde68a"}};
+  function hexToRgb(hex){
+    var h = String(hex || '').trim().replace('#','');
+    if (h.length === 3) { h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2]; }
+    if (!/^[0-9a-f]{6}$/i.test(h)) { return null; }
+    return [parseInt(h.slice(0,2),16), parseInt(h.slice(2,4),16), parseInt(h.slice(4,6),16)];
+  }
+  function rgbHex(rgb){
+    return '#' + rgb.map(function(v){ var s = Math.max(0, Math.min(255, Math.round(v))).toString(16); return s.length < 2 ? '0' + s : s; }).join('');
+  }
+  function mixRgb(rgb, other, amount){
+    return [rgb[0]*(1-amount)+other[0]*amount, rgb[1]*(1-amount)+other[1]*amount, rgb[2]*(1-amount)+other[2]*amount];
+  }
+  function customPalette(hex){
+    var rgb = hexToRgb(hex) || [34,211,238];
+    return {
+      label: 'Custom color ' + rgbHex(rgb),
+      core: rgbHex(rgb),
+      bright: rgbHex(mixRgb(rgb, [255,255,255], 0.55)),
+      ring: rgbHex(mixRgb(rgb, [0,0,0], 0.40)),
+      dark: rgbHex(mixRgb(rgb, [2,8,16], 0.92)),
+      edge: rgbHex(mixRgb(rgb, [2,8,16], 0.76)),
+      panel: rgbHex(mixRgb(rgb, [4,12,24], 0.86))
+    };
+  }
+  function paletteForAccent(accent){
+    var key = String(accent || 'clicker').trim().toLowerCase();
+    if (CLICKER_THEMES[key]) { return CLICKER_THEMES[key]; }
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(key)) { return customPalette(key); }
+    return CLICKER_THEMES.clicker;
+  }
+  function applyTheme(accent){
+    var pal = paletteForAccent(accent);
+    var root = document.documentElement.style;
+    var coreRgb = hexToRgb(pal.core) || [34,211,238];
+    var panelRgb = hexToRgb(pal.panel) || [11,31,51];
+    var bgRgb = hexToRgb(pal.dark) || [3,10,20];
+    root.setProperty('--core', pal.core);
+    root.setProperty('--bright', pal.bright);
+    root.setProperty('--ring', pal.ring);
+    root.setProperty('--dark', pal.dark);
+    root.setProperty('--bg', pal.dark);
+    root.setProperty('--panel', pal.panel);
+    root.setProperty('--edge', pal.edge);
+    root.setProperty('--core-rgb', coreRgb.join(','));
+    root.setProperty('--panel-rgb', panelRgb.join(','));
+    root.setProperty('--bg-rgb', bgRgb.join(','));
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) { meta.setAttribute('content', pal.dark); }
+  }
+  function openColorPanel(){
+    var grid = $('colorGrid');
+    grid.innerHTML = '';
+    var current = String(cfg.accent || 'clicker').toLowerCase();
+    Object.keys(CLICKER_THEMES).forEach(function(key){
+      var pal = CLICKER_THEMES[key];
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = (current === key ? '✓ ' : '') + String(pal.label || key).split(' (')[0];
+      b.style.background = pal.core; b.style.color = pal.dark; b.style.border = '1px solid ' + pal.bright;
+      b.addEventListener('click', function(){
+        cfg.accent = key; saveConfig(); applyTheme(key); openColorPanel();
+        $('colorMsg').textContent = 'Color saved: ' + String(pal.label || key).split(' (')[0] + '.';
+        addMessage('assistant', 'Clicker color changed to ' + String(pal.label || key).split(' (')[0] + ' on your phone.');
+      });
+      grid.appendChild(b);
+    });
+    $('colorPanel').classList.add('open');
+  }
+
+  var AVATAR_SHAPES = ['orb','hexagon','diamond','star','shield','robot'];
+  function avatarShape(){ return AVATAR_SHAPES.indexOf(String(cfg.avatar || 'orb')) >= 0 ? String(cfg.avatar || 'orb') : 'orb'; }
+  function applyAvatar(shape){
+    shape = AVATAR_SHAPES.indexOf(String(shape || 'orb')) >= 0 ? String(shape || 'orb') : 'orb';
+    document.querySelectorAll('.orb').forEach(function(el){
+      AVATAR_SHAPES.forEach(function(s){ el.classList.remove('av-' + s); });
+      if (shape !== 'orb') { el.classList.add('av-' + shape); }
+    });
+  }
+  function openAvatarPanel(){
+    var grid = $('avatarGrid');
+    grid.innerHTML = '';
+    AVATAR_SHAPES.forEach(function(shape){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = (shape === avatarShape() ? '✓ ' : '') + shape.charAt(0).toUpperCase() + shape.slice(1);
+      b.addEventListener('click', function(){
+        cfg.avatar = shape; saveConfig(); applyAvatar(shape); openAvatarPanel();
+        addMessage('assistant', 'Avatar changed to ' + shape + ' on your phone.');
+      });
+      grid.appendChild(b);
+    });
+    $('avatarPanel').classList.add('open');
+  }
+
+  var NB_KEY = 'clickerLocalNotebook';
+  function loadNotebook(){
+    try {
+      var d = JSON.parse(localStorage.getItem(NB_KEY) || '{}') || {};
+      d.notes = Array.isArray(d.notes) ? d.notes : [];
+      d.events = Array.isArray(d.events) ? d.events : [];
+      return d;
+    } catch(e){ return {notes: [], events: []}; }
+  }
+  function saveNotebook(d){ try { localStorage.setItem(NB_KEY, JSON.stringify(d)); } catch(e){} }
+  function formatWhen(value){
+    if (value === undefined || value === null || value === '') { return ''; }
+    if (/^\d{10,}$/.test(String(value))) {
+      var dt = new Date(Number(value) * (String(value).length >= 13 ? 1 : 1000));
+      if (!isNaN(dt.getTime())) {
+        function p(n){ return n < 10 ? '0' + n : String(n); }
+        return dt.getFullYear() + '-' + p(dt.getMonth() + 1) + '-' + p(dt.getDate()) + ' ' + p(dt.getHours()) + ':' + p(dt.getMinutes());
+      }
+    }
+    return String(value);
+  }
+  function refreshNotesPanel(){
+    var d = loadNotebook();
+    var notesBox = $('localNotes'), eventsBox = $('localEvents');
+    notesBox.innerHTML = ''; eventsBox.innerHTML = '';
+    if (!d.notes.length) { notesBox.innerHTML = '<div class="infoBox">No notes yet.</div>'; }
+    d.notes.slice().reverse().forEach(function(n){
+      var el = document.createElement('div'); el.className = 'infoBox'; el.style.marginTop = '6px';
+      el.textContent = (n.when ? n.when + '  ' : '') + n.text + (n.kind === 'missed_call' && !n.seen ? '  [NEW]' : '');
+      notesBox.appendChild(el);
+    });
+    if (!d.events.length) { eventsBox.innerHTML = '<div class="infoBox">No meetings or events yet.</div>'; }
+    d.events.slice().sort(function(a,b){ return String(a.start).localeCompare(String(b.start)); }).forEach(function(ev){
+      var el = document.createElement('div'); el.className = 'infoBox'; el.style.marginTop = '6px';
+      el.textContent = ev.start + (ev.end ? ' to ' + ev.end.slice(11) : '') + '  ' + ev.title + (ev.location ? '  @ ' + ev.location : '');
+      eventsBox.appendChild(el);
+    });
+  }
+  function openNotesPanel(){ refreshNotesPanel(); $('notesPanel').classList.add('open'); }
+  function syncLocalMissedCalls(){
+    if (!A || !A.missedCalls) {
+      addMessage('note', 'Missed call sync needs the updated Clicker Android app.');
+      return 0;
+    }
+    var raw = {};
+    try { raw = JSON.parse(A.missedCalls() || '{}') || {}; } catch(e){ raw = {}; }
+    if (raw.permission === false) {
+      addMessage('assistant', 'Allow Phone permission for Clicker, then tap Missed calls again.');
+      return 0;
+    }
+    var calls = raw.calls || [];
+    var d = loadNotebook();
+    var added = 0;
+    calls.forEach(function(c){
+      var number = String(c.number || ''), name = String(c.name || '');
+      var when = formatWhen(c.when);
+      if (!number && !name) { return; }
+      var exists = d.notes.some(function(n){ return n.kind === 'missed_call' && n.number === number && n.when === when; });
+      if (exists) { return; }
+      var text = name ? ('Missed call from ' + name + (number && number !== name ? ' (' + number + ')' : '')) : ('Missed call from ' + number);
+      d.notes.push({id: 'n' + Date.now() + Math.floor(Math.random() * 1000), kind: 'missed_call', text: text, number: number, name: name, when: when, source: 'phone', seen: false});
+      added++;
+    });
+    if (d.notes.length > 300) { d.notes = d.notes.slice(-300); }
+    saveNotebook(d);
+    addMessage('assistant', added ? ('Saved ' + added + ' new missed call(s) in your notes.') : 'No new missed calls found in the last 7 days.');
+    if ($('notesPanel').classList.contains('open')) { refreshNotesPanel(); }
+    return added;
+  }
+
+  function showLocalBriefing(spoken){
+    var now = new Date();
+    var h = now.getHours();
+    var greet = h < 12 ? 'Good morning' : (h < 18 ? 'Good afternoon' : 'Good evening');
+    var text = greet + '. It is ' + now.toLocaleDateString(undefined, {weekday:'long', day:'numeric', month:'long', year:'numeric'}) + ', ' + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) + '.';
+    try {
+      if (A && A.phoneStats) {
+        var s = JSON.parse(A.phoneStats() || '{}') || {};
+        if (!s.error) {
+          text += '\nBattery: ' + (s.battery >= 0 ? s.battery + '%' : 'unknown') + (s.charging ? ' (charging)' : '') + '\nStorage: ' + s.free_gb + ' GB free of ' + s.total_gb + ' GB.';
+        }
+      }
+    } catch(e){}
+    try {
+      var nb = loadNotebook();
+      var nowKey = now.getFullYear() + '-' + (now.getMonth() + 1 < 10 ? '0' : '') + (now.getMonth() + 1) + '-' + (now.getDate() < 10 ? '0' : '') + now.getDate();
+      var todayEvents = nb.events.filter(function(ev){ return String(ev.start || '').indexOf(nowKey) === 0; });
+      text += '\nToday\'s schedule: ' + (todayEvents.length ? todayEvents.map(function(ev){ return String(ev.start).slice(11, 16) + ' ' + ev.title; }).join('; ') : 'none added yet') + '.';
+      var unseen = nb.notes.filter(function(n){ return n.kind === 'missed_call' && !n.seen; });
+      text += '\nMissed calls: ' + (unseen.length ? (unseen.length + ' new: ' + unseen.map(function(n){ return n.text; }).slice(0, 3).join('; ')) : 'none new') + '.';
+      text += '\nNotes saved on this phone: ' + nb.notes.length + '.';
+    } catch(e){}
+    text += '\nFor weather, reminders, smart home and PC app control, connect to your PC or ask the AI.';
+    addMessage('assistant', text);
+    if (spoken) { speakText(text); }
+  }
+
+  function handleLocalCommand(text){
+    var t = text.toLowerCase().replace(/[.!?]+$/g, '').trim();
+    if (/^(briefing|daily briefing|brief me|good morning|good afternoon|good evening)$/.test(t)) { showLocalBriefing(true); return true; }
+    if (/^(notes|my notes|note|save note)$/.test(t)) { openNotesPanel(); return true; }
+    if (/^(schedule|my schedule|meetings|calendar)$/.test(t)) { openNotesPanel(); return true; }
+    if (/^(avatar|change avatar|avatar shape)$/.test(t)) { openAvatarPanel(); return true; }
+    if (/^(color|colors|theme)$/.test(t)) { openColorPanel(); return true; }
+    var colorMatch = text.match(/^(?:color|theme)\s+(#[0-9a-fA-F]{3,6}|[a-z]+)$/i);
+    if (colorMatch) {
+      var wantedColor = colorMatch[1].toLowerCase();
+      if (CLICKER_THEMES[wantedColor] || /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(wantedColor)) {
+        cfg.accent = wantedColor; saveConfig(); applyTheme(wantedColor);
+        addMessage('assistant', 'Clicker color changed on your phone.');
+        return true;
+      }
+    }
+    if (/^(missed calls|missed call|sync missed calls)$/.test(t)) { syncLocalMissedCalls(); return true; }
+    var avatarMatch = text.match(/^avatar\s+(orb|hexagon|diamond|star|shield|robot)$/i);
+    if (avatarMatch) { cfg.avatar = avatarMatch[1].toLowerCase(); saveConfig(); applyAvatar(cfg.avatar); addMessage('assistant', 'Avatar changed to ' + cfg.avatar + ' on your phone.'); return true; }
+    if (!A) { return false; }
+    if (/^(clear|clear chat)$/.test(t)) { clearChat(); return true; }
+    if (/^(phone info|phone stats|battery|storage|check my phone|how is my phone)$/.test(t)) { showPhoneInfo(true); return true; }
+    if (/^(apps|open apps|show apps|my apps)$/.test(t)) { openAppsPanel(); return true; }
+    if (/^(phone control|control phone|phone tools|phone settings)$/.test(t)) { openPhonePanel(); return true; }
+    if (/^(read screen|read my screen|what is on my screen)$/.test(t)) { readScreenChat(); return true; }
+    if (/^(go back|back)$/.test(t)) { A.phoneBack(); addMessage('assistant', 'Pressed Back.'); return true; }
+    if (/^(go home|home)$/.test(t)) { A.phoneHome(); addMessage('assistant', 'Pressed Home.'); return true; }
+    if (/^(recent apps|recents)$/.test(t)) { A.phoneRecents(); addMessage('assistant', 'Opened recent apps.'); return true; }
+    var panels = {
+      'wifi': 'wifi', 'wi-fi': 'wifi', 'bluetooth': 'bluetooth', 'data': 'data', 'mobile data': 'data',
+      'sound': 'sound', 'display': 'display', 'notifications': 'notifications', 'location': 'location',
+      'security': 'security', 'accessibility': 'accessibility', 'settings': 'settings'
+    };
+    var openPanelMatch = t.match(/^open (?:my )?(.+)$/);
+    if (openPanelMatch) {
+      var panelTarget = openPanelMatch[1].replace(/\s+settings$/, '');
+      if (panels[panelTarget]) {
+        openPhoneSettingsPanel(panels[panelTarget]);
+        return true;
+      }
+    }
+    if (panels[t]) { openPhoneSettingsPanel(panels[t]); return true; }
+    var appMatch = text.match(/^(?:open|launch|start)\s+(.+)$/i);
+    if (appMatch) {
+      var wanted = appMatch[1].trim().toLowerCase();
+      var apps = readApps();
+      var found = null;
+      for (var i = 0; i < apps.length; i++) {
+        var name = String(apps[i].name || '').toLowerCase();
+        if (name === wanted || name.indexOf(wanted) === 0) { found = apps[i]; break; }
+      }
+      if (!found) {
+        for (var j = 0; j < apps.length; j++) {
+          if (String(apps[j].name || '').toLowerCase().indexOf(wanted) >= 0) { found = apps[j]; break; }
+        }
+      }
+      if (found) {
+        if (A.openApp(found.package)) { addMessage('assistant', 'Opening ' + found.name + '.'); }
+        else { addMessage('assistant', 'Could not open ' + found.name + '.'); }
+      } else {
+        addMessage('assistant', 'I could not find an app named "' + appMatch[1].trim() + '". Tap Apps to see your apps.');
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function readApps(){
+    if (!A) { return []; }
+    try { return JSON.parse(A.listApps() || '[]') || []; } catch(e){ return []; }
+  }
+
+  function showPhoneInfo(alsoSpeak){
+    if (!A) { return; }
+    var s = {};
+    try { s = JSON.parse(A.phoneStats() || '{}') || {}; } catch(e){}
+    if (s.error) { addMessage('assistant', s.error); return; }
+    var text = 'Battery: ' + (s.battery >= 0 ? s.battery + '%' : 'unknown') + (s.charging ? ' (charging)' : '') +
+      '\nStorage: ' + s.free_gb + ' GB free of ' + s.total_gb + ' GB' +
+      '\nApps: ' + s.apps +
+      '\nPhone: ' + s.model + ' - Android ' + s.android;
+    $('phoneInfoBox').textContent = text;
+    addMessage('assistant', text);
+    if (alsoSpeak) { speakText(text); }
+  }
+
+  function openPhoneSettingsPanel(key){
+    if (!A) { return; }
+    A.openPhonePanel(key);
+    closePanels();
+    addMessage('assistant', 'Opening ' + key + ' settings.');
+  }
+
+  function openAiPanel(){
+    var sel = $('provider');
+    sel.innerHTML = '';
+    Object.keys(PROVIDERS).forEach(function(key){
+      var opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = PROVIDERS[key].label;
+      sel.appendChild(opt);
+    });
+    sel.value = cfg.provider;
+    $('key').value = cfg.key || '';
+    $('base').value = cfg.base || '';
+    $('model').value = cfg.model || '';
+    syncAiFields();
+    openPanel('aiPanel');
+  }
+
+  function syncAiFields(){
+    var p = PROVIDERS[$('provider').value] || PROVIDERS.free;
+    $('aiHint').textContent = p.hint;
+    $('keyLink').style.display = p.keyUrl ? '' : 'none';
+  }
+
+  $('provider').addEventListener('change', function(){
+    var p = PROVIDERS[this.value] || PROVIDERS.free;
+    $('base').value = p.base;
+    $('model').value = p.model;
+    syncAiFields();
+  });
+
+  $('keyLink').addEventListener('click', function(){
+    var p = PROVIDERS[$('provider').value] || PROVIDERS.free;
+    if (p.keyUrl && A && A.openUrl) { A.openUrl(p.keyUrl); }
+  });
+
+  $('saveAi').addEventListener('click', function(){
+    var key = $('provider').value;
+    var p = PROVIDERS[key] || PROVIDERS.free;
+    var base = $('base').value.trim();
+    var model = $('model').value.trim();
+    var apiKey = $('key').value.trim();
+    if (!base || !model) {
+      $('aiHint').textContent = 'Add an API address and a model name first.';
+      return;
+    }
+    if (p.needsKey && !apiKey) {
+      $('aiHint').textContent = 'Paste your API key for ' + p.label.replace(/\s*\(.*\)$/, '') + ' first.';
+      return;
+    }
+    cfg.provider = key;
+    cfg.base = base;
+    cfg.model = model;
+    cfg.key = apiKey;
+    saveConfig();
+    closePanels();
+    setModeLine();
+    addMessage('assistant', 'Saved AI settings: ' + p.label + ' with model ' + model + '.');
+  });
+
+  function openPanel(id){
+    closePanels();
+    $(id).classList.add('open');
+  }
+
+  function closePanels(){
+    var panels = document.querySelectorAll('.panel.open');
+    for (var i = 0; i < panels.length; i++) { panels[i].classList.remove('open'); }
+  }
+
+  function openAppsPanel(){
+    if (!A) { return; }
+    $('appSearch').value = '';
+    renderAppList();
+    openPanel('appsPanel');
+  }
+
+  function renderAppList(){
+    var query = $('appSearch').value.trim().toLowerCase();
+    var list = $('appList');
+    list.innerHTML = '';
+    var apps = readApps();
+    var shown = 0;
+    apps.forEach(function(app){
+      var name = String(app.name || app.package || '');
+      if (query && name.toLowerCase().indexOf(query) < 0) { return; }
+      shown++;
+      var b = document.createElement('button');
+      b.className = 'appItem';
+      b.textContent = name;
+      b.addEventListener('click', function(){
+        A.openApp(app.package);
+        closePanels();
+        addMessage('assistant', 'Opening ' + name + '.');
+      });
+      list.appendChild(b);
+    });
+    if (!shown) {
+      var note = document.createElement('div');
+      note.className = 'small';
+      note.style.padding = '10px 2px';
+      note.textContent = 'No apps match that search.';
+      list.appendChild(note);
+    }
+  }
+
+  $('appSearch').addEventListener('input', renderAppList);
+
+  function openPhonePanel(){
+    if (!A) { return; }
+    refreshControlStatus();
+    openPanel('phonePanel');
+  }
+
+  function refreshControlStatus(){
+    if (!A) { return; }
+    var info = {};
+    try { info = JSON.parse(A.phoneControlInfo() || '{}') || {}; } catch(e){}
+    $('controlStatus').textContent = 'Phone control: ' + (info.enabled ? 'ON' : 'OFF') +
+      ' | Floating bubble allowed: ' + (info.overlay ? 'YES' : 'NO') +
+      '. Tap the steps below once; Android asks you to allow them.';
+  }
+
+  function openPhoneSettingsGrid(){
+    var grid = $('settingsGrid');
+    grid.innerHTML = '';
+    var items = [['WiFi','wifi'],['Bluetooth','bluetooth'],['Mobile data','data'],['Storage','storage'],
+      ['Battery','battery'],['Apps','apps'],['Sound','sound'],['Display','display'],
+      ['Notifications','notifications'],['Location','location'],['Security','security'],['Accessibility','accessibility']];
+    items.forEach(function(pair){
+      var b = document.createElement('button');
+      b.textContent = pair[0];
+      b.addEventListener('click', function(){ openPhoneSettingsPanel(pair[1]); });
+      grid.appendChild(b);
+    });
+  }
+
+  function readScreenData(){
+    if (!A) { return null; }
+    try { return JSON.parse(A.readScreen() || '{}') || {}; } catch(e){ return null; }
+  }
+
+  function readScreenPanel(){
+    var data = readScreenData();
+    var box = $('screenBox');
+    var itemsBox = $('screenItems');
+    itemsBox.innerHTML = '';
+    box.style.display = '';
+    if (!data || !data.ok) {
+      box.textContent = (data && data.error) ? data.error : 'Turn on phone control first, then try Read screen again.';
+      return;
+    }
+    var text = data.text || '';
+    box.textContent = text || 'No readable text on this screen. Pictures and some games have no readable buttons.';
+    var items = data.items || [];
+    for (var i = 0; i < items.length && i < 60; i++) {
+      (function(item){
+        var b = document.createElement('button');
+        b.className = 'screenItem';
+        b.textContent = 'Tap: ' + String(item.text || '?');
+        b.addEventListener('click', function(){
+          A.tap(Number(item.x) || 0, Number(item.y) || 0);
+          setTimeout(readScreenPanel, 700);
+        });
+        itemsBox.appendChild(b);
+      })(items[i]);
+    }
+  }
+
+  function readScreenChat(){
+    var data = readScreenData();
+    if (!data || !data.ok) {
+      addMessage('assistant', 'Phone control is off. Open Phone, tap 1. Turn on phone control, allow Clicker in Accessibility, then try again.');
+      return;
+    }
+    addMessage('assistant', data.text ? ('Screen text:\n' + String(data.text).slice(0, 1800)) : 'No readable text on this screen.');
+  }
+
+  function setModeLine(){
+    var saved = '';
+    try { if (A && A.getServer) { saved = A.getServer() || ''; } } catch(e){}
+    $('modeLine').textContent = saved ? 'On this phone | PC link saved' : 'On this phone';
+  }
+
+  $('aiBtn').addEventListener('click', openAiPanel);
+  $('phoneBtn').addEventListener('click', openPhonePanel);
+  $('pcBtn').addEventListener('click', function(){
+    if (A && A.openSetup) { A.openSetup(); }
+  });
+
+  document.querySelectorAll('[data-close]').forEach(function(b){
+    b.addEventListener('click', closePanels);
+  });
+
+  $('chips').addEventListener('click', function(e){
+    var btn = e.target.closest('button[data-action]');
+    if (!btn) { return; }
+    var action = btn.getAttribute('data-action');
+    if (action === 'Clear chat') { clearChat(); return; }
+    sendText(action);
+  });
+
+  $('sendBtn').addEventListener('click', function(){
+    var input = $('input');
+    var text = input.value.trim();
+    if (!text) { return; }
+    input.value = '';
+    sendText(text);
+  });
+
+  $('input').addEventListener('keydown', function(e){
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('sendBtn').click();
+    }
+  });
+
+  $('speakBtn').addEventListener('click', function(){
+    cfg.speak = !cfg.speak;
+    saveConfig();
+    $('speakBtn').textContent = cfg.speak ? 'Voice' : 'Mute';
+    $('speakBtn').style.opacity = cfg.speak ? '1' : '.55';
+    if (!cfg.speak && A && A.stopSpeak) { try { A.stopSpeak(); } catch(e){} }
+  });
+
+  $('micBtn').addEventListener('click', function(){
+    if (!A || !A.listen) {
+      addMessage('assistant', 'Voice input needs the Clicker Android app.');
+      return;
+    }
+    $('micBtn').textContent = 'Listening';
+    A.listen();
+  });
+
+  window.clickerHeard = function(text){
+    $('micBtn').textContent = 'Mic';
+    $('input').value = text || '';
+    if (text && text.trim()) { sendText(text); }
+  };
+  window.clickerListenStopped = function(){ $('micBtn').textContent = 'Mic'; };
+  window.clickerListenError = function(message){
+    $('micBtn').textContent = 'Mic';
+    addMessage('assistant', message || 'Voice input did not work. Type your message instead.');
+  };
+
+  $('ctlEnable').addEventListener('click', function(){ if (A) { A.openPhoneControlSettings(); } });
+  $('ctlOverlay').addEventListener('click', function(){ if (A) { A.openOverlaySettings(); } });
+  $('ctlBubble').addEventListener('click', function(){
+    if (!A) { return; }
+    var result = A.showPhoneBubble();
+    addMessage('assistant', result === 'overlay' ? 'Allow Display over other apps for Clicker, then tap Show floating bubble again.' : 'Floating bubble is on. Tap it over other apps to read the screen and tap buttons.');
+  });
+  $('ctlRead').addEventListener('click', readScreenPanel);
+  $('ctlBack').addEventListener('click', function(){ if (A) { A.phoneBack(); addMessage('assistant', 'Pressed Back.'); } });
+  $('ctlHome').addEventListener('click', function(){ if (A) { A.phoneHome(); addMessage('assistant', 'Pressed Home.'); } });
+  $('ctlRecents').addEventListener('click', function(){ if (A) { A.phoneRecents(); addMessage('assistant', 'Opened recent apps.'); } });
+  $('ctlNotify').addEventListener('click', function(){ if (A) { A.phoneNotifications(); addMessage('assistant', 'Opened notifications.'); } });
+  $('ctlQuick').addEventListener('click', function(){ if (A) { A.phoneQuickSettings(); addMessage('assistant', 'Opened quick settings.'); } });
+
+  $('noteAddBtn').addEventListener('click', function(){
+    var text = ($('noteInput').value || '').trim();
+    if (!text) { $('notesMsg').textContent = 'Write a note first.'; return; }
+    var d = loadNotebook();
+    d.notes.push({id: 'n' + Date.now(), kind: 'note', text: text, source: 'phone', when: formatWhen(Date.now()), seen: true});
+    saveNotebook(d); $('noteInput').value = ''; $('notesMsg').textContent = 'Note saved on this phone.'; refreshNotesPanel();
+  });
+  $('evAddBtn').addEventListener('click', function(){
+    var title = ($('evTitle').value || '').trim(), start = ($('evStart').value || '').trim();
+    if (!title || !start) { $('notesMsg').textContent = 'Add a title and a start time like 2026-12-19 14:30.'; return; }
+    var d = loadNotebook();
+    d.events.push({id: 'e' + Date.now(), title: title, start: start, end: ($('evEnd').value || '').trim(), location: ($('evPlace').value || '').trim()});
+    saveNotebook(d); $('evTitle').value = ''; $('evStart').value = ''; $('evEnd').value = ''; $('evPlace').value = '';
+    $('notesMsg').textContent = 'Event added to your schedule.'; refreshNotesPanel();
+  });
+  $('missedBtn').addEventListener('click', function(){ syncLocalMissedCalls(); });
+  $('applyCustomColor').addEventListener('click', function(){
+    var c = ($('customColor').value || '').trim().toLowerCase();
+    if (c && c[0] !== '#') { c = '#' + c; }
+    if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) { $('colorMsg').textContent = 'Type a color like #ff8800.'; return; }
+    cfg.accent = c; saveConfig(); applyTheme(c); $('customColor').value = '';
+    $('colorMsg').textContent = 'Color saved: ' + c + '.'; openColorPanel();
+  });
+
+  applyTheme(cfg.accent || 'clicker');
+  applyAvatar(avatarShape());
+  $('speakBtn').textContent = cfg.speak ? 'Voice' : 'Mute';
+  $('speakBtn').style.opacity = cfg.speak ? '1' : '.55';
+  setModeLine();
+  openPhoneSettingsGrid();
+  if (!$('aiPanel').classList.contains('open')) { welcome(); }
+  if (location.search.indexOf('offline') >= 0) {
+    addMessage('note', 'Your saved PC link did not answer. Clicker is working on the phone by itself. Tap PC to try your computer again.');
+  }
+  $('sendBtn').disabled = false;
+})();
+</script>
+</body>
+</html>

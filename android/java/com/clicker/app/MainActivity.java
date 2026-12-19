@@ -1,8 +1,12 @@
 package com.clicker.app;
 
 import android.app.Activity;
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.provider.CallLog;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
@@ -27,6 +31,8 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -39,7 +45,14 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -49,9 +62,9 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Clicker for Android: a small shell that opens your PC's Clicker page on the same Wi-Fi.
- * It uses the same memory, history, personas, voices and colors as the PC program, and adds
- * native Android speech input and speech output so voice and the in-app Call mode work.
+ * Clicker for Android: it works on the phone by itself (phone chat, phone actions and
+ * speech), and it can also connect to your PC's Clicker page on the same Wi-Fi.
+ * Connected mode shares memory, history, personas, voices and colors with the PC.
  */
 public class MainActivity extends Activity {
     private static final int REQ_LISTEN = 77;
@@ -89,6 +102,17 @@ public class MainActivity extends Activity {
                     handler.proceed();
                 } else {
                     handler.cancel();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                // If the saved PC link cannot be reached, keep working on the phone alone.
+                if (request != null && request.isForMainFrame()) {
+                    String failed = request.getUrl() == null ? "" : request.getUrl().toString();
+                    if (failed.startsWith("http://") || failed.startsWith("https://")) {
+                        view.loadUrl("file:///android_asset/standalone.html?offline=1");
+                    }
                 }
             }
         });
@@ -384,6 +408,172 @@ public class MainActivity extends Activity {
         return prefs().getString("server", "");
     }
 
+    @JavascriptInterface
+    public void openStandalone() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                web.loadUrl("file:///android_asset/standalone.html");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void openSetup() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                web.loadUrl("file:///android_asset/setup.html");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void connectSaved() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                String saved = prefs().getString("server", "");
+                if (saved == null || saved.trim().isEmpty()) {
+                    web.loadUrl("file:///android_asset/setup.html");
+                } else {
+                    web.loadUrl(saved);
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void openUrl(final String urlText) {
+        final String link = urlText == null ? "" : urlText.trim();
+        if (link.isEmpty()) {
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
+                } catch (Exception exc) {
+                    Toast.makeText(MainActivity.this, "Could not open the link in a browser.", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String getPhoneConfig() {
+        return prefs().getString("phone_ai", "{}");
+    }
+
+    @JavascriptInterface
+    public void savePhoneConfig(final String json) {
+        prefs().edit().putString("phone_ai", json == null || json.trim().isEmpty() ? "{}" : json).apply();
+    }
+
+    @JavascriptInterface
+    public void aiPost(final String urlText, final String key, final String payloadJson, final String requestId) {
+        final String id = requestId == null ? "" : requestId;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String result = doAiPost(urlText, key, payloadJson);
+                jsCall("window.clickerAiReply && window.clickerAiReply("
+                        + JSONObject.quote(id) + "," + JSONObject.quote(result) + ")");
+            }
+        }).start();
+    }
+
+    private static String readAll(InputStream stream) {
+        if (stream == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+        } catch (Exception ignored) {
+        }
+        return sb.toString();
+    }
+
+    private static String friendlyAiError(int code, String body) {
+        String snippet = body == null ? "" : body.replaceAll("\\s+", " ").trim();
+        if (snippet.length() > 220) {
+            snippet = snippet.substring(0, 220);
+        }
+        if (code == 401 || code == 403) {
+            return "The AI service refused the API key (error " + code
+                    + "). Check your key and provider in Phone AI settings.";
+        }
+        if (code == 429) {
+            return "The AI service is busy or rate-limited right now (error 429). "
+                    + "Wait a moment and try again, or switch provider in Phone AI settings.";
+        }
+        if (code == 404) {
+            return "The AI service could not find that model or address (error 404). "
+                    + "Check the model and base URL in Phone AI settings.";
+        }
+        return "The AI service returned error " + code + ": " + snippet;
+    }
+
+    private String doAiPost(String urlText, String key, String payloadJson) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlText == null ? "" : urlText.trim());
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(120000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            if (key != null && !key.trim().isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + key.trim());
+            }
+            byte[] bytes = (payloadJson == null ? "{}" : payloadJson).getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bytes.length);
+            OutputStream output = conn.getOutputStream();
+            try {
+                output.write(bytes);
+                output.flush();
+            } finally {
+                output.close();
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            String body = readAll(stream);
+            JSONObject out = new JSONObject();
+            if (code >= 200 && code < 300) {
+                JSONObject data = new JSONObject(body);
+                JSONObject message = data.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+                Object content = message.opt("content");
+                out.put("ok", true);
+                out.put("text", content == null ? "" : String.valueOf(content).trim());
+            } else {
+                out.put("ok", false);
+                out.put("status", code);
+                out.put("error", friendlyAiError(code, body));
+            }
+            return out.toString();
+        } catch (Exception exc) {
+            try {
+                JSONObject out = new JSONObject();
+                out.put("ok", false);
+                out.put("error", "Cannot reach the AI service. Check the phone internet connection. ("
+                        + String.valueOf(exc.getMessage()) + ")");
+                return out.toString();
+            } catch (Exception ignored) {
+                return "{\"ok\":false,\"error\":\"Cannot reach the AI service.\"}";
+            }
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -582,6 +772,54 @@ public class MainActivity extends Activity {
             return out.toString();
         } catch (Exception exc) {
             return "{\"error\":\"Could not read phone stats.\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public String missedCalls() {
+        try {
+            if (checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        requestPermissions(new String[]{Manifest.permission.READ_CALL_LOG}, 88);
+                    }
+                });
+                return "{\"permission\":false,\"calls\":[]}";
+            }
+            JSONArray calls = new JSONArray();
+            long since = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L;
+            Cursor cursor = null;
+            try {
+                cursor = getContentResolver().query(
+                        CallLog.Calls.CONTENT_URI,
+                        new String[]{CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.TYPE},
+                        CallLog.Calls.TYPE + "=? AND " + CallLog.Calls.DATE + ">=?",
+                        new String[]{String.valueOf(CallLog.Calls.MISSED_TYPE), String.valueOf(since)},
+                        CallLog.Calls.DATE + " DESC");
+                if (cursor != null) {
+                    int limit = 0;
+                    while (cursor.moveToNext() && limit < 50) {
+                        JSONObject item = new JSONObject();
+                        String number = cursor.getString(0);
+                        String name = cursor.getString(1);
+                        long date = cursor.getLong(2);
+                        item.put("number", number == null ? "" : number);
+                        item.put("name", name == null ? "" : name);
+                        item.put("when", String.valueOf(date));
+                        calls.put(item);
+                        limit++;
+                    }
+                }
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+            JSONObject out = new JSONObject();
+            out.put("permission", true);
+            out.put("calls", calls);
+            return out.toString();
+        } catch (Exception exc) {
+            return "{\"permission\":true,\"calls\":[],\"error\":\"Could not read the call log.\"}";
         }
     }
 

@@ -9,6 +9,7 @@ import hashlib
 import math
 import os
 import random
+import re
 
 STYLES = {
     "auto": "",
@@ -27,6 +28,15 @@ STYLES = {
     "minimal": "minimal flat vector art, few colors, clean geometry, generous space",
 }
 
+STYLE_ALIASES = {
+    "pixel": "pixel_art",
+    "3d": "3d_render",
+    "3drender": "3d_render",
+    "watercolour": "watercolor",
+    "water_colour": "watercolor",
+    "oil": "oil_painting",
+}
+
 THEMES = {
     "neon": ["#0b1020", "#1b1040", "#22d3ee", "#f472b6", "#fef08a"],
     "space": ["#030616", "#0b1b3a", "#38bdf8", "#a78bfa", "#fde68a"],
@@ -43,7 +53,7 @@ THEMES = {
 THEME_WORDS = {
     "neon": ("neon", "synth", "cyber", "arcade", "retro", "racer", "city"),
     "space": ("space", "star", "galaxy", "moon", "alien", "rocket", "cosmic", "astronaut"),
-    "forest": ("forest", "jungle", "tree", "leaf", "nature", "moss", "plant", "green", "cat"),
+    "forest": ("forest", "jungle", "tree", "leaf", "nature", "moss", "plant", "green"),
     "ocean": ("ocean", "sea", "water", "island", "beach", "fish", "ship", "ice"),
     "desert": ("desert", "sand", "dune", "canyon", "cowboy", "sun"),
     "candy": ("candy", "sweet", "cute", "pastel", "pink", "kawaii", "dream"),
@@ -54,19 +64,28 @@ THEME_WORDS = {
 }
 
 
+def normalize_style(style, default="auto"):
+    """Return a known style key; unknown styles fall back to default."""
+    key = str(style or default).strip().lower().replace("-", "_").replace(" ", "_")
+    key = STYLE_ALIASES.get(key, key)
+    return key if key in STYLES else default
+
+
 def style_prompt(style):
     """English words to add to an image prompt so it matches a selected style."""
-    key = str(style or "auto").strip().lower().replace("-", "_").replace(" ", "_")
-    if key in STYLES:
-        return STYLES[key]
-    for name, words in STYLES.items():
-        if key and key in name:
-            return words
-    return ""
+    return STYLES[normalize_style(style, "auto")]
 
 
 def style_names():
+    """Known style keys, for tool schema lists and menus."""
     return list(STYLES)
+
+
+def _clamp_int(value, default, low, high):
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
 
 
 def _rgb(color, fallback=(34, 211, 238)):
@@ -86,7 +105,8 @@ def theme_palette(theme="", accent="", seed=0):
     text = str(theme or "").lower()
     key = None
     for name, words in THEME_WORDS.items():
-        if name in text or any(word in text for word in words):
+        pattern = r"\b(?:%s)\b" % "|".join(re.escape(word) for word in (name,) + words)
+        if re.search(pattern, text):
             key = name
             break
     if key is None:
@@ -96,8 +116,9 @@ def theme_palette(theme="", accent="", seed=0):
         else:
             key = keys[seed % len(keys)]
     colors = list(THEMES[key])
-    if accent and str(accent).strip().startswith("#"):
-        colors[2] = str(accent).strip()
+    accent = str(accent or "").strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?", accent):
+        colors[2] = accent
     return colors
 
 
@@ -126,9 +147,10 @@ def _draw_background(size, colors, style, seed):
     draw = ImageDraw.Draw(img)
 
     # Stars or sparkles in the sky.
+    retro = style in ("pixel_art", "cyberpunk", "auto")
     star_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(star_layer)
-    count = 120 if style in ("pixel_art", "space", "cyberpunk", "auto") else 60
+    count = 120 if retro else 60
     for _ in range(count):
         x = rnd.randint(0, width - 1)
         y = rnd.randint(0, int(height * 0.62))
@@ -171,7 +193,7 @@ def _draw_background(size, colors, style, seed):
         draw.polygon(points, fill=col)
 
     # Glowing grid lines near the ground for neon and retro looks.
-    if style in ("cyberpunk", "pixel_art", "auto") and rnd.random() < 0.75:
+    if retro and rnd.random() < 0.75:
         horizon = int(height * 0.66)
         for i in range(1, 7):
             y = horizon + int((height - horizon) * (i / 7.0) ** 1.6)
@@ -266,7 +288,7 @@ def _draw_coin(size, colors):
     s = size * 4
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    dark, mid, main, second, light = [_rgb(c) for c in colors]
+    dark, main, light = _rgb(colors[0]), _rgb(colors[2]), _rgb(colors[4])
     gold, bright = _rgb("#fbbf24"), _rgb("#fef08a")
     pad = s // 10
     draw.ellipse((pad, pad, s - pad, s - pad), fill=_mix(gold, dark, 0.25) + (255,))
@@ -283,7 +305,7 @@ def _draw_coin(size, colors):
     return img.resize((size, size), Image.LANCZOS)
 
 
-def _draw_icon(size, colors, seed=0):
+def _draw_icon(size, colors):
     from PIL import Image, ImageDraw, ImageFilter
 
     s = size * 2
@@ -308,22 +330,20 @@ def _draw_icon(size, colors, seed=0):
 
 def make_game_art(folder, theme="", style="pixel_art", accent="", sprites=4, width=1280, height=720, seed=None):
     """Draw ready-to-use game art into a folder. No internet, no limit. Return a report."""
-    folder = os.path.abspath(str(folder))
+    folder = str(folder or "").strip()
+    if not folder:
+        raise ValueError("Give a folder for the game art.")
+    folder = os.path.abspath(folder)
     os.makedirs(folder, exist_ok=True)
-    try:
-        width = max(320, min(1920, int(width)))
-        height = max(240, min(1080, int(height)))
-        sprites = max(1, min(12, int(sprites)))
-    except (TypeError, ValueError):
-        width, height, sprites = 1280, 720, 4
+    width = _clamp_int(width, 1280, 320, 1920)
+    height = _clamp_int(height, 720, 240, 1080)
+    sprites = _clamp_int(sprites, 4, 1, 12)
+    style_key = normalize_style(style, "pixel_art")
     if seed is None:
-        text = "%s|%s|%s|%s" % (theme, style, accent, random.random())
+        text = "%s|%s|%s|%s" % (theme, style_key, accent, random.random())
         seed = int(hashlib.md5(text.encode("utf-8")).hexdigest()[:8], 16)
     seed = int(seed)
     colors = theme_palette(theme, accent, seed)
-    style_key = str(style or "pixel_art").strip().lower().replace("-", "_").replace(" ", "_")
-    if style_key not in STYLES:
-        style_key = "pixel_art"
 
     made = []
     bg = _draw_background((width, height), colors, style_key, seed)
@@ -349,10 +369,10 @@ def make_game_art(folder, theme="", style="pixel_art", accent="", sprites=4, wid
 
     _draw_coin(128, colors).save(os.path.join(folder, "coin.png"), "PNG")
     made.append("coin.png (128x128)")
-    _draw_icon(512, colors, seed).save(os.path.join(folder, "icon.png"), "PNG")
+    _draw_icon(512, colors).save(os.path.join(folder, "icon.png"), "PNG")
     made.append("icon.png (512x512)")
 
-    return ("Made %d unlimited offline art files in %s using theme colors %s and style %s:\n- %s\n"
+    return ("Made %d unlimited offline art files in %s using theme colors %s and style %s (background look; sprites and items are pixel art):\n- %s\n"
             "Use them in the game: background.png for the backdrop, tile.png repeated for ground or walls, "
             "sprite_*.png for characters and enemies, item_*.png for pickups, coin.png for points and icon.png for the app or page icon. "
             "Make more any time with make_game_art; there is no daily limit." % (

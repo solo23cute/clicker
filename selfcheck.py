@@ -672,7 +672,14 @@ def test_tools():
               and "Where did I leave off?" in _phone.PHONE_PAGE and "My schedule" in _phone.PHONE_PAGE)
         from clicker import artkit as _artkit
         check("art styles available", all(k in _artkit.STYLES for k in ("anime", "pixel_art", "cartoon", "3d_render", "watercolor", "cyberpunk", "fantasy", "logo", "voxel"))
-              and "anime" in _artkit.style_prompt("anime") and _artkit.style_prompt("nope") == "")
+              and "anime" in _artkit.style_prompt("anime") and _artkit.style_prompt("nope") == ""
+              and _artkit.style_prompt("art") == "" and "pixel" in _artkit.style_prompt("pixel").lower()
+              and "3D" in _artkit.style_prompt("3d") and _artkit.normalize_style("pixel") == "pixel_art")
+        check("art theme words use whole words", _artkit.theme_palette("neon space cat") == list(_artkit.THEMES["neon"])
+              and _artkit.theme_palette("nice") != list(_artkit.THEMES["ice"])
+              and _artkit.theme_palette("cat game") != list(_artkit.THEMES["forest"])
+              and _artkit.theme_palette("space", "#123456")[2] == "#123456"
+              and _artkit.theme_palette("space", "red")[2] == _artkit.THEMES["space"][2])
         _art_dir = _tempfile.mkdtemp(prefix="clicker_art_")
         _art_report = _artkit.make_game_art(_art_dir, "neon space cat", "pixel_art", "#22d3ee", sprites=3, width=640, height=360)
         _art_names = ("background.png", "tile.png", "sprite_1.png", "sprite_2.png", "sprite_3.png",
@@ -682,13 +689,24 @@ def test_tools():
         from PIL import Image as _Image
         check("offline art sizes", _Image.open(os.path.join(_art_dir, "background.png")).size == (640, 360)
               and _Image.open(os.path.join(_art_dir, "sprite_1.png")).mode == "RGBA"
-              and _Image.open(os.path.join(_art_dir, "icon.png")).size == (512, 512))
+              and _Image.open(os.path.join(_art_dir, "icon.png")).size == (512, 512)
+              and "(background look; sprites and items are pixel art)" in _art_report)
+        _fallback_dir = _tempfile.mkdtemp(prefix="clicker_art_fallback_")
+        _fallback_report = _artkit.make_game_art(_fallback_dir, "ocean", "unknown-style", "", sprites=1, width="bad", height=300)
+        check("offline art falls back safely", "style pixel_art" in _fallback_report
+              and _Image.open(os.path.join(_fallback_dir, "background.png")).size == (1280, 300)
+              and os.path.isfile(os.path.join(_fallback_dir, "sprite_1.png"))
+              and not os.path.isfile(os.path.join(_fallback_dir, "sprite_2.png")))
         from clicker import tools as _tools
         _tool_specs = _tools.tool_schemas()
         _tool_names = [t["function"]["name"] for t in _tool_specs]
+        _image_props = _tool_specs[_tool_names.index("create_image")]["function"]["parameters"]["properties"]
+        _art_props = _tool_specs[_tool_names.index("make_game_art")]["function"]["parameters"]["properties"]
         check("tools list game art and image style", "make_game_art" in _tool_names and "make_game_art" in _tools.FILE_TOOLS
-              and "style" in _tool_specs[_tool_names.index("create_image")]["function"]["parameters"]["properties"])
+              and _image_props["style"].get("enum") == _artkit.style_names()
+              and _art_props["style"].get("enum") == _artkit.style_names())
         check("art prompt rules", "make_game_art" in prompt.SYSTEM_PROMPT and "pixel_art" in prompt.SYSTEM_PROMPT
+              and "sprites and items are always pixel art" in prompt.SYSTEM_PROMPT
               and "Add to Home screen" in prompt.SYSTEM_PROMPT and "never invent passwords" in prompt.SYSTEM_PROMPT.lower())
 
         fake_controls = [
@@ -1053,11 +1071,13 @@ def test_bridge():
         _ic = _IconImage.open(_icon_io.BytesIO(phone_mod.icon_png(256))).convert("RGBA")
         _ic_px = list(_ic.getdata())
         _has_white = any(p[0] > 235 and p[1] > 245 and p[2] > 245 and p[3] > 245 for p in _ic_px)
-        _has_cyan = any(p[0] < 80 and p[1] > 170 and p[2] > 215 and p[3] > 180 for p in _ic_px)
-        check("icon shows Jarvis reactor and cursor", _ic.size == (256, 256) and _has_white and _has_cyan
-              and _ic.getpixel((0, 0))[3] == 0, "white=%s cyan=%s" % (_has_white, _has_cyan))
+        _has_red = any(p[0] > 170 and p[1] < 150 and p[2] < 150 and p[3] > 180 for p in _ic_px)
+        _has_blue = any(p[2] > 170 and p[0] < 170 and p[1] > 80 and p[3] > 180 for p in _ic_px)
+        check("icon is a red and blue Jarvis reactor with cursor",
+              _ic.size == (256, 256) and _has_white and _has_red and _has_blue
+              and _ic.getpixel((0, 0))[3] == 0, "white=%s red=%s blue=%s" % (_has_white, _has_red, _has_blue))
     except Exception as exc:
-        check("icon shows Jarvis reactor and cursor", False, repr(exc))
+        check("icon is a red and blue Jarvis reactor with cursor", False, repr(exc))
 
     from clicker.app import ClickerApp
     import threading as _threading
@@ -1258,6 +1278,8 @@ def _run_checks():
     test_phone_assistant_and_organizer()
     test_assistant_voices()
     test_multiple_workflows()
+    test_jarvis_home_and_briefing()
+    test_personal_assistant_features()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -1558,6 +1580,42 @@ def test_settings_voice():
                                after_settings_saved=lambda first: captured.setdefault("after", first))
         win = app_mod.SettingsWindow(stub, first_run=False)
         stub.settings_win = win
+        from clicker import config as config_mod
+        fb_label = config_mod.PROVIDERS["freebuff"]["label"]
+        win.provider_var.set(fb_label)
+        win.provider_changed()
+        check("settings fills Freebuff provider", win.url_var.get() == "https://api.freebuff.page/v1"
+              and win.model_var.get() == "deepseek/deepseek-v4-flash-fast"
+              and "freebuff.com/account/api" in win.hint.cget("text")
+              and "Freebuff AI" in win.hint.cget("text"), win.hint.cget("text"))
+        oa_label = config_mod.PROVIDERS["openai"]["label"]
+        win.provider_var.set(oa_label)
+        win.provider_changed()
+        check("settings fills ChatGPT provider", win.url_var.get() == "https://api.openai.com/v1"
+              and win.model_var.get() == "gpt-4.1-mini"
+              and "paid" in win.hint.cget("text").lower(), win.hint.cget("text"))
+        cl_label = config_mod.PROVIDERS["anthropic"]["label"]
+        win.provider_var.set(cl_label)
+        win.provider_changed()
+        claude_ok = (win.url_var.get() == "https://api.anthropic.com/v1/"
+                     and win.model_var.get() == "claude-sonnet-5-5"
+                     and "paid" in win.hint.cget("text").lower()
+                     and "platform.claude.com/settings/keys" in win.hint.cget("text"))
+        ds_label = config_mod.PROVIDERS["deepseek"]["label"]
+        win.provider_var.set(ds_label)
+        win.provider_changed()
+        deepseek_ok = (win.url_var.get() == "https://api.deepseek.com/v1"
+                       and win.model_var.get() == "deepseek-flash"
+                       and "platform.deepseek.com/api_keys" in win.hint.cget("text"))
+        check("settings fills Claude and DeepSeek providers", claude_ok and deepseek_ok,
+              str((claude_ok, deepseek_ok, win.hint.cget("text"))))
+        any_label = config_mod.PROVIDERS["custom"]["label"]
+        win.provider_var.set(any_label)
+        win.provider_changed()
+        check("settings explains Any AI provider", "OpenAI-compatible" in win.hint.cget("text")
+              and "Ollama" not in win.hint.cget("text"), win.hint.cget("text"))
+        win.provider_var.set(config_mod.PROVIDERS["gemini"]["label"])
+        win.provider_changed()
         check("settings voice dropdown is not the hotkey", win.voice_var.get() == personas.EDGE_VOICE_CHOICES["auto"]
               and win.voice_hotkey_var.get() == "ctrl+alt+v", win.voice_var.get())
         win.persona_var.set(personas.PERSONAS["sakura"]["label"])
@@ -2066,6 +2124,7 @@ def test_creative_extras():
             "a 3d world where I collect coins": "3d_collect",
             "jump over platforms and collect coins": "platformer",
             "a neon cat that dashes across rooftops": "runner",
+            "make a neon space cat platformer with pixel art style": "platformer",
             "break the bricks with a paddle": "breakout",
         }
         wrong = {idea: gamekit.kind_from_idea(idea) for idea, kind in picks.items() if gamekit.kind_from_idea(idea) != kind}
@@ -2358,7 +2417,8 @@ def test_android_wrapper():
     perms = _re.findall(r'android:name="(android\.permission\.[A-Z_]+)"', manifest)
     check("android manifest asks for the needed phone permissions", perms == [
         "android.permission.INTERNET", "android.permission.QUERY_ALL_PACKAGES",
-        "android.permission.SYSTEM_ALERT_WINDOW"], str(perms))
+        "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_CALL_LOG",
+        "android.permission.READ_PHONE_STATE"], str(perms))
     check("android manifest registers the phone control service", all(s in manifest for s in (
         "ClickerAccessibilityService", "android.permission.BIND_ACCESSIBILITY_SERVICE",
         "android.accessibilityservice.AccessibilityService", "@xml/clicker_accessibility",
@@ -2368,6 +2428,21 @@ def test_android_wrapper():
     check("android speech bridge ignores stale speech events", all(s in java for s in (
         "currentUtteranceId", "speakFinishedFor", "onStop(String id, boolean interrupted)", "ttsFailed", "finishActivity(REQ_LISTEN)")))
     check("android setup text matches app voice support", "work on either link" in setup and "secure https link" in setup)
+    standalone_path = os.path.join(base, "android", "assets", "standalone.html")
+    standalone = open(standalone_path, encoding="utf-8").read() if os.path.isfile(standalone_path) else ""
+    check("android setup offers phone-only mode and PC connect",
+          "Use Clicker on this phone" in setup and "openStandalone" in setup
+          and "ClickerAndroid.connect" in setup and "ClickerAndroid.openStandalone" in setup)
+    check("android app works on the phone by itself",
+          all(s in standalone for s in ("Clicker Free", "Freebuff AI", "ChatGPT", "Claude / Anthropic", "DeepSeek",
+                                        "Gemini", "Any AI", "api.anthropic.com/v1/", "api.deepseek.com/v1",
+                                        "window.clickerAiReply", "A.aiPost(", "phoneStats",
+                                        "listApps", "openPhonePanel", "openApp", "readScreen",
+                                        "savePhoneConfig", "getPhoneConfig"))
+          and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
+                                      "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
+                                      "getPhoneConfig", "friendlyAiError"))
+          and 'android:versionName="3.3.0"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3209,6 +3284,32 @@ def test_free_colors_voices():
     check("free provider and extras listed", config_mod.PROVIDERS["free"]["label"].startswith("Clicker Free")
           and config_mod.PROVIDERS["free"]["needs_key"] is False
           and "pollinations" in config_mod.PROVIDERS["free"]["base_url"])
+    fb_info = config_mod.PROVIDERS["freebuff"]
+    oa_info = config_mod.PROVIDERS["openai"]
+    any_info = config_mod.PROVIDERS["custom"]
+    check("Freebuff, ChatGPT, Claude, DeepSeek, Gemini and Any AI providers are listed",
+          fb_info["base_url"] == "https://api.freebuff.page/v1"
+          and fb_info["model"] == "deepseek/deepseek-v4-flash-fast"
+          and fb_info["needs_key"] is True and fb_info.get("plain_chat") is True
+          and fb_info["key_url"] == "https://freebuff.com/account/api"
+          and oa_info["base_url"] == "https://api.openai.com/v1" and oa_info["model"] == "gpt-4.1-mini"
+          and oa_info["needs_key"] is True and "ChatGPT" in oa_info["label"]
+          and config_mod.PROVIDERS["gemini"]["base_url"].startswith("https://generativelanguage.googleapis.com")
+          and any_info["needs_key"] is False and "Any AI" in any_info["label"]
+          and "OpenAI-compatible" in any_info["label"], str((fb_info, oa_info, any_info)))
+    cl_info = config_mod.PROVIDERS["anthropic"]
+    ds_info = config_mod.PROVIDERS["deepseek"]
+    check("Claude and DeepSeek presets are OpenAI-compatible",
+          cl_info["base_url"] == "https://api.anthropic.com/v1/" and cl_info["model"] == "claude-sonnet-5-5"
+          and cl_info["needs_key"] is True and "Claude" in cl_info["label"] and "Anthropic" in cl_info["label"]
+          and cl_info["key_url"] == "https://platform.claude.com/settings/keys"
+          and ds_info["base_url"] == "https://api.deepseek.com/v1" and ds_info["model"] == "deepseek-flash"
+          and ds_info["needs_key"] is True and "DeepSeek" in ds_info["label"]
+          and ds_info["key_url"] == "https://platform.deepseek.com/api_keys"
+          and ai.chat_url(cl_info["base_url"]) == "https://api.anthropic.com/v1/chat/completions"
+          and ai.chat_url(ds_info["base_url"]) == "https://api.deepseek.com/v1/chat/completions"
+          and config_mod.PROVIDERS["custom"]["label"] == "Any AI (OpenAI-compatible API)",
+          str((cl_info, ds_info)))
     key, label = personas.add_custom_voice(cfg, "Deep Jarvis", "ryan", 0.9, -5)
     check("custom voice is created and saved in config", key == "custom-deep-jarvis" and "Deep Jarvis" in label
           and any(v["id"] == key for v in personas.custom_voices(cfg))
@@ -3251,6 +3352,59 @@ def test_free_colors_voices():
               and len(retry["messages"][0]["content"]) < 200 and "tools" not in retry)
     finally:
         ai._post = orig_post
+
+    fb_sent = []
+    def fake_post_fb(url, payload, headers, timeout=120):
+        fb_sent.append((url, payload, headers))
+        return {"choices": [{"message": {"role": "assistant", "content": "Freebuff answer"}}]}
+    fb_cfg = config_mod.default_config("freebuff")
+    fb_cfg["api_key"] = "fb-free-test"
+    ai._post = fake_post_fb
+    try:
+        fb_msgs = [{"role": "system", "content": "x" * 9000}, {"role": "user", "content": [
+            {"type": "text", "text": "Hello Freebuff"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc"}}]}]
+        fb_ans = ai.chat(fb_msgs, fb_cfg, tools=[{"type": "function", "function": {"name": "x", "parameters": {}}}])
+        fb_url, fb_payload, fb_headers = fb_sent[0]
+        check("Freebuff chat uses its endpoint, key and plain chat",
+              fb_ans.get("content") == "Freebuff answer"
+              and fb_url == "https://api.freebuff.page/v1/chat/completions"
+              and fb_headers.get("Authorization") == "Bearer fb-free-test"
+              and fb_payload.get("model") == "deepseek/deepseek-v4-flash-fast"
+              and "tools" not in fb_payload
+              and isinstance(fb_payload["messages"][1]["content"], str)
+              and "Hello Freebuff" in fb_payload["messages"][1]["content"]
+              and "You are Clicker" in fb_payload["messages"][0]["content"]
+              and len(fb_payload["messages"][0]["content"]) < 300,
+              str((fb_url, fb_payload, fb_headers))[:400])
+    finally:
+        ai._post = orig_post
+
+    oa_sent = []
+    def fake_post_oa(url, payload, headers, timeout=120):
+        oa_sent.append((url, dict(payload)))
+        if "max_tokens" in payload:
+            raise ai.AIError("The AI service returned error 400: Unsupported parameter max_tokens")
+        return {"choices": [{"message": {"role": "assistant", "content": "OpenAI answer"}}]}
+    oa_cfg = config_mod.default_config("openai")
+    oa_cfg["api_key"] = "sk-test"
+    ai._post = fake_post_oa
+    try:
+        oa_ans = ai.chat([{"role": "user", "content": "hi"}], oa_cfg,
+                         tools=[{"type": "function", "function": {"name": "x", "parameters": {}}}])
+        check("ChatGPT chat keeps tools and retries with max_completion_tokens",
+              oa_ans.get("content") == "OpenAI answer"
+              and oa_sent[0][0] == "https://api.openai.com/v1/chat/completions"
+              and "tools" in oa_sent[0][1] and "max_tokens" in oa_sent[0][1]
+              and "tools" in oa_sent[-1][1] and "max_completion_tokens" in oa_sent[-1][1]
+              and "max_tokens" not in oa_sent[-1][1], str(oa_sent)[:400])
+    finally:
+        ai._post = orig_post
+    check("rate limit errors name the provider",
+          "Freebuff" in ai._friendly_error(429, "", "https://api.freebuff.page/v1/chat/completions")
+          and "OpenAI" in ai._friendly_error(429, "", "https://api.openai.com/v1/chat/completions")
+          and "quota" in ai._friendly_error(429, "", "https://api.openai.com/v1/chat/completions")
+          and "free online service" in ai._friendly_error(429, "", "https://text.pollinations.ai/openai"))
 
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -3552,7 +3706,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.1.0"' in manifest)
+          and 'android:versionName="3.3.0"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3680,7 +3834,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.1.0"' in manifest)
+          and 'android:versionName="3.3.0"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -3946,6 +4100,384 @@ def test_multiple_workflows():
             os.environ.pop("CLICKER_CONFIG", None)
         else:
             os.environ["CLICKER_CONFIG"] = old_cfg
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_jarvis_home_and_briefing():
+    import shutil
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from clicker import homekit, prompt, tools
+
+    schemas = {t["function"]["name"]: t["function"] for t in tools.tool_schemas()}
+    ha_schema = schemas.get("home_assistant", {})
+    actions = ha_schema.get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+    readme = open("README.md", encoding="utf-8").read()
+    panel_src = open("clicker/panel.py", encoding="utf-8").read()
+    phone_src = open("clicker/phone.py", encoding="utf-8").read()
+    standalone = open("android/assets/standalone.html", encoding="utf-8").read()
+    check("phone pages have Brief me and local Briefing quick actions",
+          '>Brief me</button>' in phone_src and 'data-action="Briefing"' in standalone
+          and "showLocalBriefing" in standalone and "daily briefing" in standalone)
+    check("Jarvis smart home and daily briefing tools are available",
+          "daily_briefing" in schemas and "home_assistant" in schemas
+          and all(a in actions for a in ("status", "list", "state", "on", "off", "toggle",
+                                         "brightness", "temperature", "scene", "script", "service")))
+    check("Jarvis smart home, briefing and app search are explained to the AI and in README",
+          "43. Jarvis smart home, daily briefing and PC apps" in prompt.SYSTEM_PROMPT
+          and "daily_briefing" in prompt.SYSTEM_PROMPT and "home_assistant" in prompt.SYSTEM_PROMPT
+          and "Smart home with Home Assistant" in readme and "Daily briefing" in readme
+          and "Open almost any PC app by name" in readme and "HOME_ASSISTANT_TOKEN" in readme)
+    check("panel Home has Brief me, Smart home and What can you do controls",
+          all(s in panel_src for s in ('self.brief_me', 'self.smart_home_settings', 'self.what_can_you_do',
+                                        'Brief me', 'Smart home', 'What can you do?',
+                                        '"ha_url"', '"ha_token"', 'Long-lived access token')))
+    check("config has smart home fields with env fallbacks",
+          "ha_url" in open("clicker/config.py", encoding="utf-8").read()
+          and "ha_token" in open("clicker/config.py", encoding="utf-8").read()
+          and "HOME_ASSISTANT_URL" in open("clicker/config.py", encoding="utf-8").read()
+          and "HOME_ASSISTANT_TOKEN" in open("clicker/config.py", encoding="utf-8").read())
+
+    env_keys = ("HOME_ASSISTANT_URL", "HOME_ASSISTANT_TOKEN", "HASS_URL", "HASS_TOKEN")
+    old_env = {k: os.environ.get(k) for k in env_keys}
+    for k in env_keys:
+        os.environ.pop(k, None)
+    try:
+        unset = tools.execute_tool("home_assistant", {"action": "status"}, {"ha_url": "", "ha_token": ""})
+        check("smart home explains setup when not configured",
+              "not set up" in unset and "Panel > Home > Smart home" in unset)
+        os.environ["HOME_ASSISTANT_URL"] = "http://env-ha.local:8123"
+        os.environ["HOME_ASSISTANT_TOKEN"] = "envtoken"
+        url, token = homekit.settings({})
+        check("smart home settings read environment fallback",
+              url == "http://env-ha.local:8123" and token == "envtoken")
+        for k in env_keys:
+            os.environ.pop(k, None)
+
+        seen = []
+
+        class HAHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _reply(self, code, obj):
+                body = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                seen.append((self.command, self.path, self.headers.get("Authorization"), None))
+                if self.path == "/api/config":
+                    self._reply(200, {"location_name": "Stark Tower", "version": "2026.5"})
+                elif self.path == "/api/states":
+                    self._reply(200, [
+                        {"entity_id": "light.kitchen", "state": "off", "attributes": {"friendly_name": "Kitchen Light"}},
+                        {"entity_id": "switch.fan", "state": "off", "attributes": {"friendly_name": "Fan"}},
+                    ])
+                elif self.path == "/api/states/light.kitchen":
+                    self._reply(200, {"entity_id": "light.kitchen", "state": "on",
+                                      "attributes": {"friendly_name": "Kitchen Light", "brightness": 76}})
+                else:
+                    self._reply(404, {"message": "not found"})
+
+            def do_POST(self):
+                size = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(size).decode("utf-8", "replace")
+                seen.append((self.command, self.path, self.headers.get("Authorization"), body))
+                self._reply(200, [])
+
+        server = HTTPServer(("127.0.0.1", 0), HAHandler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cfg = {"ha_url": "http://127.0.0.1:%d/" % port, "ha_token": "secret"}
+        try:
+            st = homekit.execute_tool("status", {}, cfg)
+            listed = homekit.execute_tool("list", {"domain": "light"}, cfg)
+            changed = homekit.execute_tool("on", {"entity_id": "light.kitchen"}, cfg)
+            bright = homekit.execute_tool("brightness", {"entity_id": "light.kitchen", "brightness": 30}, cfg)
+            check("home assistant status and device list work over HTTP",
+                  "Stark Tower" in st and "2026.5" in st and "Kitchen Light" in listed
+                  and "light.kitchen" in listed and "switch.fan" not in listed, str((st, listed))[:200])
+            check("home assistant turn on and brightness send real service calls",
+                  "Kitchen Light" in changed and "on" in changed and "brightness 30%" in bright
+                  and any(m == "POST" and p == "/api/services/light/turn_on"
+                          and json.loads(b or "{}").get("entity_id") == "light.kitchen"
+                          for m, p, a, b in seen)
+                  and any(m == "POST" and p == "/api/services/light/turn_on"
+                          and json.loads(b or "{}").get("brightness_pct") == 30.0
+                          for m, p, a, b in seen)
+                  and all(a == "Bearer secret" for m, p, a, b in seen), str(seen)[:300])
+            blocked = ""
+            try:
+                homekit.execute_tool("off", {"entity_id": "lock.front_door"}, cfg)
+            except homekit.HomeError as exc:
+                blocked = str(exc)
+            check("home assistant blocks door locks for safety", "blocked" in blocked.lower())
+            bad = ""
+            try:
+                homekit.execute_tool("state", {"entity_id": "light.missing"}, cfg)
+            except homekit.HomeError as exc:
+                bad = str(exc)
+            check("home assistant gives a friendly error for a missing device", "404" in bad or "could not find" in bad.lower())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        orig_weather = tools.get_weather
+        tools.get_weather = lambda city, cfg=None: "Sunny, 21 C."
+        try:
+            brief = tools.daily_briefing("Paris", {"ha_url": "", "ha_token": ""}, name="Alex")
+        finally:
+            tools.get_weather = orig_weather
+        check("daily briefing gathers greeting, weather, PC, reminders and smart home status",
+              "Alex." in brief and "Weather for Paris: Sunny, 21 C." in brief
+              and "PC:" in brief and "Reminders and tasks:" in brief
+              and "Smart home: not set up" in brief, brief[:300])
+
+        folder = tempfile.mkdtemp(prefix="clicker_startmenu_")
+        try:
+            open(os.path.join(folder, "Spotify.lnk"), "wb").write(b"x")
+            open(os.path.join(folder, "Microsoft Word.lnk"), "wb").write(b"x")
+            open(os.path.join(folder, "Other.url"), "wb").write(b"x")
+            check("start menu app search finds exact and partial names",
+                  os.path.basename(tools.find_start_menu_app("Spotify", [folder])) == "Spotify.lnk"
+                  and os.path.basename(tools.find_start_menu_app("word", [folder])) == "Microsoft Word.lnk"
+                  and tools.find_start_menu_app("No Such App", [folder]) == "")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+        opened = []
+        orig_find = tools.find_start_menu_app
+        orig_start = os.startfile
+        tools.find_start_menu_app = lambda name: r"C:\Fake\Start Menu\Spotify.lnk" if name.lower() == "spotify" else ""
+        os.startfile = lambda path: opened.append(path)
+        try:
+            result = tools.execute_tool("open_app", {"name": "Spotify"}, {"allow_control": True})
+        finally:
+            tools.find_start_menu_app = orig_find
+            os.startfile = orig_start
+        check("open_app launches an installed app from a Start Menu shortcut",
+              "Opened Spotify from the Start Menu" in result and opened and opened[0].endswith("Spotify.lnk"), str((result, opened)))
+    finally:
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_personal_assistant_features():
+    import shutil
+    import socket as socket_mod
+    from clicker import config as config_mod, devices, notebook, pet, prompt, tools, pet as pet_mod
+
+    schemas = {t["function"]["name"]: t["function"] for t in tools.tool_schemas()}
+    notes_actions = schemas.get("notes", {}).get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+    sched_actions = schemas.get("schedule", {}).get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+    check("personal assistant tools are available",
+          all(a in notes_actions for a in ("add", "list", "search", "missed", "seen", "delete"))
+          and all(a in sched_actions for a in ("add", "list", "today", "delete")) and "device_status" in schemas)
+    readme = open("README.md", encoding="utf-8").read()
+    panel_src = open("clicker/panel.py", encoding="utf-8").read()
+    app_src = open("clicker/app.py", encoding="utf-8").read()
+    pet_src = open("clicker/pet.py", encoding="utf-8").read()
+    phone_src = open("clicker/phone.py", encoding="utf-8").read()
+    standalone = open("android/assets/standalone.html", encoding="utf-8").read()
+    manifest = open("android/AndroidManifest.xml", encoding="utf-8").read()
+    main_java = open("android/java/com/clicker/app/MainActivity.java", encoding="utf-8").read()
+    check("personal assistant features are explained to the AI and in README",
+          "44. Personal assistant: notes, schedule, missed calls, devices, avatars and folders" in prompt.SYSTEM_PROMPT
+          and all(s in prompt.SYSTEM_PROMPT for s in ("notes tool", "schedule tool", "device_status", "robot", "Clicker folder"))
+          and all(s in readme for s in ("Notes, meetings and missed calls", "Device status from PC, phone and tablet",
+                                         "Avatars", "Your own Clicker folder")))
+    check("PC panel, Settings, pet and folders support avatars and custom output folder",
+          "Notes & meetings" in panel_src and "def notes_click" in panel_src
+          and all(s in app_src for s in ("self.avatar_var", "self.base_dir_var", "browse_base_dir", '"base_dir"', "avatar_shape"))
+          and all(s in pet_src for s in ("self.shape", "def set_shape", "def _draw_shape", "hexagon", "diamond", "star", "shield", "robot"))
+          and config_mod.AVATAR_SHAPES == ("orb", "hexagon", "diamond", "star", "shield", "robot"))
+    check("phone page has notes, meetings, avatar and device status controls",
+          all(s in phone_src for s in ('id="notesBtn"', 'id="avatarBtn"', 'id="notesPanel"', 'id="avatarPanel"',
+                                       "/api/notes/add", "/api/events/add", "/api/missed/sync", "/api/avatar",
+                                       "/api/device/status", "sendDeviceStatus", "applyAvatar", ".jorb.av-hexagon")))
+    check("Android standalone has local notes, schedule, missed calls and avatars",
+          all(s in standalone for s in ('data-action="Notes"', 'data-action="Schedule"', 'data-action="Missed calls"',
+                                        'data-action="Avatar"', 'id="notesPanel"', 'id="avatarPanel"',
+                                        "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
+                                        "applyAvatar", ".orb.av-star")))
+    check("Android app asks for call log permission and reads missed calls",
+          'android:versionName="3.3.0"' in manifest and 'android:versionCode="6"' in manifest
+          and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
+          and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
+    from clicker import theme as theme_mod
+    try:
+        from clicker import phone as phone_mod_local
+        plain = "<style>h1{color:#22d3ee}body{background:#030a14;border-color:rgba(34,211,238,.4)}</style>"
+        colored = phone_mod_local.colorize_page(plain, theme_mod.palette("red"))
+        main_red = phone_mod_local.themed_page("", theme_mod.palette("red"), {"accent": "red"})
+        check("phone pages recolor all themes, not only the main chat",
+              "#f87171" in colored and "#22d3ee" not in colored
+              and main_red.count("#f87171") > 3 and 'data-accent="red"' in main_red
+              and "#7dd3fc" not in main_red)
+    except Exception as exc:
+        check("phone pages recolor all themes, not only the main chat", False, repr(exc))
+    style_block = standalone.split("<style>", 1)[1].split("</style>", 1)[0]
+    check("standalone phone app changes color with Clicker accent",
+          'data-action="Color"' in standalone and 'id="colorPanel"' in standalone
+          and "CLICKER_THEMES" in standalone and "function applyTheme" in standalone
+          and "--core-rgb" in standalone and "__CLICKER_THEMES__" not in standalone
+          and "#22d3ee" not in style_block and "var(--core)" in style_block
+          and "#0e7490" not in style_block)
+    check("folder routing is wired through config, tools, projects, coding and phone",
+          "def output_dir" in open("clicker/config.py", encoding="utf-8").read()
+          and "output_dir" in open("clicker/projectkit.py", encoding="utf-8").read()
+          and "output_dir" in open("clicker/coding.py", encoding="utf-8").read()
+          and "config_mod.output_dir" in phone_src
+          and "output_dir(\"projects\"" in open("clicker/tools.py", encoding="utf-8").read())
+
+    env_keys = ("CLICKER_NOTEBOOK", "CLICKER_DEVICES", "CLICKER_GAMES_DIR", "CLICKER_OUTPUT_DIR")
+    old_env = {k: os.environ.get(k) for k in env_keys}
+    folder = tempfile.mkdtemp(prefix="clicker_personal_")
+    os.environ["CLICKER_NOTEBOOK"] = os.path.join(folder, "notebook.json")
+    os.environ["CLICKER_DEVICES"] = os.path.join(folder, "devices.json")
+    for key in ("CLICKER_GAMES_DIR", "CLICKER_OUTPUT_DIR"):
+        os.environ.pop(key, None)
+    try:
+        first = notebook.add_note("Buy milk and call Sam")
+        notebook.add_note("Project deadline Friday", kind="info")
+        found = notebook.list_notes(query="milk")
+        check("notes save, search and load",
+              len(found) == 1 and found[0]["id"] == first["id"] and len(notebook.list_notes()) == 2
+              and "Buy milk and call Sam" in notebook.describe_notes(found))
+        missed, added_one = notebook.add_missed_call("+15551234", "Test Caller", when="2026-12-19 09:15")
+        again, added_again = notebook.add_missed_call("+15551234", "Test Caller", when="2026-12-19 09:15")
+        check("missed calls are saved once and start unseen",
+              added_one is True and added_again is False and again["id"] == missed["id"]
+              and len(notebook.missed_calls(unseen_only=True)) == 1
+              and notebook.missed_calls()[0]["text"] == "Missed call from Test Caller (+15551234)")
+        marked = notebook.mark_missed_seen([missed["id"]])
+        check("missed calls can be marked seen", marked == 1 and len(notebook.missed_calls(unseen_only=True)) == 0)
+        notebook.add_missed_call("+15559999", "Brief Caller", when=datetime.now().strftime("%Y-%m-%d %H:%M"))
+        ev = notebook.add_event("Team standup", (datetime.now() + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"),
+                                location="Room A", notes="Bring slides")
+        dec = notebook.add_event("Dentist", "2026-12-25 14:30", end="2026-12-25 15:15")
+        listed = notebook.list_events(day="2026-12-25")
+        bad_day = False
+        try:
+            notebook.add_event("Bad", "2026-12-25 15:00", end="2026-12-25 14:00")
+        except ValueError:
+            bad_day = True
+        check("schedule events add, list by day and validate times",
+              listed and listed[0]["id"] == dec["id"] and listed[0]["title"] == "Dentist"
+              and notebook.today_events()[0]["id"] == ev["id"] and bad_day
+              and notebook.delete_event(dec["id"]) is True and notebook.list_events(day="2026-12-25") == [])
+        tool_note = tools.execute_tool("notes", {"action": "add", "text": "Tool note about budget"}, {})
+        tool_events = tools.execute_tool("schedule", {"action": "today"}, {})
+        tool_missed = tools.execute_tool("notes", {"action": "missed"}, {})
+        check("notes and schedule tools return readable results",
+              "Saved note" in tool_note and "Team standup" in tool_events and "Brief Caller" in tool_missed)
+
+        devices.report_device("dev-test-1", "Galaxy Test", kind="phone", platform="Android 15",
+                              data={"battery": 80, "charging": True, "storage_free_gb": 12.5,
+                                    "storage_total_gb": 128, "apps": 42, "model": "Galaxy Test"})
+        summary = devices.devices_summary()
+        tool_dev = tools.execute_tool("device_status", {"action": "list"}, {})
+        check("device status reports phone battery, storage and online state",
+              "Galaxy Test" in summary and "battery 80% (charging)" in summary
+              and "12.5 GB free of 128 GB" in summary and "Galaxy Test" in tool_dev)
+        brief = tools.daily_briefing("", {"ha_url": "", "ha_token": ""}, name="Alex")
+        check("daily briefing includes schedule, unseen missed calls, notes and devices",
+              "Team standup" in brief and "You missed 1 call" in brief and "Brief Caller" in brief
+              and "Tool note about budget" in brief and "Galaxy Test" in brief, brief[:500])
+
+        base = os.path.join(folder, "ClickerBase")
+        dirs_ok = (config_mod.output_dir("games", {"base_dir": base}) == os.path.join(base, "Games")
+                   and config_mod.output_dir("projects", {"base_dir": base}) == os.path.join(base, "Projects")
+                   and config_mod.output_dir("designs", {"base_dir": base}) == os.path.join(base, "Designs")
+                   and config_mod.output_dir("pictures", {"base_dir": base}) == os.path.join(base, "Pictures") 
+                   and config_mod.output_dir("models", {"base_dir": base}) == os.path.join(base, "Models"))
+        made = tools.execute_tool("create_project", {"idea": "A small notes app", "title": "Folder Check", "kind": "python"},
+                                  {"base_dir": base})
+        check("custom Clicker folder controls output folders and project creation",
+              dirs_ok and os.path.isdir(os.path.join(base, "Projects", "folder-check"))
+              and "Folder Check" in made, made[:200])
+
+        # Phone API: notes, events, missed calls, avatar and device heartbeat.
+        notebook.mark_missed_seen()
+        from clicker import phone as phone_mod
+        sock = socket_mod.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+
+        class PetStub:
+            def __init__(self):
+                self.shape = "orb"
+            def set_shape(self, shape):
+                self.shape = shape
+
+        class PhoneStub:
+            def __init__(self):
+                self.cfg = {"persona": "jarvis", "voice": "auto", "accent": "clicker", "allow_commands": True,
+                            "provider": "ollama", "model": "test", "uncensored": False, "avatar": "orb"}
+                self.busy = False
+                self.pet = PetStub()
+            def remote_ask(self, text, speaker=None):
+                return "Reply: " + text
+
+        stub = PhoneStub()
+        ph = phone_mod.PhoneServer(stub, port=port, code="PA1", bind="127.0.0.1", https_port=0)
+
+        def post_json(path, payload):
+            data = dict(payload)
+            data["code"] = "PA1"
+            req = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=json.dumps(data).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            return urllib.request.urlopen(req, timeout=8)
+
+        ph.start()
+        try:
+            base_url = "http://127.0.0.1:%d" % port
+            status = json.loads(urllib.request.urlopen(base_url + "/api/status?code=PA1", timeout=5).read().decode())
+            changed_avatar = json.loads(post_json("/api/avatar", {"avatar": "star"}).read().decode())
+            note_res = json.loads(post_json("/api/notes/add", {"text": "Phone note"}).read().decode())
+            ev_res = json.loads(post_json("/api/events/add", {"title": "Phone meeting", "start": "2026-12-21 09:00"}).read().decode())
+            sync1 = json.loads(post_json("/api/missed/sync", {"calls": [{"number": "+15550001", "name": "Phone Caller", "when": "1766131200000"}]}).read().decode())
+            sync2 = json.loads(post_json("/api/missed/sync", {"calls": [{"number": "+15550001", "name": "Phone Caller", "when": "1766131200000"}]}).read().decode())
+            seen_res = json.loads(post_json("/api/missed/seen", {}).read().decode())
+            theme_res = json.loads(post_json("/api/theme", {"accent": "red"}).read().decode())
+            book = json.loads(post_json("/api/notebook", {}).read().decode())
+            dev_res = json.loads(post_json("/api/device/status", {"device_id": "tablet-test", "name": "Tablet Test", "kind": "tablet",
+                                                                   "platform": "Android 15", "data": {"battery": 55, "charging": False,
+                                                                   "storage_free_gb": 20, "storage_total_gb": 64}}).read().decode())
+            found_tablet = any(d.get("name") == "Tablet Test" and d.get("kind") == "tablet" and d.get("battery") == 55
+                               for d in devices.list_devices())
+            check("phone API saves notes and meetings and serves the notebook",
+                  status.get("avatar") == "orb" and note_res.get("ok") and ev_res.get("ok")
+                  and any(n.get("text") == "Phone note" for n in book.get("notes", []))
+                  and any(e.get("title") == "Phone meeting" for e in book.get("events", [])))
+            check("phone API syncs missed calls once and marks them seen",
+                  sync1.get("added") == 1 and sync2.get("added") == 0 and seen_res.get("marked") == 1
+                  and any(m.get("text") == "Missed call from Phone Caller (+15550001)" and m.get("seen") for m in book.get("missed", [])))
+            check("phone API changes the avatar and reports tablet status",
+                  changed_avatar.get("avatar") == "star" and stub.cfg.get("avatar") == "star"
+                  and stub.pet.shape == "star" and dev_res.get("ok") and found_tablet)
+            check("phone color API changes the active Clicker palette",
+                  theme_res.get("ok") and theme_res.get("accent") == "red"
+                  and theme_res.get("palette", {}).get("core") == "#f87171"
+                  and stub.cfg.get("accent") == "red", str(theme_res)[:200])
+        finally:
+            ph.stop()
+    except Exception as exc:
+        check("personal assistant test block ran", False, repr(exc))
+    finally:
+        for key, value in old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         shutil.rmtree(folder, ignore_errors=True)
 
 

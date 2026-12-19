@@ -12,9 +12,12 @@ Skydive's ideas. Every Clicker feature is free with no subscription, no paywall
 and no paid tier. Clicker works with no key by default: **Clicker Free** gives
 free online chat with no key, and **Ollama on this PC** gives unlimited free
 chat and PC tools with no key and no internet. The free online service allows
-about one reply every 45 seconds when busy. You can still add your own free
-Google Gemini key for vision and voice input. Web search, weather, images,
-3D, games and voices need no key.
+about one reply every 45 seconds when busy. You can also pick **Freebuff AI**
+(free key, plain chat), **ChatGPT / OpenAI** (paid key), **Claude / Anthropic**
+(paid key), **DeepSeek** (paid key), **Google Gemini** (free key, vision and
+voice input), **OpenRouter**, or **Any AI** (any OpenAI-compatible API address,
+model and key) in Settings. Web search, weather,
+images, 3D, games and voices need no key.
 
 ## Download, QR codes and GitHub
 
@@ -23,6 +26,8 @@ Google Gemini key for vision and voice input. Web search, weather, images,
 - **Android APK (direct download):** <https://github.com/solo23cute/clicker/raw/main/downloads/Clicker.apk>
   Scan `qr_android_apk.png` (also `docs/qr-android.png` and `dist/qr_android_apk.png`)
   with an Android phone camera to download it directly.
+- **GitHub Releases (APK and Windows EXE):** <https://github.com/solo23cute/clicker/releases/latest>
+  Download the latest `Clicker.apk` for Android or `Clicker.exe` for Windows.
 - **iPhone and iPad:** Scan `qr_ios_install.png` (`docs/qr-ios.png`) with an iPhone
   or iPad camera. It opens the Clicker iPhone page in Safari: tap **Share** >
   **Add to Home Screen**, then paste your PC phone link once. There is no App
@@ -127,8 +132,9 @@ Google Gemini key for vision and voice input. Web search, weather, images,
   art set with code, with no internet and no limit: `background.png`,
   seamless `tile.png`, pixel `sprite_1.png` and more, `item_coin.png`,
   `item_gem.png`, `item_star.png`, `coin.png` and `icon.png`. Pick theme words
-  like space, forest, neon, ocean, candy, lava, ice, gold, robot or desert,
-  a style and an accent color. It also writes HTML or SVG designs.
+  like neon, space, forest, ocean, candy, lava, ice, gold, robot or desert,
+  a style for the background and an accent color. Sprites and items are
+  always pixel art. It also writes HTML or SVG designs.
 - **Make 3D models.** Ask for a robot, house, tree, sword, coin, cube, sphere,
   cylinder, cone, pyramid, torus or capsule. Clicker writes an OBJ model with
   colors, an MTL material file, and a 3D preview web page you can turn and zoom.
@@ -309,6 +315,59 @@ Google Gemini key for vision and voice input. Web search, weather, images,
   Windows needs you to approve a new pairing on screen, so Clicker cannot enter
   the PIN or silently pair a brand-new device. Clicker says plainly when a fix
   still needs administrator rights or a step from you.
+- **Smart home with Home Assistant.** Clicker can control lights, switches,
+  fans, climate, media players, covers, scenes and scripts through your own
+  Home Assistant. Open **Panel > Home > Smart home**, enter your Home Assistant
+  URL and a long-lived access token (Home Assistant profile > Security >
+  Long-lived access tokens), and save. Then ask things like "list my smart home
+  lights", "turn on the kitchen light", "dim the bedroom lamp to 30 percent",
+  "set the living room temperature to 21" or "run the movie night scene".
+  You can also set `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` (or
+  `HASS_URL` and `HASS_TOKEN`) in the environment. Locks are blocked for
+  safety; use the Home Assistant app for door locks. Clicker needs network
+  access to your Home Assistant server.
+- **Daily briefing.** Tap **Brief me** on Panel > Home, or say "Good morning"
+  or "Give me my daily briefing". Clicker uses `daily_briefing` to gather the
+  date and time, weather for your city if you give one, PC memory, disk and
+  battery, pending reminders and tasks, today's meetings, missed calls, recent
+  notes, connected devices, your saved plans, active workflows and smart home
+  status.
+- **Notes, meetings and missed calls.** Tap **Notes** on the phone page or
+  **Notes & meetings** on Panel > Home, or ask Jarvis to save a note, add a
+  meeting or show your schedule. Notes, meetings and missed calls are saved on
+  the PC and appear in the briefing. On Android, open the phone page or the
+  standalone app, allow Phone permission and tap **Sync missed calls** (or say
+  "Missed calls" in the standalone app). The app reads missed calls from the
+  last 7 days. Some Android phones block the call log; Clicker never invents
+  calls.
+- **Device status from PC, phone and tablet.** Any phone or tablet that opens
+  the Clicker phone page or connects with the Clicker app reports its battery,
+  charging state, storage, model and last-seen time to the PC. Ask "what
+  devices are connected" or use `device_status`; the briefing also lists them.
+  A tablet uses the same page or app and is detected as a tablet by screen
+  size. Clicker shows status only from devices that actually connect to it.
+- **Avatars and app icon.** Pick the Jarvis shape in PC Settings > Avatar or
+  tap **Avatar** on the phone page or Android app: orb, hexagon, diamond, star,
+  shield or robot. The phone page changes the PC desktop pet too. The standalone
+  phone app keeps its own avatar choice. The app icon is a red and blue
+  Jarvis-style arc reactor with a cursor, used on Android, Windows, the tray and
+  the download pages.
+- **Colors across the whole UI.** Pick a color in PC Settings > Color, tap
+  **Colors** on the phone page, or tap **Color** in the standalone Android app.
+  The PC ask bar, panel, overlay, pet, phone chat, games page, schedule page,
+  workflows page and standalone phone app all use the selected Clicker color.
+  The standalone app includes the same named themes plus any hex color.
+- **Your own Clicker folder.** In PC Settings > **Clicker folder**, pick any
+  folder (or set `base_dir` / `CLICKER_OUTPUT_DIR`). Clicker saves games,
+  designs, projects, models, art and pictures in Games, Designs, Projects,
+  Models and Pictures inside that folder. Leave it empty to keep the old
+  Documents folders. Existing env overrides like `CLICKER_GAMES_DIR` still
+  work.
+- **Open almost any PC app by name.** `open_app` works with the built-in app
+  names and also searches your Windows Start Menu shortcuts by full or partial
+  name, so "open Spotify" or "open Word" finds the installed app. Window tools
+  can list, focus and close open windows; screen, mouse, keyboard, clipboard,
+  file and PowerShell tools cover the rest.
 - **Daily tasks that run by themselves.** Set a task name, time and repeat
   (every day, weekdays, weekly or once) in one place:
   - On the phone page, tap **Schedule tasks**. Fill in what Clicker should do,
@@ -435,11 +494,21 @@ Example requests:
 - On iPhone and iPad, scan `qr_ios_install.png` or the phone QR in the Clicker
   window, open the link in Safari, tap Share > Add to Home Screen, then paste
   your phone link. The iPhone page uses Safari's Home Screen web app mode.
-- Open **Clicker**, paste your PC phone link (tray icon -> **Copy phone link**,
-  like `https://10.0.0.243:8766/?code=AFVV9V`), then tap **Connect**.
-- The APK is a small shell around the same page your PC serves. It shares one
-  memory, chat history, reminders, personas, voices and colors with the PC
-  program, so Clicker knows you on both devices.
+- Open **Clicker** and pick one of two modes:
+  - **Use Clicker on this phone**: phone-only mode. It works without your PC.
+    Tap **AI** to pick Clicker Free, Freebuff AI, ChatGPT / OpenAI, Claude /
+    Anthropic, DeepSeek, Google Gemini, OpenRouter or Any AI and save your key
+    on the phone. It can chat,
+    open apps, check battery and storage, open phone settings, use voice, and
+    read or tap the screen when phone control is on. Quick commands like
+    "open YouTube", "phone info", "battery", "wifi" and "read screen" work
+    without a key.
+  - **Connect to your PC**: paste your PC phone link (tray icon -> **Copy phone
+    link**, like `https://10.0.0.243:8766/?code=AFVV9V`), then tap **Connect**.
+    Connected mode shares one memory, chat history, reminders, personas, voices
+    and colors with the PC program, so Clicker knows you on both devices.
+- If the saved PC link does not answer, the app opens phone-only mode so the
+  phone still works. Tap **PC** to try the computer again or change the link.
 - It adds Android speech input and speech output. Tap **Call Clicker** for a
   free voice call over Wi-Fi: talk back and forth like a phone call, with a
   timer and Hang up. This is an in-app call, not a real phone number. Real
@@ -571,8 +640,11 @@ Set `phone_port` to `0` in the settings file to turn the phone page off. Change
 
 ## Settings file
 
-`%APPDATA%\Clicker\config.json` holds settings. `%APPDATA%\Clicker\memory.json`
-holds facts, reminders, skills and activity. Keep them private.
+`%APPDATA%\Clicker\config.json` holds settings, including `ha_url` and
+`ha_token` for Home Assistant. `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN`
+(or `HASS_URL` and `HASS_TOKEN`) are used when those fields are empty.
+`%APPDATA%\Clicker\memory.json` holds facts, reminders, skills and activity.
+Keep them private.
 
 | Field | Meaning |
 | --- | --- |

@@ -18,8 +18,8 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from . import automation, coding, designkit, export as export_mod, gamekit, localcmd, memory, model3d, screen as screen_mod, share as share_mod, streamer
-from .config import DEFAULT_IMAGE_ENDPOINT
+from . import artkit, automation, coding, designkit, devices, export as export_mod, gamekit, homekit, localcmd, memory, model3d, notebook, screen as screen_mod, share as share_mod, streamer, workflows
+from .config import DEFAULT_IMAGE_ENDPOINT, output_dir
 from .prompt import to_screen
 from .screen import virtual_screen
 
@@ -111,6 +111,7 @@ _BOOL = {"type": "boolean"}
 
 def tool_schemas():
     """OpenAI-style tool list for the model."""
+    style_list = ", ".join(artkit.style_names())
     specs = [
         ("move_mouse", "Move the mouse pointer to a place on the screen. x and y use the 0 to 1000 scale of the screenshot.",
          _obj({"x": _INT, "y": _INT}, ["x", "y"])),
@@ -177,16 +178,26 @@ def tool_schemas():
          _obj({"path": _STR}, ["path"])),
         ("run_command", "Run a PowerShell command on this PC and get its output. Use it for builds, tests and small jobs. It asks the user first when asking is on.",
          _obj({"command": _STR, "cwd": _STR}, ["command"])),
-        ("create_image", "Make a picture from a text prompt and save it as a file. Optional path can be a full file name. width and height are 256 to 1536. style picks an art style: auto, anime, pixel_art, cartoon, 3d_render, watercolor, oil_painting, cyberpunk, fantasy, sketch, logo, voxel, sticker or minimal. Set open_after to true to show the picture right away. This is free and needs no key; there is no fixed daily limit.",
-         _obj({"prompt": _STR, "path": _STR, "width": _INT, "height": _INT, "style": _STR, "open_after": _BOOL}, ["prompt"])),
-        ("make_game_art", "Draw a full set of game art offline with no internet and no limit: background, seamless tile, pixel sprites, coin, gem, star items and app icon. theme is words like space, forest, neon, ocean, candy, lava, ice, gold, robot or desert. style is pixel_art, cartoon, anime, cyberpunk and more. Optional accent color like #22d3ee, sprites 1 to 12, width and height.",
-         _obj({"folder": _STR, "theme": _STR, "style": _STR, "accent": _STR, "sprites": _INT, "width": _INT, "height": _INT}, ["folder"])),
+        ("create_image", "Make a picture from a text prompt and save it as a file. Optional path can be a full file name. width and height are 256 to 1536. style picks an art style: " + style_list + ". Default is auto. Set open_after to true to show the picture right away. This is free and needs no key; there is no fixed daily limit.",
+         _obj({"prompt": _STR, "path": _STR, "width": _INT, "height": _INT, "style": {"type": "string", "enum": artkit.style_names()}, "open_after": _BOOL}, ["prompt"])),
+        ("make_game_art", "Draw a full set of game art offline with no internet and no limit: background, seamless tile, pixel sprites, coin, gem, star items and app icon. theme is words like neon, space, forest, ocean, candy, lava, ice, gold, robot or desert. style sets the background look and defaults to pixel_art; sprites and items are always pixel art. Optional accent color like #22d3ee, sprites 1 to 12, width and height.",
+         _obj({"folder": _STR, "theme": _STR, "style": {"type": "string", "enum": artkit.style_names()}, "accent": _STR, "sprites": _INT, "width": _INT, "height": _INT}, ["folder"])),
         ("web_search", "Search the web for fresh facts, news or pages. Returns titles, links and short text. Use open_webpage to read a result.",
          _obj({"query": _STR}, ["query"])),
         ("open_webpage", "Open a web page and return its readable text and title. Use a full web address.",
          _obj({"url": _STR, "max_chars": _INT}, ["url"])),
         ("get_weather", "Get today's weather for a city: temperature, feels like, humidity, wind, rain chance and high and low. This is free and needs no key.",
          _obj({"city": _STR}, ["city"])),
+        ("daily_briefing", "Make a short Jarvis-style daily briefing: date and time, weather if a city is given, PC status, pending reminders and tasks, smart home status and active workflows. Use when the user says good morning, asks to be briefed or wants a daily check-in. If the user wants weather and no city is known, ask for the city once.",
+         _obj({"city": _STR, "name": _STR}, [])),
+        ("notes", "Save and read the user's notes, information and missed calls. action: 'add' saves a note from text (optional kind: note or info); 'list' shows recent notes (optional query, kind, limit); 'search' finds notes by query; 'missed' lists missed calls with new ones marked (optional unseen true for only new ones); 'seen' marks missed calls as seen (optional ids list); 'delete' removes a note by id. Use this whenever the user says remember this, take a note, note this, log this, save this info, or asks what they missed or about missed calls.",
+         _obj({"action": {"type": "string", "enum": ["add", "list", "search", "missed", "seen", "delete"]}, "text": _STR, "kind": _STR, "query": _STR, "id": _STR, "ids": {"type": "array", "items": _STR}, "unseen": _BOOL, "limit": _INT, "source": _STR}, ["action"])),
+        ("schedule", "Manage the user's meetings, appointments and daily schedule. action: 'add' adds an event with title, start (local time like 2026-12-19 14:30), optional end, location and notes; 'list' lists events (optional day like 2026-12-19 or today, limit); 'today' shows today's meetings and events; 'delete' removes an event by id. Use this for meetings, appointments, classes, calls and plans with a date and time.",
+         _obj({"action": {"type": "string", "enum": ["add", "list", "today", "delete"]}, "title": _STR, "start": _STR, "end": _STR, "location": _STR, "notes": _STR, "day": _STR, "id": _STR, "limit": _INT}, ["action"])),
+        ("device_status", "Check the status of the user's devices. action: 'list' shows phones, tablets and computers that reported to Clicker, with online state, battery, charging and storage; 'pc' shows this computer's time, CPU cores, disk, memory and battery. Use when asked about battery, storage, what devices are connected, or status from the phone, tablet or computer.",
+         _obj({"action": {"type": "string", "enum": ["list", "pc"]}}, ["action"])),
+        ("home_assistant", "Control smart home devices through Home Assistant. Needs a Home Assistant URL and long-lived token saved in Panel > Home > Smart home (or HOME_ASSISTANT_URL and HOME_ASSISTANT_TOKEN). action: 'status' checks the connection; 'list' lists devices (optional domain like light, switch, climate, scene, script and optional query); 'state' shows one entity; 'on', 'off' or 'toggle' changes a light, switch, fan, input_boolean, automation, climate, media_player or cover; 'brightness' sets a light to 0-100 percent; 'temperature' sets a climate target in C; 'scene' or 'script' runs one; 'service' calls a Home Assistant domain and service with optional data. Give entity_id like light.kitchen. Locks are blocked for safety. Never claim a device changed unless the tool result confirms it.",
+         _obj({"action": {"type": "string", "enum": ["status", "list", "state", "on", "off", "toggle", "brightness", "temperature", "scene", "script", "service"]}, "entity_id": _STR, "domain": _STR, "query": _STR, "service": _STR, "brightness": _NUM, "temperature": _NUM, "data": {"type": "object"}, "limit": _INT}, ["action"])),
         ("bluetooth_audio", "List paired Bluetooth devices, connect or disconnect paired Bluetooth headphones/speakers, control the Bluetooth radio, check for Bluetooth problems, or fix pairing and connection issues on this Windows PC. action: 'list' shows paired headphones/speakers and the default speaker/mic; 'connect' or 'disconnect' by name (optional when only one headset is paired); 'diagnose' checks Bluetooth services, radio state, adapter, Windows device errors and paired devices (read-only); 'repair' tries safe fixes: starts Bluetooth services, turns Bluetooth on or restarts the radio, restarts a problem adapter (needs administrator rights) and reconnects the named or only paired headset, then checks the result; 'radio' with state on, off or toggle turns Bluetooth on or off; 'forget' removes the pairing for name so it can be paired cleanly again (only when the user asks to unpair or remove it); 'settings' or 'pair' opens Windows Bluetooth settings with pairing steps. name is the device name or part of it (for example V60044BT or AirPods). Pairing a brand-new device needs the user to click Add device and approve the code or PIN on screen; Clicker cannot enter the PIN or silently pair a new device. Clicker talks and listens through the default Windows speaker and microphone, so pick the headphones as the default audio device to hear Clicker through them. Never claim a device is connected or fixed unless the tool result says so.",
          _obj({"action": {"type": "string", "enum": ["list", "connect", "disconnect", "diagnose", "repair", "radio", "forget", "settings", "pair"]}, "name": _STR, "state": {"type": "string", "enum": ["on", "off", "toggle"]}}, ["action"])),
         ("add_reminder", "Add a reminder for the user. due is local time like 2026-12-19 15:00. repeat is none, daily, weekdays, weekly, hourly, or like 'every 30 minutes'.",
@@ -307,13 +318,9 @@ def create_image(prompt, path=None, width=1024, height=1024, cfg=None, open_afte
     prompt = str(prompt or "").strip()
     if not prompt:
         raise ValueError("The image prompt is empty.")
-    try:
-        from . import artkit
-        style_words = artkit.style_prompt(style)
-        if style_words:
-            prompt = prompt.rstrip(" .,") + ", " + style_words
-    except Exception:
-        pass
+    style_words = artkit.style_prompt(style)
+    if style_words:
+        prompt = prompt.rstrip(" .,") + ", " + style_words
     try:
         width = int(width)
         height = int(height)
@@ -343,7 +350,7 @@ def create_image(prompt, path=None, width=1024, height=1024, cfg=None, open_afte
         if not target.suffix or target.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             target = target.with_suffix(default_ext)
     else:
-        folder = Path.home() / "Pictures" / "Clicker"
+        folder = Path(output_dir("pictures", cfg))
         target = folder / ("clicker_%s%s" % (time.strftime("%Y%m%d_%H%M%S"), default_ext))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
@@ -724,6 +731,136 @@ def _delete_allowed(target):
     return True
 
 
+def _start_menu_roots():
+    roots = []
+    for base in (os.environ.get("ProgramData", ""), os.environ.get("APPDATA", "")):
+        if base:
+            root = os.path.join(base, "Microsoft", "Windows", "Start Menu", "Programs")
+            if os.path.isdir(root):
+                roots.append(root)
+    return roots
+
+
+def find_start_menu_app(name, roots=None):
+    """Find a Windows Start Menu shortcut by full or partial app name."""
+    query = " ".join(str(name or "").split()).lower()
+    if not query:
+        return ""
+    ranked = []
+    for root in (roots if roots is not None else _start_menu_roots()):
+        for current, dirs, files in os.walk(root):
+            for filename in files:
+                stem, ext = os.path.splitext(filename)
+                if ext.lower() not in (".lnk", ".url"):
+                    continue
+                low = stem.lower()
+                path = os.path.join(current, filename)
+                if low == query:
+                    return path
+                if low.startswith(query):
+                    ranked.append((0, len(low), path))
+                elif query in low:
+                    ranked.append((1, len(low), path))
+    if ranked:
+        ranked.sort()
+        return ranked[0][2]
+    return ""
+
+
+def daily_briefing(city="", cfg=None, name=""):
+    """Gather a short Jarvis-style briefing from local data and optional weather."""
+    cfg = cfg or {}
+    now = datetime.now()
+    greeting = "Good morning" if now.hour < 12 else ("Good afternoon" if now.hour < 18 else "Good evening")
+    store = memory.get_store()
+    profile_name = " ".join(str(name or "").split())[:60]
+    profile = {}
+    snap = {}
+    try:
+        profile = store.profile()
+        if not profile_name:
+            profile_name = " ".join(str(profile.get("name") or "").split())[:60]
+        snap = store.snapshot()
+    except Exception:
+        pass
+    lines = ["%s%s. It is %s." % (greeting, (", " + profile_name) if profile_name else "",
+                                  now.strftime("%A %d %B %Y, %H:%M"))]
+    city = str(city or "").strip()
+    if city:
+        try:
+            lines.append("Weather for %s: %s" % (city, " ".join(get_weather(city, cfg=cfg).split())))
+        except Exception as exc:
+            lines.append("Weather: could not get it right now (%s)." % str(exc)[:140])
+    else:
+        lines.append("Weather: not checked (no city given).")
+    try:
+        pc_lines = [line for line in system_info().splitlines()
+                    if line.startswith(("Memory:", "C: drive:", "Battery:"))]
+        if pc_lines:
+            lines.append("PC: " + " | ".join(pc_lines) + ".")
+    except Exception:
+        pass
+    reminders = []
+    for item in snap.get("reminders", []) or []:
+        if isinstance(item, dict) and not item.get("done"):
+            reminders.append(item)
+    reminders.sort(key=lambda item: str(item.get("due") or ""))
+    if reminders:
+        parts = []
+        for item in reminders[:5]:
+            due = str(item.get("due") or "").replace("T", " ")[:16]
+            parts.append("%s (%s)" % (item.get("text") or "Task", due or "no time"))
+        more = "" if len(reminders) <= 5 else " and %d more" % (len(reminders) - 5)
+        lines.append("Reminders and tasks (%d pending): %s%s." % (len(reminders), "; ".join(parts), more))
+    else:
+        lines.append("Reminders and tasks: none pending.")
+    plans = " ".join(str(profile.get("plans") or "").split())[:220]
+    if plans:
+        lines.append("Your plans: " + plans + ("." if not plans.endswith(".") else ""))
+    try:
+        events = notebook.today_events()
+        if events:
+            lines.append("Today's meetings and schedule: " + "; ".join(
+                notebook.event_line(item).split("  ", 2)[-1].strip() for item in events[:8]) + ".")
+        else:
+            lines.append("Today's meetings and schedule: none added yet.")
+    except Exception:
+        pass
+    try:
+        unseen = notebook.missed_calls(unseen_only=True, limit=10)
+        if unseen:
+            lines.append("You missed %d call%s: %s. Ask if you want them marked as seen." % (
+                len(unseen), "" if len(unseen) == 1 else "s",
+                "; ".join(item.get("text", "Missed call") + " (" + str(item.get("when", "")) + ")" for item in unseen)))
+        else:
+            lines.append("Missed calls: none new.")
+        recent_notes = notebook.list_notes(limit=5)
+        if recent_notes:
+            lines.append("Recent notes: " + "; ".join(
+                "%s (%s)" % (item.get("text", "")[:120], str(item.get("when", ""))[:16]) for item in recent_notes) + ".")
+    except Exception:
+        pass
+    try:
+        lines.append("Devices: " + " ".join(devices.devices_summary().split()))
+    except Exception:
+        pass
+    try:
+        items = workflows.list_workflows()
+        if items:
+            active = sum(1 for item in items if str(item.get("status") or "").lower() == "active")
+            lines.append("Workflows: %d total, %d active." % (len(items), active))
+    except Exception:
+        pass
+    if homekit.configured(cfg):
+        try:
+            lines.append("Smart home: " + homekit.status(cfg))
+        except homekit.HomeError as exc:
+            lines.append("Smart home: " + str(exc))
+    else:
+        lines.append("Smart home: not set up. Add it in Panel > Home > Smart home.")
+    return "\n".join(lines)
+
+
 def execute_tool(name, args, cfg, hooks=None):
     """Run one tool and return a text result for the model."""
     args = args if isinstance(args, dict) else {}
@@ -786,11 +923,25 @@ def execute_tool(name, args, cfg, hooks=None):
             label = str(args.get("name", "")).strip()
             if not label:
                 return "No app name was given."
-            target = APP_ALIASES.get(label.lower(), label)
+            target = APP_ALIASES.get(label.lower(), "")
+            if target:
+                try:
+                    os.startfile(target)
+                except Exception:
+                    subprocess.Popen(["cmd", "/c", "start", "", target], creationflags=CREATE_NO_WINDOW)
+                return "Asked Windows to open %s." % label
+            shortcut = find_start_menu_app(label)
+            if shortcut:
+                try:
+                    os.startfile(shortcut)
+                    shown = os.path.splitext(os.path.basename(shortcut))[0]
+                    return "Opened %s from the Start Menu (%s)." % (label, shown)
+                except Exception:
+                    pass
             try:
-                os.startfile(target)
+                os.startfile(label)
             except Exception:
-                subprocess.Popen(["cmd", "/c", "start", "", target], creationflags=CREATE_NO_WINDOW)
+                subprocess.Popen(["cmd", "/c", "start", "", label], creationflags=CREATE_NO_WINDOW)
             return "Asked Windows to open %s." % label
         if name == "open_url":
             url = str(args.get("url", "")).strip()
@@ -821,7 +972,7 @@ def execute_tool(name, args, cfg, hooks=None):
                 if target.suffix.lower() != ".png":
                     target = target.with_suffix(".png")
             else:
-                folder = Path.home() / "Pictures" / "Clicker"
+                folder = Path(output_dir("screenshots", cfg))
                 target = folder / ("screenshot_%s.png" % time.strftime("%Y%m%d_%H%M%S"))
             saved, width, height = screen_mod.save_screenshot(str(target))
             return "Saved a screenshot to %s (%d x %d)." % (saved, width, height)
@@ -937,7 +1088,7 @@ def execute_tool(name, args, cfg, hooks=None):
             folder = _resolve(args.get("folder")) if args.get("folder") else None
             info = projectkit.create_project(
                 args.get("idea", "") or args.get("title", ""), folder,
-                args.get("title", ""), args.get("kind", "auto"))
+                args.get("title", ""), args.get("kind", "auto"), root=output_dir("projects", cfg))
             return projectkit.format_project(info)
         if name == "make_folder":
             target = _resolve(args.get("path"))
@@ -1007,10 +1158,9 @@ def execute_tool(name, args, cfg, hooks=None):
                 open_after=bool(args.get("open_after", False)), style=args.get("style"),
             )
         if name == "make_game_art":
-            from . import artkit
-            folder = args.get("folder")
+            folder = str(args.get("folder") or "").strip()
             if not folder:
-                folder = str(Path.home() / "Documents" / "ClickerGames" / "game_art")
+                folder = str(Path(output_dir("games", cfg)) / "game_art")
             return artkit.make_game_art(
                 _resolve(folder), args.get("theme", ""), args.get("style", "pixel_art"),
                 args.get("accent", ""), args.get("sprites", 4), args.get("width", 1280), args.get("height", 720),
@@ -1021,6 +1171,19 @@ def execute_tool(name, args, cfg, hooks=None):
             return open_webpage(args.get("url", ""), args.get("max_chars", 6000))
         if name == "get_weather":
             return get_weather(args.get("city", ""), cfg=cfg)
+        if name == "daily_briefing":
+            return daily_briefing(args.get("city", ""), cfg, name=args.get("name", ""))
+        if name == "notes":
+            return notebook.execute_notes(args)
+        if name == "schedule":
+            return notebook.execute_schedule(args)
+        if name == "device_status":
+            return devices.execute_device_status(args)
+        if name == "home_assistant":
+            try:
+                return homekit.execute_tool(args.get("action", "list"), args, cfg)
+            except homekit.HomeError as exc:
+                return str(exc)
         if name == "bluetooth_audio":
             from . import bt_audio
             action = str(args.get("action", "list")).strip().lower()
@@ -1127,10 +1290,11 @@ def execute_tool(name, args, cfg, hooks=None):
             kind = str(args.get("kind") or "platformer")
             folder = args.get("folder")
             if not folder:
-                folder = str(Path.home() / "Documents" / "ClickerGames" / (kind + "_game"))
+                folder = str(Path(output_dir("games", cfg)) / (kind + "_game"))
             return gamekit.create_game(kind, folder, args.get("title"), args.get("accent", "#3b82f6"))
         if name == "make_game_from_idea":
-            return gamekit.create_game_from_idea(args.get("idea", ""), args.get("folder"), args.get("title"),
+            folder = args.get("folder") or str(Path(output_dir("games", cfg)) / ("idea_" + time.strftime("%Y%m%d_%H%M%S")))
+            return gamekit.create_game_from_idea(args.get("idea", ""), folder, args.get("title"),
                                                  args.get("accent", "#3b82f6"))
         if name == "add_game_level":
             return gamekit.add_level(_resolve(args.get("folder")), args.get("kind"), args.get("idea", ""), args.get("name"))
@@ -1154,7 +1318,7 @@ def execute_tool(name, args, cfg, hooks=None):
             kind = str(args.get("kind") or "poster")
             folder = args.get("folder")
             if not folder:
-                folder = str(Path.home() / "Documents" / "ClickerDesigns" / (kind + "_design"))
+                folder = str(Path(output_dir("designs", cfg)) / (kind + "_design"))
             return designkit.create_design(kind, folder, args.get("title"), args.get("subtitle"),
                                            args.get("accent", "#3b82f6"), args.get("text", ""),
                                            open_after=bool(args.get("open_after", True)))
@@ -1210,7 +1374,6 @@ def execute_tool(name, args, cfg, hooks=None):
                                                      "subject", "body", "cc") if key in args}
             return accounts_mod.gmail_tool(args.get("action", "inbox"), **fields)
         if name == "edit_image":
-            from . import artkit
             return artkit.edit_image(args.get("image_path", ""), args.get("output_path"), args.get("action", "resize"),
                                      args.get("width"), args.get("height"), args.get("x", 0), args.get("y", 0),
                                      args.get("crop_w"), args.get("crop_h"), args.get("angle", 0),
@@ -1394,7 +1557,7 @@ def execute_tool(name, args, cfg, hooks=None):
                 confirm=ask_github, title=args.get("title", ""),
             )
         if name == "get_repo":
-            return coding.get_repo(args.get("url", ""), args.get("folder"), args.get("branch"))
+            return coding.get_repo(args.get("url", ""), args.get("folder"), args.get("branch"), root=output_dir("projects", cfg))
         if name == "export_game":
             return export_mod.export_game(_resolve(args.get("folder")), args.get("target", "web"), args.get("accent", "#3b82f6"))
         if name == "zip_folder":
@@ -1413,7 +1576,7 @@ def execute_tool(name, args, cfg, hooks=None):
             info = share_mod.share_folder(folder, port=port, lan=lan)
             qr_path = ""
             try:
-                qr_folder = Path.home() / "Pictures" / "Clicker"
+                qr_folder = Path(output_dir("pictures", cfg))
                 qr_folder.mkdir(parents=True, exist_ok=True)
                 qr_path = share_mod.make_qr(info["url"], str(qr_folder / ("share_qr_%d.png" % info["port"])))
             except Exception:

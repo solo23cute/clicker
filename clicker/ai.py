@@ -5,6 +5,7 @@ import json
 import urllib.error
 import urllib.request
 
+from .config import PROVIDERS
 from .personas import persona_prompt
 from .prompt import SYSTEM_PROMPT
 
@@ -13,7 +14,7 @@ class AIError(Exception):
     """An error the user can read."""
 
 
-def _friendly_error(code, body):
+def _friendly_error(code, body, url=""):
     snippet = " ".join((body or "").split())[:220]
     if code in (401, 403):
         return (
@@ -27,9 +28,25 @@ def _friendly_error(code, body):
             "for unlimited free chats and PC tools with no key. Voice input needs Gemini."
         )
     if code == 429:
+        lower_url = str(url or "").lower()
+        if "freebuff" in lower_url:
+            return (
+                "Freebuff AI is rate-limited right now (error 429). "
+                "Wait a moment, try another Freebuff model in Settings, or pick another provider."
+            )
+        if "pollinations" in lower_url:
+            return (
+                "The free online service is busy or rate-limited right now (error 429). "
+                "Wait a few minutes, or pick Ollama on this PC in Settings for free offline use with no limit."
+            )
+        if "api.openai.com" in lower_url:
+            return (
+                "OpenAI says the rate limit or quota is reached (error 429). "
+                "Wait a moment, check your OpenAI API billing and limits, or pick another provider in Settings."
+            )
         return (
-            "The free online service is busy or rate-limited right now (error 429). "
-            "Wait a few minutes, or pick Ollama on this PC in Settings for free offline use with no limit."
+            "The AI service is busy or rate-limited right now (error 429). "
+            "Wait a moment, or pick another provider in Settings."
         )
     return "The AI service returned error %d: %s" % (code, snippet)
 
@@ -47,7 +64,7 @@ def _post(url, payload, headers, timeout=120):
             body = exc.read().decode("utf-8", "replace")
         except Exception:
             body = ""
-        raise AIError(_friendly_error(exc.code, body))
+        raise AIError(_friendly_error(exc.code, body, url))
     except urllib.error.URLError as exc:
         raise AIError("Cannot reach the AI service. Check your internet connection. (%s)" % exc.reason)
     except TimeoutError:
@@ -102,18 +119,20 @@ def _extract_text(message):
 
 def chat(messages, cfg, tools=None, timeout=120):
     """Send messages to the model and return its raw message dict."""
+    provider = str(cfg.get("provider") or "").lower()
     model = (cfg.get("model") or "").strip()
     if not model:
         raise AIError("No model is set. Open Settings and add one.")
     url = chat_url(cfg.get("base_url"))
-    free_online = (str(cfg.get("provider") or "").lower() == "free"
+    free_online = (provider == "free"
                    or "pollinations" in str(cfg.get("base_url") or "").lower())
+    plain_chat = free_online or bool(PROVIDERS.get(provider, {}).get("plain_chat"))
     headers = {}
     key = (cfg.get("api_key") or "").strip()
     if key:
         headers["Authorization"] = "Bearer " + key
     clean_messages = messages
-    if free_online:
+    if plain_chat:
         # Pollinations free chat is text-only and has a 16,000 character prompt limit.
         clean_messages = []
         for item in messages:
@@ -124,8 +143,8 @@ def chat(messages, cfg, tools=None, timeout=120):
                 content = " ".join(words).strip() or "Help me with the task in my message."
             text_value = str(content or "")
             if role == "system":
-                # The free service can reject the long PC-control prompt as a bad model request.
-                # Free chat has no PC tools, so a short friendly system message is enough.
+                # Plain-chat services reject long PC-control prompts and cannot call tools.
+                # A short friendly system message is enough for chat.
                 text_value = ("You are Clicker, a friendly, honest AI assistant. "
                               "Answer in simple, clear language and keep answers short unless asked for detail.")
             else:
@@ -137,13 +156,13 @@ def chat(messages, cfg, tools=None, timeout=120):
     payload = {"model": model, "messages": clean_messages}
     max_tokens = int(cfg.get("max_tokens") or 1200)
     payload["max_tokens"] = max_tokens
-    if tools and not free_online:
+    if tools and not plain_chat:
         payload["tools"] = tools
     try:
         data = _post(url, payload, headers, timeout=timeout)
     except AIError as exc:
         text = str(exc).lower()
-        if free_online and "error 400" in text and "max_tokens" in text:
+        if "error 400" in text and "max_tokens" in text:
             payload.pop("max_tokens", None)
             payload["max_completion_tokens"] = max_tokens
             data = _post(url, payload, headers, timeout=timeout)
@@ -151,12 +170,12 @@ def chat(messages, cfg, tools=None, timeout=120):
             # The free service sometimes renames its one anonymous model; try the other name once.
             payload["model"] = "openai" if payload.get("model") != "openai" else "openai-fast"
             data = _post(url, payload, headers, timeout=timeout)
-        elif free_online and "error 400" in text:
-            # Last try for the free online service: answer as plain chat without tools or pictures.
+        elif plain_chat and "error 400" in text:
+            # Last try for plain chat: drop tools and token limits.
             payload.pop("tools", None)
             payload.pop("max_tokens", None)
             data = _post(url, payload, headers, timeout=timeout)
-        elif free_online and ("error 413" in text or "payload_too_large" in text):
+        elif plain_chat and ("error 413" in text or "payload_too_large" in text):
             # Retry with a short system prompt and only the latest messages.
             short = []
             for item in clean_messages:
@@ -171,7 +190,7 @@ def chat(messages, cfg, tools=None, timeout=120):
         elif tools and "error 400" in text and ("tool" in text or "function" in text):
             raise AIError(
                 "This model or provider does not accept tools. "
-                "Pick Clicker Free for plain chat, Ollama on this PC for free tools, or Google Gemini in Settings."
+                "Pick Clicker Free or Freebuff AI for plain chat, Ollama on this PC for free tools, or Google Gemini in Settings."
             )
         else:
             raise

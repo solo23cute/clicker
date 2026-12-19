@@ -5,6 +5,8 @@ import os
 import re
 from pathlib import Path
 
+from .config import output_dir
+
 KINDS = {
     "ai": "AI app",
     "python": "Python project",
@@ -402,7 +404,7 @@ def create_project(idea, folder=None, title="", kind="auto", root=None):
         if target.exists() and any(target.iterdir()):
             raise ValueError("That folder already has files. Give a new folder name: %s" % target)
     else:
-        base = Path(os.path.expandvars(os.path.expanduser(str(root or (Path.home() / "Documents" / "ClickerProjects"))))).resolve()
+        base = Path(os.path.expandvars(os.path.expanduser(str(root or output_dir("projects"))))).resolve()
         target = base / slug
         n = 2
         while target.exists() and any(target.iterdir()):

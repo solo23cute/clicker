@@ -4,7 +4,8 @@ import os
 import tkinter as tk
 from tkinter import messagebox
 
-from . import memory, streamer, workflows
+from . import homekit, memory, streamer, workflows
+from .config import output_dir
 
 BG = "#04121f"
 PANEL = "#0b1f33"
@@ -76,6 +77,12 @@ class PanelWindow:
 
         # Home page
         self.home_page = tk.Frame(self.content, bg=BG)
+        home_bar = tk.Frame(self.home_page, bg=BG)
+        home_bar.pack(fill="x", pady=(0, 8))
+        self._btn(home_bar, "Brief me", self.brief_me).pack(side="left", padx=(0, 4))
+        self._btn(home_bar, "Smart home", self.smart_home_settings).pack(side="left", padx=4)
+        self._btn(home_bar, "Notes & meetings", self.notes_click).pack(side="left", padx=4)
+        self._btn(home_bar, "What can you do?", self.what_can_you_do).pack(side="left", padx=4)
         self.home_text = tk.Text(self.home_page, bg=PANEL, fg=TEXT, relief="flat", wrap="word",
                                  font=("Segoe UI", -11), highlightthickness=0, padx=10, pady=8)
         self.home_text.pack(fill="both", expand=True)
@@ -229,7 +236,7 @@ class PanelWindow:
         return page
 
     def _games_dir(self):
-        return os.path.join(os.path.expanduser("~"), "Documents", "ClickerGames")
+        return output_dir("games", getattr(self.app, "cfg", {}))
 
     def _latest_folder(self, base):
         try:
@@ -243,7 +250,7 @@ class PanelWindow:
         folder = self.improve_folder.get().strip()
         if not folder:
             folder = self._latest_folder(self._games_dir()) or self._latest_folder(
-                os.path.join(os.path.expanduser("~"), "Documents", "ClickerDesigns"))
+                output_dir("designs", getattr(self.app, "cfg", {})))
         if not folder:
             self.app.submit_from_panel("Nothing to improve yet. Make a game or art in the Create tab first, then click Improve it.")
             return
@@ -260,7 +267,7 @@ class PanelWindow:
         title = self.game_title.get().strip() or "My Game"
         idea = self.game_idea.get().strip()
         accent = self.game_accent.get().split()[-1]
-        folder = os.path.join(os.path.expanduser("~"), "Documents", "ClickerGames", self._safe_name(title, "MyGame"))
+        folder = os.path.join(self._games_dir(), self._safe_name(title, "MyGame"))
         prompt = (
             'Make a complete, beautiful %s game called "%s" in %s with accent color %s. Use make_game with kind %s, title "%s" and accent %s. '
             'Then make a logo image for the game with create_image and put it inside the game folder, improve or add levels in levels.js so it is fun and looks polished, '
@@ -277,7 +284,7 @@ class PanelWindow:
         title = self.art_title.get().strip() or "My Design"
         subtitle = self.art_sub.get().strip() or "Made with Clicker"
         accent = self.art_accent.get().split()[-1]
-        folder = os.path.join(os.path.expanduser("~"), "Documents", "ClickerDesigns", self._safe_name(title, "MyDesign"))
+        folder = os.path.join(output_dir("designs", getattr(self.app, "cfg", {})), self._safe_name(title, "MyDesign"))
         prompt = (
             'Make a beautiful %s design called "%s" with subtitle "%s" and accent color %s in %s. '
             'Use make_design with kind %s, title "%s", subtitle "%s", accent %s. Add art with create_image if it makes it look better, '
@@ -390,6 +397,64 @@ class PanelWindow:
         self.stream_text.delete("1.0", "end")
         self.stream_text.insert("1.0", stream_text)
         self.stream_text.config(state="disabled")
+
+    def brief_me(self):
+        self.app.submit_from_panel(
+            "Give me my daily briefing. Use daily_briefing. If you need my city for weather, ask me once, then remember it.")
+
+    def notes_click(self):
+        self.app.submit_from_panel(
+            "Show me my notes, meetings and today's schedule. Use schedule action today and notes action missed and list. Give me a short update and tell me what I may have missed.")
+
+    def what_can_you_do(self):
+        self.app.submit_from_panel(
+            "In simple words, list the main things you can do for me on my PC, phone and smart home. Keep it short and friendly.")
+
+    def smart_home_settings(self):
+        top = tk.Toplevel(self.win)
+        top.title("Smart home - Home Assistant")
+        top.configure(bg=BG)
+        top.geometry("500x330")
+        tk.Label(top, text="Smart home (Home Assistant)", bg=BG, fg=ACCENT,
+                 font=("Segoe UI", -15, "bold")).pack(anchor="w", padx=14, pady=(12, 4))
+        state = "Connected." if homekit.configured(getattr(self.app, "cfg", {})) else "Not set up yet."
+        tk.Label(top, text="Status: " + state, bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        tk.Label(top, text="Home Assistant URL (for example http://homeassistant.local:8123)", bg=BG, fg="#9fd8ea",
+                 font=("Segoe UI", -10)).pack(anchor="w", padx=14, pady=(10, 0))
+        url_var = tk.StringVar(value=str((getattr(self.app, "cfg", {}) or {}).get("ha_url", "")))
+        tk.Entry(top, textvariable=url_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="Long-lived access token (Home Assistant profile > Security > Long-lived access tokens)", bg=BG,
+                 fg="#9fd8ea", font=("Segoe UI", -10), wraplength=470, justify="left").pack(anchor="w", padx=14)
+        token_var = tk.StringVar(value=str((getattr(self.app, "cfg", {}) or {}).get("ha_token", "")))
+        tk.Entry(top, textvariable=token_var, show="*", bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="Clicker talks to Home Assistant on your local network or secure remote URL. The token is saved only in Clicker settings.",
+                 bg=BG, fg="#7dd3fc", font=("Segoe UI", -9), wraplength=470, justify="left").pack(anchor="w", padx=14, pady=(0, 10))
+        row = tk.Frame(top, bg=BG)
+        row.pack(fill="x", padx=14, pady=(0, 10))
+
+        def save_home():
+            url = url_var.get().strip().rstrip("/")
+            token = token_var.get().strip()
+            if url and not (url.startswith("http://") or url.startswith("https://")):
+                messagebox.showerror("Clicker smart home", "The URL must start with http:// or https://.", parent=top)
+                return
+            if bool(url) != bool(token):
+                messagebox.showerror("Clicker smart home", "Give both the URL and the token, or leave both empty to turn smart home off.", parent=top)
+                return
+            cfg = dict(getattr(self.app, "cfg", {}) or {})
+            cfg["ha_url"] = url
+            cfg["ha_token"] = token
+            problem = self.app.apply_config(cfg)
+            if problem:
+                messagebox.showerror("Clicker smart home", problem, parent=top)
+                return
+            messagebox.showinfo("Clicker smart home", "Smart home settings saved. Ask Clicker: turn on the kitchen light.",
+                                parent=getattr(self.app, "root", None))
+
+        self._btn(row, "Save", save_home).pack(side="right", padx=2)
+        self._btn(row, "Cancel", top.destroy).pack(side="right", padx=2)
 
     def run_reminder(self):
         selection = self.rem_list.curselection()

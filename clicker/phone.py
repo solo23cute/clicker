@@ -40,20 +40,23 @@ self.addEventListener('fetch', (e) => {
 
 ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">\n'
-    '<defs><radialGradient id="g" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#22d3ee" stop-opacity="0.55"/>'
-    '<stop offset="1" stop-color="#0e7490" stop-opacity="0"/></radialGradient></defs>\n'
-    '<rect width="128" height="128" rx="30" fill="#04121f"/>\n'
-    '<circle cx="64" cy="64" r="56" fill="url(#g)"/>\n'
-    '<circle cx="64" cy="64" r="52" fill="none" stroke="#22d3ee" stroke-width="2"/>\n'
-    '<circle cx="64" cy="64" r="43" fill="none" stroke="#a5f3fc" stroke-width="6" stroke-dasharray="15 7" stroke-dashoffset="4"/>\n'
-    '<circle cx="64" cy="64" r="31" fill="none" stroke="#a5f3fc" stroke-width="3"/>\n'
-    '<circle cx="64" cy="64" r="20" fill="#0e7490"/>\n'
-    '<circle cx="64" cy="64" r="18" fill="#22d3ee"/>\n'
-    '<circle cx="64" cy="64" r="12" fill="#a5f3fc"/>\n'
-    '<circle cx="64" cy="64" r="7" fill="#ffffff"/>\n'
-    '<path d="M54 62 L58 80 L68 62" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>\n'
+    '<defs><radialGradient id="r" cx="50%" cy="50%" r="58%"><stop offset="0" stop-color="#ef4444" stop-opacity="0.7"/>'
+    '<stop offset="0.62" stop-color="#38bdf8" stop-opacity="0.35"/>'
+    '<stop offset="1" stop-color="#1d4ed8" stop-opacity="0"/></radialGradient>'
+    '<linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#071226"/>'
+    '<stop offset="1" stop-color="#1c0714"/></linearGradient></defs>\n'
+    '<rect width="128" height="128" rx="30" fill="url(#b)"/>\n'
+    '<circle cx="64" cy="64" r="58" fill="url(#r)"/>\n'
+    '<circle cx="64" cy="64" r="52" fill="none" stroke="#ef4444" stroke-width="2"/>\n'
+    '<circle cx="64" cy="64" r="43" fill="none" stroke="#ef4444" stroke-width="6" stroke-dasharray="15 7" stroke-dashoffset="4"/>\n'
+    '<circle cx="64" cy="64" r="43" fill="none" stroke="#38bdf8" stroke-width="6" stroke-dasharray="15 7" stroke-dashoffset="18"/>\n'
+    '<circle cx="64" cy="64" r="31" fill="none" stroke="#bae6fd" stroke-width="3"/>\n'
+    '<circle cx="64" cy="64" r="20" fill="#1d4ed8" stroke="#ef4444" stroke-width="2"/>\n'
+    '<circle cx="64" cy="64" r="17" fill="#38bdf8"/>\n'
+    '<circle cx="64" cy="64" r="11" fill="#bae6fd"/>\n'
+    '<circle cx="64" cy="64" r="6" fill="#ffffff"/>\n'
     '<path d="M49 60 L36 12 L42 12 L46 28 L50 22 L56 25 L52 36 L62 36 Z" '
-    'transform="translate(0 0) scale(0.62) " fill="#f0fdff" stroke="#02101e" stroke-width="5" stroke-linejoin="round"/>\n'
+    'transform="translate(0 0) scale(0.62) " fill="#f8fafc" stroke="#04121f" stroke-width="5" stroke-linejoin="round"/>\n'
     '</svg>\n'
 )
 
@@ -109,20 +112,21 @@ def qr_png(data, box_size=5, border=2):
         return b""
 
 
+def _saved_cfg():
+    try:
+        return config_mod.load_config()
+    except Exception:
+        return {}
+
+
 def games_root():
-    """Folder with the games Clicker builds (Documents/ClickerGames on Windows)."""
-    override = (os.environ.get("CLICKER_GAMES_DIR") or "").strip()
-    if override:
-        return override
-    return os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Documents", "ClickerGames")
+    """Folder with the games Clicker builds (Documents/ClickerGames or the saved Clicker folder)."""
+    return config_mod.output_dir("games", _saved_cfg())
 
 
 def projects_root():
-    """Folder where Clicker keeps built projects (Documents/ClickerProjects on Windows)."""
-    override = (os.environ.get("CLICKER_PROJECTS_DIR") or "").strip()
-    if override:
-        return override
-    return os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Documents", "ClickerProjects")
+    """Folder where Clicker keeps built projects (Documents/ClickerProjects or the saved Clicker folder)."""
+    return config_mod.output_dir("projects", _saved_cfg())
 
 
 def list_web_projects():
@@ -717,7 +721,7 @@ def ensure_cert(ip, folder=None):
 
 
 def icon_png(size=192):
-    """Draw the Clicker app icon: a Jarvis-style arc reactor with a mouse cursor clicking its core."""
+    """Draw the Clicker app icon: a red and blue Jarvis-style arc reactor with a mouse cursor."""
     import math
 
     size = int(size)
@@ -733,42 +737,50 @@ def icon_png(size=192):
     gd = ImageDraw.Draw(grad)
     for y in range(S):
         t = y / float(max(1, S - 1))
-        gd.line([(0, y), (S, y)], fill=(int(3 + 2 * t), int(12 + 26 * t), int(28 + 34 * t), 255))
+        gd.line([(0, y), (S, y)], fill=(int(7 + 22 * t), int(10 + 5 * t), int(30 - 8 * t), 255))
     round_mask = Image.new("L", (S, S), 0)
     ImageDraw.Draw(round_mask).rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * 0.23), fill=255)
     img.paste(grad, (0, 0), round_mask)
     cx = cy = S * 0.5
     glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow)
-    for r, a in ((0.43, 55), (0.34, 85), (0.25, 120), (0.16, 170)):
+    for r, a in ((0.43, 70), (0.34, 105), (0.25, 130), (0.16, 175)):
         rr = r * S
-        gd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(34, 211, 238, a))
+        color = (239, 68, 68, a) if r >= 0.34 else (56, 189, 248, a)
+        gd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=color)
     glow = glow.filter(ImageFilter.GaussianBlur(S * 0.055))
     img.paste(glow, (0, 0), ImageChops.multiply(glow.split()[3], round_mask))
     d = ImageDraw.Draw(img)
-    cyan = (34, 211, 238, 255)
-    bright = (165, 243, 252, 255)
-    deep = (14, 116, 144, 255)
+    red = (239, 68, 68, 255)
+    red_bright = (254, 202, 202, 255)
+    blue = (56, 189, 248, 255)
+    blue_bright = (186, 230, 253, 255)
+    deep = (29, 78, 216, 255)
     white = (255, 255, 255, 255)
 
     def ring(r, color, width):
         rr = r * S
         d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=color, width=max(1, int(width * S)))
 
-    ring(0.405, (34, 211, 238, 210), 0.016)
+    ring(0.405, (239, 68, 68, 235), 0.016)
     rr = 0.335 * S
     w = max(2, int(0.050 * S))
     for i in range(12):
         start = i * 30 - 84
+        if i % 2 == 0:
+            arc_color = red_bright if i < 6 else red
+        else:
+            arc_color = blue_bright if i < 6 else blue
         d.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=start, end=start + 20,
-              fill=(bright if i % 2 == 0 else cyan), width=w)
-    ring(0.245, bright, 0.020)
+              fill=arc_color, width=w)
+    ring(0.245, blue_bright, 0.020)
+    ring(0.158, (239, 68, 68, 210), 0.012)
     w_sp = max(2, int(0.022 * S))
     for i in range(8):
         ang = math.radians(i * 45 + 22.5)
         d.line([(cx + math.cos(ang) * 0.180 * S, cy + math.sin(ang) * 0.180 * S),
-                (cx + math.cos(ang) * 0.245 * S, cy + math.sin(ang) * 0.245 * S)], fill=cyan, width=w_sp)
-    for r, col in ((0.155, deep), (0.150, cyan), (0.105, bright), (0.060, white)):
+                (cx + math.cos(ang) * 0.245 * S, cy + math.sin(ang) * 0.245 * S)], fill=blue, width=w_sp)
+    for r, col in ((0.155, deep), (0.150, blue), (0.105, blue_bright), (0.060, white)):
         rr = r * S
         d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=col)
     tx, ty = cx - 0.012 * S, cy - 0.018 * S
@@ -825,30 +837,55 @@ def synth_voice(text, voice_key, cfg):
     return voice_mod.synthesize_edge_mp3(text, edge_id, rate, pitch, timeout=25)
 
 
+def _hex_triplet(value):
+    raw = str(value or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) != 6:
+        return None
+    try:
+        return tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return None
+
+
+def colorize_page(page, accent):
+    """Recolor any Clicker web page to match the chosen Clicker accent color."""
+    if not accent or not page:
+        return page
+    core = accent.get("core", "#22d3ee")
+    bright = accent.get("bright", "#a5f3fc")
+    ring = accent.get("ring", "#0e7490")
+    dark = accent.get("dark", "#04121f")
+    panel = accent.get("panel", "#0b1f33")
+    edge = accent.get("edge", "#0b3a4f")
+    core_rgb = _hex_triplet(core) or (34, 211, 238)
+    panel_rgb = _hex_triplet(panel) or (11, 31, 51)
+    dark_rgb = _hex_triplet(dark) or (3, 10, 20)
+    replacements = (
+        ("rgba(34,211,238,", "rgba(%d,%d,%d," % core_rgb),
+        ("rgba(11,31,51,", "rgba(%d,%d,%d," % panel_rgb),
+        ("rgba(8,27,46,", "rgba(%d,%d,%d," % panel_rgb),
+        ("rgba(3,10,20,", "rgba(%d,%d,%d," % dark_rgb),
+        ("rgba(2,10,20,", "rgba(%d,%d,%d," % dark_rgb),
+        ("#22d3ee", core), ("#a5f3fc", bright), ("#7dd3fc", bright), ("#9fd8ea", bright),
+        ("#0e7490", ring), ("#0891b2", ring), ("#04121f", dark), ("#030a14", dark),
+        ("#081b2e", panel), ("#0b1f33", panel), ("#0b1020", dark),
+        ("#0e4a63", ring), ("#0b3a4f", edge), ("#164e63", edge),
+    )
+    for old, new in replacements:
+        page = page.replace(old, new)
+    return page
+
+
 def themed_page(secure_url, accent=None, cfg=None):
     """Phone page with the user's color applied, plus all color swatches."""
-    page = PHONE_PAGE
-    if accent:
-        core = accent.get("core", "#22d3ee")
-        try:
-            rgb = tuple(int(core.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
-            page = page.replace("rgba(34,211,238,", "rgba(%d,%d,%d," % rgb)
-        except (ValueError, IndexError):
-            pass
-        page = (page
-                .replace("#22d3ee", accent.get("core", "#22d3ee"))
-                .replace("#a5f3fc", accent.get("bright", "#a5f3fc"))
-                .replace("#0e7490", accent.get("ring", "#0e7490"))
-                .replace("#04121f", accent.get("dark", "#04121f"))
-                .replace("#030a14", accent.get("dark", "#030a14"))
-                .replace("#081b2e", accent.get("panel", "#081b2e"))
-                .replace("#0b1f33", accent.get("panel", "#0b1f33"))
-                .replace("#0b1020", accent.get("dark", "#0b1020"))
-                .replace("#0e4a63", accent.get("ring", "#0e4a63"))
-                .replace("#0b3a4f", accent.get("edge", "#0b3a4f")))
     from . import personas as personas_mod
     from . import theme as theme_mod
     cfg = cfg or {}
+    if accent is None:
+        accent = theme_mod.palette(cfg)
+    page = colorize_page(PHONE_PAGE, accent)
     swatches = []
     for key, info in theme_mod.PALETTES.items():
         swatches.append('<button type="button" class="swatch" data-accent="%s" title="%s" style="background:%s;color:%s">%s</button>'
@@ -922,6 +959,12 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 #jarvisBtn{display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f;border:1px solid #a5f3fc;border-radius:999px;padding:9px 20px 9px 10px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 0 16px rgba(34,211,238,.45)}
 #jarvisBtn small{font-size:11px;font-weight:600;opacity:.8;margin-left:2px}
 .jorb{width:30px;height:30px;border-radius:50%;background:radial-gradient(circle,#fff 0,#a5f3fc 35%,#22d3ee 70%,#0e7490 100%);box-shadow:0 0 10px #22d3ee;display:inline-block;flex:0 0 auto}
+.jorb.av-hexagon{clip-path:polygon(25% 4%,75% 4%,100% 50%,75% 96%,25% 96%,0 50%)}
+.jorb.av-diamond{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.jorb.av-star{clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)}
+.jorb.av-shield{clip-path:polygon(50% 0,94% 14%,90% 62%,50% 100%,10% 62%,6% 14%)}
+.jorb.av-robot{border-radius:7px;clip-path:polygon(12% 0,88% 0,100% 12%,100% 88%,88% 100%,12% 100%,0 88%,0 12%)}
+.panel input{width:100%;box-sizing:border-box;background:#0b1f33;border:1px solid rgba(34,211,238,.4);color:#e6fbff;border-radius:12px;padding:10px 12px;font-size:14px;margin:4px 0}
 .panel{position:fixed;inset:0;z-index:70;background:rgba(2,10,20,.97);padding:18px;overflow:auto;color:#e6fbff}
 .panel[hidden]{display:none}
 .panel h2{color:#22d3ee;margin:4px 0 8px}.panel h3{color:#a5f3fc;margin:16px 0 6px;font-size:16px}
@@ -945,8 +988,9 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <div class="jarvisbar"><button id="jarvisBtn" type="button"><span class="jorb"></span>Jarvis <small>tap and talk</small></button></div>
 <div id="wave" class="wave" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <div id="log"></div>
-<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><button id="anywhereBtn" type="button" class="miniBtn">Anywhere</button><button id="modeBtn" type="button" class="miniBtn">Mode</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
+<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="notesBtn" type="button" class="miniBtn">Notes</button><button id="avatarBtn" type="button" class="miniBtn">Avatar</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><button id="anywhereBtn" type="button" class="miniBtn">Anywhere</button><button id="modeBtn" type="button" class="miniBtn">Mode</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
 <div id="chips">
+<button data-say="Give me my daily briefing. Use daily_briefing. If you need my city for weather, ask me once, then remember it.">Brief me</button>
 <button data-say="Help me plan my day. Ask me what I need to do, then make a simple plan and set reminders for the important things.">Plan my day</button>
 <button data-say="Help me organize my week and schedule my tasks: ask me what matters, make a simple plan, then add the reminders and scheduled tasks for me.">Organize my week</button>
 <button data-say="What is on my schedule and reminders today?">My schedule</button>
@@ -990,6 +1034,33 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <h3 style="color:#a5f3fc;font-size:15px;margin:10px 0 4px">Apps on this phone</h3>
   <input id="pcSearch" placeholder="Search apps..." maxlength="40">
   <div id="pcApps"></div>
+</div>
+<div id="avatarPanel" class="panel" hidden>
+  <h2>Avatar shape</h2>
+  <p>Pick the shape for Jarvis on your PC desktop pet, this phone page and the Android app. It is saved for your PC and phone.</p>
+  <div id="avatarChoices" class="swatches"></div>
+  <div id="avatarMsg" style="color:#fde68a;font-size:13px;min-height:18px;margin-top:6px"></div>
+  <button id="avatarClose" type="button" class="alt">Close</button>
+</div>
+<div id="notesPanel" class="panel" hidden>
+  <h2>Notes, meetings &amp; missed calls</h2>
+  <p>Save notes, add meetings to your schedule and bring missed calls from this phone into Jarvis. They show up in your daily briefing and on the PC panel.</p>
+  <input id="noteText" placeholder="Write a quick note or information you want Jarvis to keep" maxlength="1000">
+  <button id="noteAdd" type="button">Save note</button>
+  <button id="missedSync" type="button" class="alt">Sync missed calls</button>
+  <button id="missedSeen" type="button" class="alt">Mark calls seen</button>
+  <div id="notesMsg" style="color:#fde68a;font-size:13px;min-height:18px;margin-top:6px"></div>
+  <h3>Your notes</h3>
+  <div id="notesList"></div>
+  <h3>Add a meeting or event</h3>
+  <input id="evTitle" placeholder="Title, like Dentist appointment" maxlength="160">
+  <input id="evStart" placeholder="Start: 2026-12-19 14:30">
+  <input id="evEnd" placeholder="End (optional): 2026-12-19 15:00">
+  <input id="evPlace" placeholder="Place (optional)" maxlength="120">
+  <button id="evAdd" type="button">Add to schedule</button>
+  <h3>Today and upcoming schedule</h3>
+  <div id="notesEvents"></div>
+  <button id="notesClose" type="button" class="alt">Close</button>
 </div>
 <div id="voicePanel" class="panel" hidden>
   <h2>Voice Studio</h2>
@@ -1316,6 +1387,128 @@ $('pcShow').addEventListener('click', ()=>{
   pcRefresh();
 });
 document.addEventListener('visibilitychange', ()=>{ if(!$('phoneCtl').hidden) pcRefresh(); });
+
+const avatarShapes = ['orb','hexagon','diamond','star','shield','robot'];
+function applyAvatar(shape){
+  shape = String(shape || 'orb').toLowerCase();
+  if(avatarShapes.indexOf(shape) < 0) shape = 'orb';
+  document.querySelectorAll('.jorb').forEach(function(el){
+    avatarShapes.forEach(function(s){ el.classList.remove('av-' + s); });
+    if(shape !== 'orb') el.classList.add('av-' + shape);
+  });
+}
+function renderAvatarChoices(){
+  const holder = $('avatarChoices'); if(!holder) return;
+  holder.innerHTML = '';
+  avatarShapes.forEach(function(shape){
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'swatch';
+    b.textContent = shape.charAt(0).toUpperCase() + shape.slice(1);
+    b.addEventListener('click', async function(){
+      try{
+        const d = await api('/api/avatar', {avatar: shape});
+        if(d && d.ok){ applyAvatar(d.avatar || shape); $('avatarMsg').textContent = 'Avatar changed to ' + shape + ' on your PC and phone.'; }
+      }catch(e){ $('avatarMsg').textContent = 'Problem: ' + e.message; }
+    });
+    holder.appendChild(b);
+  });
+}
+$('avatarBtn').addEventListener('click', function(){ $('avatarPanel').hidden = false; renderAvatarChoices(); if(!code) askCode(); });
+$('avatarClose').addEventListener('click', function(){ $('avatarPanel').hidden = true; });
+
+function notebookCard(text, meta, onDelete){
+  const card = document.createElement('div'); card.className = 'pcard';
+  const b = document.createElement('b'); b.textContent = text; b.style.whiteSpace = 'pre-wrap'; card.appendChild(b);
+  const small = document.createElement('small'); small.textContent = meta || ''; card.appendChild(small);
+  if(onDelete){
+    const row = document.createElement('div'); row.className = 'prow';
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'alt'; del.textContent = 'Delete';
+    del.addEventListener('click', onDelete); row.appendChild(del); card.appendChild(row);
+  }
+  return card;
+}
+async function loadNotebook(){
+  const notesBox = $('notesList'), evBox = $('notesEvents');
+  if(!notesBox || !evBox) return;
+  notesBox.textContent = 'Loading...'; evBox.textContent = '';
+  try{
+    const d = await api('/api/notebook', {});
+    if(!d || !d.ok) throw new Error((d && d.error) || 'Could not load notes.');
+    notesBox.innerHTML = ''; evBox.innerHTML = '';
+    const missed = d.missed || [];
+    const missedIds = {}; missed.forEach(function(n){ missedIds[n.id] = true; });
+    const rest = (d.notes || []).filter(function(n){ return !missedIds[n.id]; });
+    if(!missed.length && !rest.length){ notesBox.innerHTML = '<p style="color:#7dd3fc;font-size:13px">No notes yet. Write one above.</p>'; }
+    missed.forEach(function(n){
+      const card = notebookCard(n.text + (n.seen ? '' : '  [NEW]'), (n.when || '') + '  Missed call', async function(){
+        try{ await api('/api/notes/delete', {id: n.id}); loadNotebook(); }catch(e){}
+      });
+      notesBox.appendChild(card);
+    });
+    rest.forEach(function(n){
+      const card = notebookCard(n.text, (n.when || '') + (n.source ? '  ' + n.source : ''), async function(){
+        try{ await api('/api/notes/delete', {id: n.id}); loadNotebook(); }catch(e){}
+      });
+      notesBox.appendChild(card);
+    });
+    if(!(d.events || []).length){ evBox.innerHTML = '<p style="color:#7dd3fc;font-size:13px">No meetings or events yet.</p>'; }
+    (d.events || []).forEach(function(ev){
+      const meta = ev.start + (ev.end ? ' to ' + ev.end.slice(11) : '') + (ev.location ? '  @ ' + ev.location : '');
+      const card = notebookCard(ev.title, meta, async function(){
+        try{ await api('/api/events/delete', {id: ev.id}); loadNotebook(); }catch(e){}
+      });
+      evBox.appendChild(card);
+    });
+    $('notesMsg').textContent = (d.unseen ? d.unseen + ' new missed call(s) waiting. ' : '') + 'Notes and schedule are saved on your PC.';
+  }catch(e){ notesBox.textContent = 'Problem: ' + e.message; }
+}
+$('notesBtn').addEventListener('click', function(){ $('notesPanel').hidden = false; if(!code) askCode(); loadNotebook(); });
+$('notesClose').addEventListener('click', function(){ $('notesPanel').hidden = true; });
+$('noteAdd').addEventListener('click', async function(){
+  const text = ($('noteText').value || '').trim();
+  if(!text){ $('notesMsg').textContent = 'Write a note first.'; return; }
+  try{ const d = await api('/api/notes/add', {text: text}); if(!d.ok) throw new Error(d.error || 'Could not save note.'); $('noteText').value = ''; $('notesMsg').textContent = 'Note saved.'; loadNotebook(); }
+  catch(e){ $('notesMsg').textContent = 'Problem: ' + e.message; }
+});
+$('evAdd').addEventListener('click', async function(){
+  const title = ($('evTitle').value || '').trim(), start = ($('evStart').value || '').trim();
+  const end = ($('evEnd').value || '').trim(), location = ($('evPlace').value || '').trim();
+  if(!title || !start){ $('notesMsg').textContent = 'Add a title and a start time like 2026-12-19 14:30.'; return; }
+  try{ const d = await api('/api/events/add', {title: title, start: start, end: end, location: location}); if(!d.ok) throw new Error(d.error || 'Could not add event.'); $('evTitle').value = ''; $('evStart').value = ''; $('evEnd').value = ''; $('evPlace').value = ''; $('notesMsg').textContent = 'Event added to your schedule.'; loadNotebook(); }
+  catch(e){ $('notesMsg').textContent = 'Problem: ' + e.message; }
+});
+$('missedSync').addEventListener('click', async function(){
+  if(!Android || !Android.missedCalls){ $('notesMsg').textContent = 'Missed call sync works in the Clicker Android app. Open Clicker.apk and allow Phone permission.'; return; }
+  try{
+    const raw = JSON.parse(Android.missedCalls() || '{}') || {};
+    if(raw.permission === false){ $('notesMsg').textContent = 'Allow Phone permission for Clicker, then tap Sync missed calls again.'; return; }
+    const calls = raw.calls || (Array.isArray(raw) ? raw : []);
+    if(!calls.length){ $('notesMsg').textContent = 'No missed calls found in the last 7 days.'; loadNotebook(); return; }
+    const d = await api('/api/missed/sync', {calls: calls});
+    if(!d.ok) throw new Error(d.error || 'Could not save missed calls.');
+    $('notesMsg').textContent = 'Added ' + d.added + ' new missed call(s) to your notes.';
+    loadNotebook();
+  }catch(e){ $('notesMsg').textContent = 'Problem: ' + e.message; }
+});
+$('missedSeen').addEventListener('click', async function(){
+  try{ const d = await api('/api/missed/seen', {}); $('notesMsg').textContent = 'Marked ' + (d.marked || 0) + ' missed call(s) as seen.'; loadNotebook(); }
+  catch(e){ $('notesMsg').textContent = 'Problem: ' + e.message; }
+});
+
+let deviceId = '';
+try{
+  deviceId = localStorage.getItem('clickerDeviceId') || '';
+  if(!deviceId){ deviceId = 'dev-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); localStorage.setItem('clickerDeviceId', deviceId); }
+}catch(e){ deviceId = 'dev-' + Date.now().toString(36); }
+async function sendDeviceStatus(){
+  if(!code) return;
+  let stats = {};
+  if(Android && Android.phoneStats){ try{ stats = JSON.parse(Android.phoneStats()) || {}; }catch(e){ stats = {}; } }
+  const isTablet = Math.min(window.screen.width || 0, window.screen.height || 0) >= 600;
+  const payload = { device_id: deviceId, name: stats.model || (isTablet ? 'Tablet' : 'Phone'), kind: isTablet ? 'tablet' : 'phone', platform: stats.android ? ('Android ' + stats.android) : 'Browser', data: { battery: stats.battery, charging: stats.charging, storage_free_gb: stats.free_gb, storage_total_gb: stats.total_gb, apps: stats.apps, model: stats.model } };
+  try{ await api('/api/device/status', payload); }catch(e){}
+}
+setInterval(sendDeviceStatus, 60000);
+setTimeout(sendDeviceStatus, 1500);
 
 async function loadMode(){
   if(!code) return;
@@ -1697,6 +1890,7 @@ async function ping(){
     const d = await res.json();
     $('dot').style.background = d.ok ? (d.busy ? '#f5c15c' : '#22d3ee') : '#ef4444';
     $('who').textContent = d.ok ? (d.busy ? 'working...' : 'online') : 'check code';
+    if(d.ok && d.avatar) applyAvatar(d.avatar);
   }catch(e){ $('dot').style.background = '#ef4444'; $('who').textContent = 'offline'; }
 }
 if (window.visualViewport) {
@@ -1822,7 +2016,7 @@ class PhoneServer:
                     if code != self.server.clicker_code:
                         self._json(403, {"ok": False, "error": "Bad code"})
                         return
-                    page = games_page_html(list_games(), code)
+                    page = colorize_page(games_page_html(list_games(), code), pal)
                     self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
                     return
                 if url.path in ("/workflows", "/workflows/"):
@@ -1833,7 +2027,7 @@ class PhoneServer:
                         return
                     app_obj = getattr(self.server, "clicker_app", None)
                     running_id = getattr(app_obj, "_workflow_id", "") if app_obj is not None else ""
-                    page = workflows_page_html(workflows_mod.list_workflows(), code, running_id)
+                    page = colorize_page(workflows_page_html(workflows_mod.list_workflows(), code, running_id), pal)
                     self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
                     return
                 if url.path in ("/schedule", "/schedule/"):
@@ -1845,7 +2039,7 @@ class PhoneServer:
                     store = getattr(self.server.clicker_app, "store", None)
                     if store is not None:
                         tasks = [r for r in store.list_reminders() if r.get("kind") == "routine"]
-                    page = schedule_page_html(tasks, code)
+                    page = colorize_page(schedule_page_html(tasks, code), pal)
                     self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
                     return
                 if url.path.startswith("/games/"):
@@ -1929,7 +2123,8 @@ class PhoneServer:
                     cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
                     self._json(200, {"ok": True, "busy": bool(getattr(self.server.clicker_app, "busy", False)),
                                       "name": "Clicker", "persona": personas_mod.persona_name(cfg_now),
-                                      "voice": cfg_now.get("voice", "auto")})
+                                      "voice": cfg_now.get("voice", "auto"),
+                                      "avatar": config_mod.avatar_shape(cfg_now)})
                     return
                 if url.path == "/api/mode":
                     cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
@@ -1962,6 +2157,13 @@ class PhoneServer:
                     from . import github_tools
                     self._json(200, {"ok": True, "local": list_web_projects(),
                                       "published": github_tools.list_published()})
+                    return
+                if url.path == "/api/notebook":
+                    from . import notebook as notebook_mod
+                    self._json(200, {"ok": True, "notes": notebook_mod.list_notes(limit=100),
+                                      "events": notebook_mod.list_events(limit=100),
+                                      "missed": notebook_mod.missed_calls(limit=30),
+                                      "unseen": len(notebook_mod.missed_calls(unseen_only=True, limit=100))})
                     return
                 if url.path == "/api/phone/next":
                     phone_srv = getattr(self.server, "clicker_phone", None)
@@ -2189,6 +2391,101 @@ class PhoneServer:
                         return
                     self._raw(200, audio, "audio/mpeg", cache="no-store")
                     return
+                if url.path == "/api/notebook":
+                    from . import notebook as notebook_mod
+                    self._json(200, {"ok": True, "notes": notebook_mod.list_notes(limit=100),
+                                      "events": notebook_mod.list_events(limit=100),
+                                      "missed": notebook_mod.missed_calls(limit=30),
+                                      "unseen": len(notebook_mod.missed_calls(unseen_only=True, limit=100))})
+                    return
+                if url.path == "/api/notes/add":
+                    from . import notebook as notebook_mod
+                    try:
+                        entry = notebook_mod.add_note(body.get("text", ""), kind=body.get("kind", "note"), source="phone")
+                    except ValueError as exc:
+                        self._json(400, {"ok": False, "error": str(exc)})
+                        return
+                    self._json(200, {"ok": True, "note": entry})
+                    return
+                if url.path == "/api/notes/delete":
+                    from . import notebook as notebook_mod
+                    self._json(200, {"ok": notebook_mod.delete_note(body.get("id", "")), "deleted": True})
+                    return
+                if url.path == "/api/events/add":
+                    from . import notebook as notebook_mod
+                    try:
+                        entry = notebook_mod.add_event(body.get("title", ""), body.get("start", ""),
+                                                       body.get("end", ""), body.get("location", ""), body.get("notes", ""))
+                    except ValueError as exc:
+                        self._json(400, {"ok": False, "error": str(exc)})
+                        return
+                    self._json(200, {"ok": True, "event": entry})
+                    return
+                if url.path == "/api/events/delete":
+                    from . import notebook as notebook_mod
+                    self._json(200, {"ok": notebook_mod.delete_event(body.get("id", "")), "deleted": True})
+                    return
+                if url.path == "/api/missed/sync":
+                    from . import notebook as notebook_mod
+                    calls = body.get("calls")
+                    if not isinstance(calls, list):
+                        self._json(400, {"ok": False, "error": "Give a list of missed calls."})
+                        return
+                    added = 0
+                    for call in calls[:100]:
+                        if not isinstance(call, dict):
+                            continue
+                        try:
+                            _, is_new = notebook_mod.add_missed_call(call.get("number", ""), call.get("name", ""),
+                                                                    call.get("when", call.get("date", "")), source="phone")
+                            if is_new:
+                                added += 1
+                        except ValueError:
+                            continue
+                    self._json(200, {"ok": True, "added": added, "unseen": len(notebook_mod.missed_calls(unseen_only=True, limit=100))})
+                    return
+                if url.path == "/api/missed/seen":
+                    from . import notebook as notebook_mod
+                    ids = body.get("ids") if isinstance(body.get("ids"), list) else None
+                    self._json(200, {"ok": True, "marked": notebook_mod.mark_missed_seen(ids)})
+                    return
+                if url.path == "/api/avatar":
+                    shape = str(body.get("avatar") or "").strip().lower()
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    if shape not in config_mod.AVATAR_SHAPES:
+                        self._json(400, {"ok": False, "error": "Pick orb, hexagon, diamond, star, shield or robot."})
+                        return
+                    cfg_now["avatar"] = shape
+                    try:
+                        config_mod.save_config(cfg_now)
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save avatar: %s" % exc})
+                        return
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    pet = getattr(app_obj, "pet", None)
+                    if pet is not None and hasattr(pet, "set_shape"):
+                        try:
+                            pet.set_shape(shape)
+                        except Exception:
+                            pass
+                    self._json(200, {"ok": True, "avatar": shape})
+                    return
+                if url.path == "/api/device/status":
+                    from . import devices as devices_mod
+                    try:
+                        data_now = dict(body.get("data")) if isinstance(body.get("data"), dict) else {}
+                        data_now["ip"] = str(getattr(self, "client_address", [""])[0] or "")
+                        entry = devices_mod.report_device(
+                            body.get("device_id") or body.get("id") or "phone", body.get("name", ""),
+                            body.get("kind", "phone"), body.get("platform", ""), data_now)
+                    except ValueError as exc:
+                        self._json(400, {"ok": False, "error": str(exc)})
+                        return
+                    self._json(200, {"ok": True, "device": entry})
+                    return
                 if url.path == "/api/voices/select":
                     from . import personas as personas_mod
                     cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
@@ -2281,7 +2578,17 @@ class PhoneServer:
                     except OSError as exc:
                         self._json(500, {"ok": False, "error": "Could not save color: %s" % exc})
                         return
-                    pal = theme_mod.palette(cfg_now)
+                    pal = theme_mod.set_accent(cfg_now)
+                    try:
+                        from . import overlay as overlay_mod, panel as panel_mod
+                        overlay_mod.apply_theme(pal)
+                        panel_mod.apply_theme(pal)
+                        app_obj = getattr(self.server, "clicker_app", None)
+                        bar = getattr(app_obj, "bar", None)
+                        if bar is not None and hasattr(bar, "apply_theme"):
+                            bar.apply_theme(pal)
+                    except Exception:
+                        pass
                     self._json(200, {"ok": True, "accent": key, "palette": pal})
                     return
                 if url.path == "/api/phone/done":

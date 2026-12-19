@@ -14,6 +14,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+from .config import output_dir
+
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SKIP_DIRS = {
     "node_modules", ".git", "__pycache__", ".venv", "venv", "env", "dist", "build",
@@ -379,7 +381,7 @@ def _download(url, timeout=90):
         return resp.read()
 
 
-def get_repo(url, folder=None, branch=None):
+def get_repo(url, folder=None, branch=None, root=None):
     """Download a public GitHub repo zip into a folder so Clicker can read and improve it."""
     parsed = repo_from_url(url)
     if not parsed:
@@ -408,7 +410,7 @@ def get_repo(url, folder=None, branch=None):
     if folder:
         dest = _folder(folder)
     else:
-        dest = Path.home() / "Documents" / "ClickerProjects" / repo
+        dest = Path(root or output_dir("projects")) / repo
     if dest.exists() and any(dest.iterdir()):
         dest = dest.with_name(dest.name + "_" + time.strftime("%Y%m%d_%H%M%S"))
     dest.mkdir(parents=True, exist_ok=True)
@@ -461,7 +463,7 @@ def game_design_doc(title, idea, folder=None):
         target_dir = Path(os.path.abspath(os.path.expandvars(os.path.expanduser(str(folder)))))
     else:
         safe = "".join(ch for ch in title if ch.isalnum() or ch in " -_").strip().replace(" ", "_") or "MyGame"
-        target_dir = Path.home() / "Documents" / "ClickerGames" / safe
+        target_dir = Path(output_dir("games")) / safe
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / "GAME_DESIGN.md"
     doc = """# {title} - Game Design

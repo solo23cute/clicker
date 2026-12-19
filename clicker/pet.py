@@ -45,6 +45,7 @@ class DesktopPet:
         self.root = root
         self.enabled = enabled
         self.state = "idle"
+        self.shape = "orb"
         self.phase = 0.0
         self.x = None
         self.y = None
@@ -67,6 +68,11 @@ class DesktopPet:
 
     def set_state(self, state):
         self.state = state if state in STATE_COLORS else "idle"
+
+    def set_shape(self, shape):
+        shapes = ("orb", "hexagon", "diamond", "star", "shield", "robot")
+        shape = str(shape or "orb").strip().lower()
+        self.shape = shape if shape in shapes else "orb"
 
     def set_enabled(self, enabled):
         self.enabled = bool(enabled)
@@ -135,7 +141,9 @@ class DesktopPet:
         cy = SIZE / 2.0 + math.sin(t * 0.8) * 2.0
 
         # Dark glass plate behind the HUD so the rings stay crisp on any screen.
-        canvas.create_oval(cx - 33, cy - 33, cx + 33, cy + 33, fill=plate, outline=ring, width=1)
+        shape = getattr(self, "shape", "orb")
+        if shape == "orb":
+            canvas.create_oval(cx - 33, cy - 33, cx + 33, cy + 33, fill=plate, outline=ring, width=1)
         canvas.create_oval(cx - 45, cy - 45, cx + 45, cy + 45, outline=ring, width=1)
 
         # Rotating HUD tick ring.
@@ -153,25 +161,28 @@ class DesktopPet:
                 fill=bright if lit else ring, width=2 if lit else 1,
             )
 
-        # Three rotating HUD arcs around the core.
-        rot_deg = (rot * 57.2958) % 360
-        for i in range(3):
-            canvas.create_arc(cx - 29, cy - 29, cx + 29, cy + 29,
-                              start=(rot_deg + i * 120) % 360, extent=56,
-                              style="arc", outline=core, width=3)
-
-        # Pulsing inner rings.
         pulse = math.sin(t * 2.2) * 1.5
-        canvas.create_oval(cx - 21 - pulse, cy - 21 - pulse, cx + 21 + pulse, cy + 21 + pulse,
-                           outline=bright, width=2)
-        canvas.create_oval(cx - 14, cy - 14, cx + 14, cy + 14, outline=ring, width=2)
-
-        # Glowing reactor core.
-        beat = 1.6 if st == "speaking" else 0.0
-        cr = 8.0 + beat + math.sin(t * 3.0) * 1.2
-        canvas.create_oval(cx - cr - 3, cy - cr - 3, cx + cr + 3, cy + cr + 3, fill=ring, outline="")
-        canvas.create_oval(cx - cr, cy - cr, cx + cr, cy + cr, fill=core, outline="")
-        canvas.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill="#ffffff", outline="")
+        core_radius = 8.0 + (1.6 if st == "speaking" else 0.0) + math.sin(t * 3.0) * 1.2
+        if shape == "orb":
+            rot_deg = (rot * 57.2958) % 360
+            for i in range(3):
+                canvas.create_arc(cx - 29, cy - 29, cx + 29, cy + 29,
+                                  start=(rot_deg + i * 120) % 360, extent=56,
+                                  style="arc", outline=core, width=3)
+            canvas.create_oval(cx - 21 - pulse, cy - 21 - pulse, cx + 21 + pulse, cy + 21 + pulse,
+                               outline=bright, width=2)
+            canvas.create_oval(cx - 14, cy - 14, cx + 14, cy + 14, outline=ring, width=2)
+        else:
+            self._draw_shape(canvas, shape, cx, cy, plate, ring, core, bright, pulse)
+        canvas.create_oval(cx - core_radius - 3, cy - core_radius - 3, cx + core_radius + 3, cy + core_radius + 3,
+                           fill=ring, outline="")
+        canvas.create_oval(cx - core_radius, cy - core_radius, cx + core_radius, cy + core_radius,
+                           fill=core, outline="")
+        if shape == "robot":
+            canvas.create_oval(cx - 17, cy - 17, cx - 11, cy - 11, fill=bright, outline="")
+            canvas.create_oval(cx + 11, cy - 17, cx + 17, cy - 11, fill=bright, outline="")
+        else:
+            canvas.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, fill="#ffffff", outline="")
 
         if st == "listening":
             # Expanding sonar rings: Clicker is hearing you.
@@ -189,6 +200,35 @@ class DesktopPet:
                 px = cx + math.cos(a) * 24.0
                 py = cy + math.sin(a) * 24.0
                 canvas.create_oval(px - 2.4, py - 2.4, px + 2.4, py + 2.4, fill=bright, outline="")
+
+    def _draw_shape(self, canvas, shape, cx, cy, plate, ring, core, bright, pulse):
+        """Draw the selectable avatar outline around the glowing core."""
+        r = 30.0 + pulse * 0.4
+        if shape == "hexagon":
+            outer = [(cx + math.cos(math.radians(60 * i - 90)) * 33, cy + math.sin(math.radians(60 * i - 90)) * 33) for i in range(6)]
+            inner = [(cx + math.cos(math.radians(60 * i - 90)) * 17, cy + math.sin(math.radians(60 * i - 90)) * 17) for i in range(6)]
+        elif shape == "diamond":
+            outer = [(cx, cy - 34), (cx + 28, cy), (cx, cy + 34), (cx - 28, cy)]
+            inner = [(cx, cy - 17), (cx + 14, cy), (cx, cy + 17), (cx - 14, cy)]
+        elif shape == "star":
+            outer = []
+            for i in range(10):
+                rr = 35.0 if i % 2 == 0 else 15.0
+                a = math.radians(i * 36 - 90)
+                outer.append((cx + math.cos(a) * rr, cy + math.sin(a) * rr))
+            inner = [(cx, cy - r * 0.55), (cx + r * 0.55, cy), (cx, cy + r * 0.55), (cx - r * 0.55, cy)]
+        elif shape == "shield":
+            outer = [(cx - 25, cy - 31), (cx + 25, cy - 31), (cx + 29, cy - 6), (cx + 19, cy + 18),
+                     (cx, cy + 35), (cx - 19, cy + 18), (cx - 29, cy - 6)]
+            inner = [(cx - 13, cy - 18), (cx + 13, cy - 18), (cx + 15, cy - 3), (cx + 9, cy + 10),
+                     (cx, cy + 19), (cx - 9, cy + 10), (cx - 15, cy - 3)]
+        else:
+            outer = [(cx - 25, cy - 26), (cx + 25, cy - 26), (cx + 28, cy + 26), (cx - 28, cy + 26)]
+            inner = [(cx - 15, cy - 15), (cx + 15, cy - 15), (cx + 17, cy + 15), (cx - 17, cy + 15)]
+            canvas.create_line(cx, cy - 26, cx, cy - 38, fill=core, width=2)
+            canvas.create_oval(cx - 3, cy - 41, cx + 3, cy - 35, fill=bright, outline="")
+        canvas.create_polygon([(x, y) for x, y in outer], fill=plate, outline=ring, width=2)
+        canvas.create_polygon([(x, y) for x, y in inner], fill="", outline=core, width=2)
 
     def _voice_bars(self, canvas, cx, core, bright, t, rows=1):
         """Small animated sound bars under the orb: the voice of Clicker."""

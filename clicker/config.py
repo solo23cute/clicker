@@ -12,12 +12,54 @@ PROVIDERS = {
         "needs_key": False,
         "key_url": "",
     },
+    "freebuff": {
+        "label": "Freebuff AI (free API key)",
+        "base_url": "https://api.freebuff.page/v1",
+        "model": "deepseek/deepseek-v4-flash-fast",
+        "needs_key": True,
+        "key_url": "https://freebuff.com/account/api",
+        "key_hint": "Get a free Freebuff API key",
+        "key_error": "Paste your free Freebuff API key first.",
+        "note": "Freebuff AI is OpenAI-compatible and chats in text. For PC tools, screen vision and voice input, use Ollama on this PC or Google Gemini.",
+        "plain_chat": True,
+    },
+    "openai": {
+        "label": "ChatGPT / OpenAI (paid API key)",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4.1-mini",
+        "needs_key": True,
+        "key_url": "https://platform.openai.com/api-keys",
+        "key_hint": "Get an OpenAI API key (paid; ChatGPT plans do not include API credit)",
+        "key_error": "Paste your OpenAI API key first. ChatGPT plans do not include API credit.",
+    },
+    "anthropic": {
+        "label": "Claude / Anthropic (paid API key)",
+        "base_url": "https://api.anthropic.com/v1/",
+        "model": "claude-sonnet-5-5",
+        "needs_key": True,
+        "key_url": "https://platform.claude.com/settings/keys",
+        "key_hint": "Get an Anthropic API key (paid; Claude plans do not include API credit)",
+        "key_error": "Paste your Anthropic API key first. Claude plans do not include API credit.",
+        "note": "Claude uses Anthropic's OpenAI-compatible endpoint. PC tools work only if that endpoint supports them for your key.",
+    },
+    "deepseek": {
+        "label": "DeepSeek (paid API key)",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-flash",
+        "needs_key": True,
+        "key_url": "https://platform.deepseek.com/api_keys",
+        "key_hint": "Get a DeepSeek API key (paid)",
+        "key_error": "Paste your DeepSeek API key first.",
+        "note": "DeepSeek is OpenAI-compatible and can use PC tools when the model supports them.",
+    },
     "gemini": {
         "label": "Google Gemini (free API key)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "model": "gemini-3.8-flash",
         "needs_key": True,
         "key_url": "https://aistudio.google.com/apikey",
+        "key_hint": "Get a free Google Gemini API key",
+        "key_error": "Paste your free Google Gemini API key first.",
     },
     "openrouter": {
         "label": "OpenRouter (free vision models)",
@@ -25,6 +67,8 @@ PROVIDERS = {
         "model": "qwen/qwen2.5-vl-72b-instruct:free",
         "needs_key": True,
         "key_url": "https://openrouter.ai/keys",
+        "key_hint": "Get a free OpenRouter API key",
+        "key_error": "Paste your OpenRouter API key first.",
     },
     "ollama": {
         "label": "Ollama on this PC (free, offline)",
@@ -41,15 +85,55 @@ PROVIDERS = {
         "key_url": "https://ollama.com/download",
     },
     "custom": {
-        "label": "Other OpenAI-compatible API",
+        "label": "Any AI (OpenAI-compatible API)",
         "base_url": "",
         "model": "",
-        "needs_key": True,
+        "needs_key": False,
         "key_url": "",
+        "key_hint": "Use any OpenAI-compatible API",
+        "key_error": "Paste your API key if the service needs one.",
     },
 }
 
 DEFAULT_IMAGE_ENDPOINT = "https://image.pollinations.ai/prompt"
+AVATAR_SHAPES = ("orb", "hexagon", "diamond", "star", "shield", "robot")
+
+
+def avatar_shape(cfg=None):
+    shape = str((cfg or {}).get("avatar") or "orb").strip().lower()
+    return shape if shape in AVATAR_SHAPES else "orb"
+
+
+def output_dir(kind, cfg=None):
+    """Folder where Clicker saves games, designs, projects, models and pictures.
+
+    When base_dir is set in Settings (or CLICKER_OUTPUT_DIR), each kind goes in a
+    clear subfolder under it. Otherwise the classic Documents folders are used.
+    """
+    kind = str(kind or "games").strip().lower()
+    env_names = {
+        "games": ("CLICKER_GAMES_DIR",),
+        "projects": ("CLICKER_PROJECTS_DIR",),
+        "designs": ("CLICKER_DESIGNS_DIR", "CLICKER_ART_DIR"),
+        "models": ("CLICKER_MODELS_DIR",),
+        "pictures": ("CLICKER_PICTURES_DIR",),
+        "screenshots": ("CLICKER_PICTURES_DIR",),
+    }.get(kind, ())
+    for env_name in env_names:
+        override = (os.environ.get(env_name) or "").strip()
+        if override:
+            return os.path.abspath(os.path.expanduser(override))
+    base = str((cfg or {}).get("base_dir") or os.environ.get("CLICKER_OUTPUT_DIR") or "").strip()
+    if base:
+        sub = {"games": "Games", "projects": "Projects", "designs": "Designs", "art": "Designs",
+               "models": "Models", "pictures": "Pictures", "screenshots": "Pictures"}.get(kind, "Other")
+        return os.path.join(os.path.abspath(os.path.expanduser(base)), sub)
+    home = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+    if kind in ("pictures", "screenshots"):
+        return os.path.join(home, "Pictures", "Clicker")
+    folder = {"games": "ClickerGames", "projects": "ClickerProjects", "designs": "ClickerDesigns",
+              "art": "ClickerDesigns", "models": "ClickerModels"}.get(kind, "Clicker")
+    return os.path.join(home, "Documents", folder)
 
 
 def data_dir():
@@ -100,7 +184,11 @@ def default_config(provider="free"):
         "allow_commands": True,
         "ask_commands": True,
         "show_pet": True,
+        "avatar": "orb",
+        "base_dir": "",
         "image_endpoint": DEFAULT_IMAGE_ENDPOINT,
+        "ha_url": "",
+        "ha_token": "",
     }
 
 
@@ -121,15 +209,25 @@ def load_config():
         cfg["ui_theme"] = "jarvis"
         if cfg.get("persona") in (None, "", "clicker"):
             cfg["persona"] = "jarvis"
+    if not cfg.get("base_dir"):
+        cfg["base_dir"] = (os.environ.get("CLICKER_OUTPUT_DIR") or "").strip()
+    if not cfg.get("ha_url"):
+        cfg["ha_url"] = (os.environ.get("HOME_ASSISTANT_URL") or os.environ.get("HASS_URL") or "").strip()
+    if not cfg.get("ha_token"):
+        cfg["ha_token"] = (os.environ.get("HOME_ASSISTANT_TOKEN") or os.environ.get("HASS_TOKEN") or "").strip()
     if not cfg.get("api_key"):
-        env_key = (
-            os.environ.get("GEMINI_API_KEY")
-            or os.environ.get("GOOGLE_AI_STUDIO_API_KEY")
-            or os.environ.get("CLICKER_API_KEY")
-            or ""
-        )
-        if env_key:
-            cfg["api_key"] = env_key
+        env_names = {
+            "freebuff": ("FREEBUFF_API_KEY",),
+            "openai": ("OPENAI_API_KEY",),
+            "anthropic": ("ANTHROPIC_API_KEY",),
+            "deepseek": ("DEEPSEEK_API_KEY",),
+            "gemini": ("GEMINI_API_KEY", "GOOGLE_AI_STUDIO_API_KEY"),
+        }.get(cfg.get("provider"), ("GEMINI_API_KEY", "GOOGLE_AI_STUDIO_API_KEY"))
+        for env_name in env_names + ("CLICKER_API_KEY",):
+            env_key = os.environ.get(env_name, "")
+            if env_key:
+                cfg["api_key"] = env_key
+                break
     return cfg
 
 

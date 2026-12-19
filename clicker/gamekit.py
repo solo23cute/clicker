@@ -828,7 +828,7 @@ def kind_from_idea(idea):
         ("memory", ("memory", "match cards", "matching cards", "pairs", "card match")),
         ("racer", ("racer", "racing", "race", "racecar", "car", "cars", "driver", "driving", "drift")),
         ("shooter", ("shooter", "shoot", "shooting", "space ship", "spaceship", "alien", "invaders", "lasers", "bullet")),
-        ("retro", ("retro", "snake", "arcade", "pixel")),
+        ("retro", ("retro", "snake", "arcade")),
         ("runner", ("runner", "run", "running", "endless", "dash", "dashing")),
         ("platformer", ("platformer", "platform", "jump", "jumping", "quest", "adventure", "level", "mario")),
     ]
@@ -837,6 +837,8 @@ def kind_from_idea(idea):
         score = sum(1 for w in words if re.search(r"\b" + re.escape(w) + r"(?:s|es|ing|ed)?\b", text))
         if score > best_score:
             best, best_score = kind, score
+    if best_score == 0 and re.search(r"\bpixel(?:s| art)?\b", text):
+        return "retro"
     return best
 
 
@@ -849,9 +851,14 @@ def create_game_from_idea(idea, folder=None, title=None, accent="#3b82f6"):
     if not title:
         title = _clean_idea(idea, 32).title()
     if not folder:
-        base = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+        try:
+            from .config import output_dir
+            games_root_dir = output_dir("games")
+        except Exception:
+            base = os.environ.get("USERPROFILE") or os.path.expanduser("~")
+            games_root_dir = os.path.join(base, "Documents", "ClickerGames")
         slug = re.sub(r"[^a-z0-9]+", "_", idea.lower()).strip("_")[:24] or kind
-        folder = os.path.join(base, "Documents", "ClickerGames", "%s_%s" % (slug, time.strftime("%Y%m%d_%H%M%S")))
+        folder = os.path.join(games_root_dir, "%s_%s" % (slug, time.strftime("%Y%m%d_%H%M%S")))
     result = create_game(kind, folder, title, accent)
     return "%s My idea: %s" % (result, idea[:180])
 
@@ -988,11 +995,15 @@ def add_level(folder, kind=None, idea="", name=None):
 
 def library_root():
     """Folder where Clicker keeps the user's games on the PC."""
-    override = os.environ.get("CLICKER_GAMES_DIR")
-    if override:
-        return os.path.abspath(os.path.expanduser(override))
-    home = os.path.expanduser("~")
-    return os.path.join(home, "Documents", "ClickerGames")
+    try:
+        from . import config as config_mod
+        return config_mod.output_dir("games", config_mod.load_config())
+    except Exception:
+        override = os.environ.get("CLICKER_GAMES_DIR")
+        if override:
+            return os.path.abspath(os.path.expanduser(override))
+        home = os.path.expanduser("~")
+        return os.path.join(home, "Documents", "ClickerGames")
 
 
 def read_levels_file(folder):
