@@ -43,6 +43,27 @@ images, 3D, games and voices need no key.
   and iPhone QR codes to scan from the PC screen. Rebuild the QR pages with
   `python make_downloads.py`.
 
+## Skydive, HeyClicky and Freefall features (original re-engineering)
+
+Clicker 3.5.0 adds original equivalents of the main features from OpenAI Skydive, HeyClicky (Pro and Max) and the open-source Freefall project. Clicker is independent and does not copy code, logos or cloud services from them.
+
+- **Action modes (Freefall-style).** Switch with the `computer_mode` tool or quick commands `guide mode`, `dry run`, `background mode`, `drive mode`.
+  - **Drive:** normal Clicker mouse and keyboard control.
+  - **Guide:** explains, points and draws on screen with `annotate_screen` and `show_numbers`, and refuses every click, type or change.
+  - **Dry-run:** plans each action and reports the plan without acting.
+  - **Background:** tries Windows accessibility actions for clicks and text so your real pointer stays still. Keys, scrolling and dragging need Drive mode. If Windows has no accessibility action for a control, Clicker says so plainly and does not move the pointer.
+- **Action speed and model speed preference.** Say `action speed deliberate`, `balanced` or `fast` for click and typing speed. `model_speed` stores a Default or Fastest preference; real model speed depends on your AI provider and key.
+- **Safety gate.** On by default. Clicker asks before sending mail, deleting files, running commands, opening payment or checkout pages, or typing or saving passwords, API keys and card details. Freefall and Skydive also confirm risky steps before they run.
+- **Esc twice to stop.** While Clicker works, press Esc twice within one second to stop the task, like Freefall and Skydive.
+- **On-screen answers and drawings.** Answer cards with steps, pointers, numbered controls, arrows, circles and notes already appear on screen in every mode.
+- **Named agents (HeyClicky Clickys style).** Use `agents` to create named helpers such as a research agent or coding agent. Each one keeps its own instructions, role, memory, chat history and folder under your Clicker Projects/Agents folder. Save and recall facts, log chats and write files for each agent.
+- **Proactive suggestions (HeyClicky style).** Use `suggestions` or say `suggestions` / `what should I do`. Clicker suggests things from today's schedule, reminders, unseen missed calls and recent notes. You can do, adjust or dismiss each one. Suggestions stay free with no limit.
+- **MCP client and server.** Connect Clicker to other tools with MCP, and run Clicker itself as an MCP server for Claude Code, Codex or Cursor with `python -m clicker.mcp_server`. This matches Freefall's MCP server feature and HeyClicky custom MCP connections.
+- **100+ app catalog and multiple accounts per app (HeyClicky Pro/Max style).** Use `accounts` action `apps` to see the catalog count and examples. Add as many accounts as you need, with labels like Work or Personal. Clicker opens the right sign-in page and keeps passwords encrypted on the PC. Gmail accounts can also be read and searched with an app password.
+- **Voice, dictation, languages and routines.** Clicker already has voice chat, push-to-talk, wake words, anywhere dictation in the language you speak, 80+ voices, custom voices, routines, multiple workflows, missions and agent jobs that keep working in turns. Offline speech uses Whisper when installed.
+- **Quick commands with no AI call.** `guide mode`, `dry run`, `background mode`, `drive mode`, `action speed fast`, `next tab`, `previous tab`, `new tab`, `close tab`, `refresh page`, `zoom in`, `zoom out`, `suggestions`, `set a timer for 10 minutes`, `play music lofi beats`, `pause music`, `next song`, `volume up` and `news`.
+- **Honest limits.** Clicker does not stream live screen video like Skydive on macOS because Windows screen and microphone streaming need provider-specific live APIs. It does not include a Chrome browser extension, native macOS screen capture, Codex sign-in or paid provider limits from those apps. Background mode depends on each app exposing Windows accessibility actions. Clicker uses only the screenshot it takes for a task and has no telemetry.
+
 ## Jarvis Core (built from open-source Jarvis ideas)
 
 Clicker 3.4.0 adds the main features found across open-source Jarvis assistants:

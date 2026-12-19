@@ -500,3 +500,65 @@ def list_controls(limit=40, timeout=15):
                 os.remove(path)
         except OSError:
             pass
+
+
+# --- Background mode (Freefall-style accessibility actions without moving the pointer) ---
+
+def _run_powershell(script, timeout=10, extra_env=None):
+    env = os.environ.copy()
+    if extra_env:
+        env.update({str(k): str(v) for k, v in extra_env.items()})
+    kwargs = {"capture_output": True, "text": True, "timeout": timeout, "env": env}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000
+    try:
+        proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], **kwargs)
+        return proc.returncode, (proc.stdout or "").strip()
+    except Exception as exc:
+        return 1, str(exc)
+
+
+def background_click(x, y):
+    """Press or toggle the control at (x, y) through UI Automation without moving the mouse."""
+    if os.name != "nt":
+        return False, "Background mode uses Windows UI Automation and works on Windows only."
+    script = (
+        "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes; "
+        "$pt = New-Object System.Windows.Point(%d,%d); "
+        "$el = [System.Windows.Automation.AutomationElement]::FromPoint($pt); "
+        "if ($null -eq $el) { Write-Output 'NOELEMENT'; exit 2 }; "
+        "$p = $null; "
+        "if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke(); Write-Output 'OK invoke'; exit 0 }; "
+        "if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$p)) { $p.Toggle(); Write-Output 'OK toggle'; exit 0 }; "
+        "if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select(); Write-Output 'OK select'; exit 0 }; "
+        "Write-Output 'NOPATTERN'; exit 3" % (int(round(float(x))), int(round(float(y))))
+    )
+    code, out = _run_powershell(script, timeout=10)
+    if code == 0 and out.startswith("OK"):
+        return True, "Background click pressed the control through Windows accessibility (%s) without moving the pointer." % out[3:].strip()
+    if code == 3:
+        return False, ("Background mode found the control but it has no accessibility press action. "
+                       "It did not move the pointer. Switch to Drive mode to click it with the mouse.")
+    return False, "Background mode could not find a control there. Switch to Drive mode for this click."
+
+
+def background_type_text(text):
+    """Set text on the focused control through UI Automation without moving the pointer or sending keys."""
+    if os.name != "nt":
+        return False, "Background mode uses Windows UI Automation and works on Windows only."
+    script = (
+        "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes; "
+        "$el = [System.Windows.Automation.AutomationElement]::FocusedElement; "
+        "if ($null -eq $el) { Write-Output 'NOELEMENT'; exit 2 }; "
+        "$p = $null; "
+        "if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$p)) { "
+        "$p.SetValue([string]$env:CLICKER_BG_TEXT); Write-Output 'OK value'; exit 0 }; "
+        "Write-Output 'NOPATTERN'; exit 3"
+    )
+    code, out = _run_powershell(script, timeout=10, extra_env={"CLICKER_BG_TEXT": str(text or "")})
+    if code == 0 and out.startswith("OK"):
+        return True, "Background mode put the text into the focused field through Windows accessibility without moving the pointer."
+    if code == 3:
+        return False, ("Background mode could not set text in the focused control because it has no accessibility value pattern. "
+                       "It did not type anything. Switch to Drive mode to type with the keyboard.")
+    return False, "Background mode could not find the focused text field. Switch to Drive mode to type."

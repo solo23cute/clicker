@@ -1286,6 +1286,7 @@ def _run_checks():
     test_jarvis_home_and_briefing()
     test_personal_assistant_features()
     test_jarvis_core()
+    test_skydive_heyclicky_freefall()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -2448,7 +2449,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.4.0"' in manifest)
+          and 'android:versionName="3.5.0"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3717,7 +3718,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.4.0"' in manifest)
+          and 'android:versionName="3.5.0"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3845,7 +3846,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.4.0"' in manifest)
+          and 'android:versionName="3.5.0"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4319,7 +4320,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.4.0"' in manifest and 'android:versionCode="7"' in manifest
+          'android:versionName="3.5.0"' in manifest and 'android:versionCode="8"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4653,6 +4654,184 @@ def test_jarvis_core():
             ai_mod.local_stt_available = orig_avail
             ai_mod.transcribe_local = orig_local
         check("offline Whisper fallback turns speech into text", heard == "local words", str(heard))
+    finally:
+        memory.reset_store()
+        for key, value in old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_skydive_heyclicky_freefall():
+    import shutil
+    from datetime import datetime, timedelta
+    from clicker import agents, automation, config as config_mod, localcmd, mcp, memory, modes, notebook, prompt, suggestions, tools
+
+    cfg = {"allow_files": True, "allow_control": True, "allow_commands": True}
+    schemas = {t["function"]["name"] for t in tools.tool_schemas()}
+    check("Skydive, HeyClicky and Freefall tools are available",
+          all(name in schemas for name in ("computer_mode", "agents", "suggestions"))
+          and config_mod.default_config().get("action_mode") == "drive"
+          and config_mod.default_config().get("safety_gate") is True)
+    from clicker import accounts as accounts_mod
+    catalog_out = tools.execute_tool("accounts", {"action": "apps"}, cfg)
+    check("accounts catalog has 100+ apps with labeled accounts",
+          len(accounts_mod.SERVICE_URLS) >= 100 and "Connected app catalog" in catalog_out
+          and "github" in catalog_out.lower(), str(len(accounts_mod.SERVICE_URLS)) + " " + catalog_out[:120])
+    readme = open("README.md", encoding="utf-8").read()
+    check("Skydive, HeyClicky and Freefall features are explained to the AI and in README",
+          "46. Skydive, HeyClicky and Freefall action modes" in prompt.SYSTEM_PROMPT
+          and "47. Named agents and proactive suggestions" in prompt.SYSTEM_PROMPT
+          and all(s in readme for s in ("Skydive, HeyClicky and Freefall features", "Action modes (Freefall-style)",
+                                         "Safety gate", "Esc twice to stop", "Named agents (HeyClicky Clickys style)",
+                                         "Proactive suggestions (HeyClicky style)", "MCP client and server")))
+
+    guide_cfg = dict(cfg, action_mode="guide")
+    guide_out = tools.execute_tool("click", {"x": 100, "y": 100}, guide_cfg)
+    check("Guide mode explains and blocks clicks",
+          "Guide mode is on" in guide_out and "never clicks or types" in guide_out, guide_out)
+    dry_cfg = dict(cfg, action_mode="dry_run")
+    dry_out = tools.execute_tool("type_text", {"text": "hello"}, dry_cfg)
+    check("Dry-run mode plans a step and does not act",
+          "Dry-run mode is on" in dry_out and "Planned step: type_text" in dry_out, dry_out)
+    bg_cfg = dict(cfg, action_mode="background")
+    bg_block = tools.execute_tool("press_key", {"keys": "enter"}, bg_cfg)
+    check("Background mode blocks real key presses and asks for Drive mode",
+          "Background mode is on" in bg_block and "Drive mode" in bg_block, bg_block)
+    orig_bg_click = automation.background_click
+    orig_bg_type = automation.background_type_text
+    bg_calls = []
+    automation.background_click = lambda x, y: (bg_calls.append(("click", x, y)) or (True, "Background click pressed the control through Windows accessibility without moving the pointer."))
+    automation.background_type_text = lambda text: (bg_calls.append(("type", text)) or (True, "Background mode put the text into the focused field through Windows accessibility without moving the pointer."))
+    try:
+        bg_click = tools.execute_tool("click", {"x": 100, "y": 200}, bg_cfg)
+        bg_type = tools.execute_tool("type_text", {"text": "background words"}, bg_cfg)
+    finally:
+        automation.background_click = orig_bg_click
+        automation.background_type_text = orig_bg_type
+    check("Background mode sends clicks and text without moving the pointer",
+          "without moving the pointer" in bg_click and "without moving the pointer" in bg_type
+          and bg_calls and bg_calls[0][0] == "click" and bg_calls[1] == ("type", "background words"), str((bg_click, bg_type))[:220])
+
+    safe_cfg = dict(cfg, safety_gate=True, action_mode="drive")
+    hooks = DummyHooks()
+    hooks.allow = False
+    orig_type = automation.type_text
+    typed = []
+    automation.type_text = lambda text: typed.append(text)
+    try:
+        blocked_text = tools.execute_tool("type_text", {"text": "my password is hunter2"}, safe_cfg, hooks)
+        hooks.allow = True
+        allowed_text = tools.execute_tool("type_text", {"text": "my password is hunter2"}, safe_cfg, hooks)
+    finally:
+        automation.type_text = orig_type
+    check("Safety gate asks before typing credentials",
+          "Stopped" in blocked_text and "Typed" in allowed_text and typed == ["my password is hunter2"]
+          and any("passwords" in ask for ask in hooks.asks), str((blocked_text, allowed_text, hooks.asks))[:240])
+    tracker = modes.EscTracker(1.0)
+    check("Esc twice within one second is detected as stop",
+          tracker.hit(10.0) is False and tracker.hit(10.6) is True and tracker.hit(20.0) is False)
+    check("App watches for Esc twice and stops a running task",
+          "_start_esc_watcher" in open("clicker/app.py", encoding="utf-8").read()
+          and "GetAsyncKeyState" in open("clicker/app.py", encoding="utf-8").read())
+    mode_out = tools.execute_tool("computer_mode", {"action": "get"}, cfg)
+    speed_out = tools.execute_tool("computer_mode", {"action": "set", "mode": "guide"}, cfg)
+    check("computer_mode tool reports and switches mode",
+          "Balanced" in mode_out and cfg.get("action_mode") == "guide" and "Guide" in speed_out, str((mode_out, speed_out))[:220])
+
+    folder = tempfile.mkdtemp(prefix="clicker_sky_")
+    env_keys = ("CLICKER_CONFIG", "CLICKER_AGENTS", "CLICKER_AGENTS_DIR", "CLICKER_SUGGESTIONS",
+                "CLICKER_NOTEBOOK", "CLICKER_MEMORY", "CLICKER_MCP")
+    old_env = {key: os.environ.get(key) for key in env_keys}
+    for key in env_keys:
+        os.environ[key] = os.path.join(folder, key.lower() + ".json")
+    os.environ["CLICKER_AGENTS_DIR"] = os.path.join(folder, "Agents")
+    memory.reset_store()
+    try:
+        quick_cfg = {"allow_control": True, "allow_files": True, "allow_commands": True}
+        guide_quick = localcmd.try_local("guide mode", quick_cfg)
+        mode_after_guide = quick_cfg.get("action_mode")
+        drive_quick = localcmd.try_local("drive mode", quick_cfg)
+        speed_quick = localcmd.try_local("action speed fast", quick_cfg)
+        check("Quick mode and speed commands work without an AI call",
+              bool(guide_quick) and "Guide" in guide_quick and mode_after_guide == "guide"
+              and bool(drive_quick) and quick_cfg.get("action_mode") == "drive"
+              and bool(speed_quick) and quick_cfg.get("action_speed") == "fast",
+              str((guide_quick, drive_quick, speed_quick))[:220])
+        pressed = []
+        orig_press = automation.press_key
+        automation.press_key = lambda combo, hold=0.0: pressed.append(combo)
+        try:
+            tab_out = localcmd.try_local("next tab", {"allow_control": True})
+            zoom_out = localcmd.try_local("zoom in", {"allow_control": True})
+        finally:
+            automation.press_key = orig_press
+        check("Quick tab and zoom commands work without an AI call",
+              bool(tab_out) and bool(zoom_out) and pressed == ["ctrl+tab", "ctrl+="], str((tab_out, zoom_out, pressed))[:200])
+
+        agent_cfg = {"base_dir": os.path.join(folder, "base")}
+        created = tools.execute_tool("agents", {"action": "create", "name": "Research Agent", "role": "Researcher",
+                                                "instructions": "Give short sourced answers.", "color": "blue"}, agent_cfg)
+        remembered = tools.execute_tool("agents", {"action": "remember", "name": "Research", "text": "Prefers short reports."}, agent_cfg)
+        recalled = tools.execute_tool("agents", {"action": "recall", "name": "Research", "query": "short"}, agent_cfg)
+        logged = tools.execute_tool("agents", {"action": "log", "name": "Research", "question": "Hi", "answer": "Hello"}, agent_cfg)
+        wrote = tools.execute_tool("agents", {"action": "write_file", "name": "Research", "filename": "plan.md", "content": "# Plan"}, agent_cfg)
+        listed = tools.execute_tool("agents", {"action": "list"}, agent_cfg)
+        files = tools.execute_tool("agents", {"action": "files", "name": "Research"}, agent_cfg)
+        got = tools.execute_tool("agents", {"action": "get", "name": "Research"}, agent_cfg)
+        agent_obj = agents.get_agent("Research")
+        readme_path = os.path.join(agent_obj["folder"], "README.md") if agent_obj else ""
+        check("Named agents keep instructions, memory, history and files",
+              "Created agent Research Agent" in created and "Saved to Research Agent's memory" in remembered
+              and "Prefers short reports" in recalled and "Saved chat" in logged and "plan.md" in wrote
+              and "Research Agent" in listed and "plan.md" in files and "Short sourced" not in got
+              and "Give short sourced answers" in got and "Prefers short reports" in got
+              and os.path.isfile(readme_path) and os.path.isfile(os.path.join(agent_obj["folder"], "plan.md")),
+              str((created, recalled, files, got))[:260])
+        deleted_agent = tools.execute_tool("agents", {"action": "delete", "name": "Research"}, agent_cfg)
+        check("Named agents can be deleted while files stay", "Deleted agent" in deleted_agent and agents.list_agents() == [], deleted_agent)
+
+        store = memory.get_store()
+        now = datetime.now()
+        notebook.add_event("Team meeting", (now + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M"), location="Room 4")
+        store.add_reminder("Call the bank", (now + timedelta(minutes=25)).isoformat())
+        notebook.add_missed_call("555-0100", "Alice")
+        sug_list = tools.execute_tool("suggestions", {"action": "list"}, agent_cfg)
+        items = suggestions.generate()
+        first = items[0] if items else {}
+        adjusted = tools.execute_tool("suggestions", {"action": "adjust", "id": first.get("id", ""), "change": "Keep it short"}, agent_cfg)
+        dismissed = tools.execute_tool("suggestions", {"action": "dismiss", "id": first.get("id", "")}, agent_cfg)
+        after_dismiss = tools.execute_tool("suggestions", {"action": "list"}, agent_cfg)
+        fake_app_calls = []
+        class FakeApp:
+            def post(self, fn):
+                fn()
+            def start_task(self, prompt):
+                fake_app_calls.append(prompt)
+        hooks2 = DummyHooks()
+        hooks2.app = FakeApp()
+        remaining = suggestions.generate()
+        target = remaining[0] if remaining else {}
+        accepted = tools.execute_tool("suggestions", {"action": "do", "id": target.get("id", "")}, agent_cfg, hooks2)
+        quick_sug = localcmd.try_local("suggestions", {"allow_control": True})
+        check("Proactive suggestions use schedule, reminders and missed calls",
+              "Plan my day" in sug_list and "Call the bank" in sug_list and "Team meeting" in sug_list
+              and "Alice" in sug_list and "Adjusted suggestion" in adjusted and "Dismissed suggestion" in dismissed
+              and first.get("title", "zzz") not in after_dismiss and "Started suggestion" in accepted
+              and fake_app_calls and bool(quick_sug) and "Suggestions" in quick_sug,
+              str((sug_list, adjusted, dismissed, accepted, fake_app_calls))[:280])
+
+        mcp.add_server("clicker_self", sys.executable, ["-m", "clicker.mcp_server"],
+                       env={"PYTHONPATH": os.getcwd(), "CLICKER_CONFIG": os.environ["CLICKER_CONFIG"]})
+        server_tools = mcp.execute_mcp({"action": "tools", "server": "clicker_self"})
+        server_call = mcp.execute_mcp({"action": "call", "server": "clicker_self", "tool": "system_info", "params": {}})
+        server_removed = mcp.execute_mcp({"action": "remove_server", "name": "clicker_self"})
+        check("Clicker runs as an MCP server for other agents",
+              "system_info" in server_tools and ("Local time" in server_call or "Computer:" in server_call)
+              and "Removed" in server_removed,
+              str((server_tools[:120], server_call[:180], server_removed))[:260])
     finally:
         memory.reset_store()
         for key, value in old_env.items():

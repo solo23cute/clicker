@@ -18,8 +18,8 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from . import artkit, automation, coding, designkit, devices, export as export_mod, gamekit, homekit, knowledge, localai, localcmd, mcp, media, memory, model3d, news, notebook, research, screen as screen_mod, share as share_mod, streamer, timers, workflows
-from .config import DEFAULT_IMAGE_ENDPOINT, output_dir
+from . import agents, artkit, automation, coding, designkit, devices, export as export_mod, gamekit, homekit, knowledge, localai, localcmd, mcp, media, memory, modes, model3d, news, notebook, research, screen as screen_mod, share as share_mod, streamer, suggestions, timers, workflows
+from .config import DEFAULT_IMAGE_ENDPOINT, output_dir, save_config
 from .prompt import to_screen
 from .screen import virtual_screen
 
@@ -270,8 +270,8 @@ def tool_schemas():
          _obj({"image_path": _STR, "output_path": _STR, "action": {"type": "string", "enum": ["resize", "square", "crop", "rotate", "blur", "sharpen", "grayscale", "sepia", "round", "caption"]}, "width": _INT, "height": _INT, "x": _INT, "y": _INT, "crop_w": _INT, "crop_h": _INT, "angle": _NUM, "radius": _INT, "text": _STR, "blur_radius": _INT}, ["image_path"])),
         ("find_tutorials", "Find real tutorial videos and guides for any topic: cooking, streaming, coding, crafts, AI tools, a project, anything. kind 'video' searches YouTube, 'tiktok' searches TikTok, 'article' searches written guides, 'free' searches free courses and tools. Returns titles and links. Use open_webpage on a link to read the steps, then explain them in simple words.",
          _obj({"topic": _STR, "kind": {"type": "string", "enum": ["video", "tiktok", "article", "free"]}, "limit": _INT}, ["topic"])),
-        ("accounts", "Connect and manage ALL of the user's accounts with no limit: Gmail, Google, YouTube, Twitch, TikTok, Instagram, X, Discord, GitHub, Outlook and more. action 'add' saves an account (service, email, label, password or Gmail app password, notes); 'list' shows every connected account (never passwords); 'update' changes notes or password; 'remove' forgets one; 'open' opens the service sign-in page in the browser; 'help' explains how to make a free Gmail app password. Passwords are encrypted on the PC. Never print a password in chat.",
-         _obj({"action": {"type": "string", "enum": ["add", "list", "update", "remove", "open", "help"]}, "service": _STR, "email": _STR, "label": _STR, "password": _STR, "notes": _STR, "query": _STR, "imap_host": _STR, "smtp_host": _STR}, ["action"])),
+        ("accounts", "Connect and manage ALL of the user's accounts with no limit from a catalog of 100+ apps and services (Gmail, Google, YouTube, Twitch, TikTok, Instagram, X, Discord, GitHub, Outlook, Notion, Slack, Teams, Drive, Figma, Steam, banking and more). You can add several accounts for the same app and label them Work, Personal or anything else. action 'add' saves an account (service, email, label, password or Gmail app password, notes); 'list' shows every connected account (never passwords); 'update' changes notes, label or password; 'remove' forgets one; 'open' opens the service sign-in page in the browser; 'apps' lists the catalog count and examples; 'help' explains how to make a free Gmail app password. Passwords are encrypted on the PC. Never print a password in chat.",
+         _obj({"action": {"type": "string", "enum": ["add", "list", "update", "remove", "open", "apps", "help"]}, "service": _STR, "email": _STR, "label": _STR, "password": _STR, "notes": _STR, "query": _STR, "imap_host": _STR, "smtp_host": _STR}, ["action"])),
         ("gmail", "Work with any connected Gmail account using its app password. action 'inbox' lists newest mail (optional unread_only, text, limit); 'search' finds mail by words; 'read' reads one message by uid; 'send' sends or replies to email (account, to, subject, body, cc); 'help' explains Gmail app passwords. You may add as many Gmail accounts as the user has. Always read back a draft and get the user's OK before sending or deleting.",
          _obj({"action": {"type": "string", "enum": ["inbox", "search", "read", "send", "help"]}, "account": _STR, "uid": _STR, "text": _STR, "limit": _INT, "unread_only": _BOOL, "to": _STR, "subject": _STR, "body": _STR, "cc": _STR}, ["action"])),
         ("timer", "Set, list or cancel a timer or Pomodoro like Alexa-style Jarvis assistants. action 'start' with minutes and/or seconds (or duration like '10 minutes'), optional label; 'pomodoro' starts a 25-minute focus timer (optional minutes); 'list' shows active timers with time left; 'cancel' removes one by id. Timers alert the user with sound and text when they finish while Clicker is open.",
@@ -288,6 +288,12 @@ def tool_schemas():
          _obj({"action": {"type": "string", "enum": ["status", "models", "pull", "recommend"]}, "model": _STR, "name": _STR}, ["action"])),
         ("mcp", "Connect Clicker to MCP (Model Context Protocol) servers to use tools from other open-source Jarvis and AI projects. action 'list_servers' shows saved servers; 'add_server' saves one with name, command and cmd_args (list of arguments); 'remove_server' with name; 'tools' with optional server lists the tools a server offers; 'call' with server, tool and params (JSON object) runs one tool and returns its text; 'status' tests saved servers. Only servers saved by the user can run.",
          _obj({"action": {"type": "string", "enum": ["list_servers", "add_server", "remove_server", "tools", "call", "status"]}, "server": _STR, "name": _STR, "command": _STR, "cmd_args": {"type": "array", "items": _STR}, "env": {"type": "object"}, "tool": _STR, "params": {"type": "object"}}, ["action"])),
+        ("computer_mode", "Show or switch Clicker's Skydive/Freefall-style action mode and speed. action 'get' or 'status' shows the mode and speed; 'set' with mode drive (real mouse and keyboard), guide (explain and point, never click or type), dry_run (plan each step and never act) or background (use Windows accessibility to click or type without moving the pointer); 'speed' with deliberate, balanced or fast controls click and typing speed; 'reset' returns to drive and balanced. Use this when the user asks for guide mode, dry-run, background mode, drive mode, action speed, or asks what mode Clicker is in.",
+         _obj({"action": {"type": "string", "enum": ["get", "status", "set", "speed", "reset"]}, "mode": {"type": "string", "enum": ["drive", "guide", "dry_run", "background"]}, "speed": {"type": "string", "enum": ["deliberate", "balanced", "fast"]}}, ["action"])),
+        ("agents", "Manage named Jarvis agents (like HeyClicky Clickys). Each agent has its own instructions, role, memory, chat history and folder. action 'create' with name, optional instructions, role and color; 'list'; 'get' with name; 'update' with name and new_name, instructions, role or color; 'delete' with name; 'remember' with name and text; 'recall' with name and optional query; 'log' with name, question and answer; 'history' with name; 'write_file' with name, filename and content; 'files' with name. Use this when the user asks to create a named agent, asks an agent to remember something, or wants separate long-lived helpers like a research agent, coding agent or writing agent.",
+         _obj({"action": {"type": "string", "enum": ["create", "list", "get", "update", "delete", "remember", "recall", "log", "history", "write_file", "files"]}, "name": _STR, "new_name": _STR, "role": _STR, "color": _STR, "instructions": _STR, "text": _STR, "query": _STR, "id": _STR, "question": _STR, "answer": _STR, "filename": _STR, "content": _STR}, ["action"])),
+        ("suggestions", "Show proactive suggestions for what Clicker can take off the user's plate, like HeyClicky. Suggestions come from today's schedule, reminders, unseen missed calls and recent notes. action 'list' shows suggestions with ids, time and plans; 'do' with id starts one now; 'adjust' with id and change edits its plan before running; 'dismiss' with id hides one; 'reset' clears dismissed and accepted suggestions. Use this when the user asks what they should do, what can you take off my plate, for suggestions or for a morning check-in.",
+         _obj({"action": {"type": "string", "enum": ["list", "do", "adjust", "dismiss", "reset"]}, "id": _STR, "change": _STR, "text": _STR, "limit": _INT}, ["action"])),
     ]
     tools = []
     for name, description, params in specs:
@@ -888,6 +894,22 @@ def execute_tool(name, args, cfg, hooks=None):
     if name == "run_command" and not cfg.get("allow_commands", True):
         return "Running commands is turned off in Clicker settings. Ask the user to turn it on."
 
+    block = modes.mode_block(name, args, cfg)
+    if block:
+        return block
+    if cfg.get("safety_gate"):
+        sensitive = modes.sensitive_reason(name, args)
+        if sensitive:
+            allowed = False
+            if hooks is not None and hasattr(hooks, "confirm"):
+                allowed = bool(hooks.confirm("Clicker wants to %s. Allow this?" % sensitive))
+            if not allowed:
+                return "Stopped: Clicker needs your OK before it can %s." % sensitive
+    if name in CONTROL_TOOLS and (cfg.get("action_speed") or "").strip().lower() in modes.SPEEDS:
+        delay = modes.action_delay(cfg)
+        if delay > 0:
+            time.sleep(delay)
+
     try:
         if name == "move_mouse":
             x, y = _point(args)
@@ -898,6 +920,11 @@ def execute_tool(name, args, cfg, hooks=None):
                 x, y = _point(args)
             else:
                 x = y = None
+            if modes.current_mode(cfg) == "background":
+                if x is None or y is None:
+                    x, y = screen_mod.cursor_pos()
+                ok, msg = automation.background_click(x, y)
+                return msg
             automation.click(x, y, args.get("button", "left"), bool(args.get("double", False)))
             return "Clicked."
         if name == "drag_mouse":
@@ -908,6 +935,9 @@ def execute_tool(name, args, cfg, hooks=None):
             return "Dragged from (%d, %d) to (%d, %d)." % (start[0], start[1], end[0], end[1])
         if name == "type_text":
             text = str(args.get("text", ""))
+            if modes.current_mode(cfg) == "background":
+                ok, msg = automation.background_type_text(text)
+                return msg
             automation.type_text(text)
             return "Typed %d characters." % len(text)
         if name == "press_key":
@@ -1185,6 +1215,51 @@ def execute_tool(name, args, cfg, hooks=None):
             return open_webpage(args.get("url", ""), args.get("max_chars", 6000))
         if name == "get_weather":
             return get_weather(args.get("city", ""), cfg=cfg)
+        if name == "computer_mode":
+            action = str(args.get("action") or "get").strip().lower()
+            hook_app = getattr(hooks, "app", None) if hooks is not None else None
+            if action in ("get", "status", "show"):
+                return modes.mode_summary(cfg)
+            if action in ("set", "mode", "switch"):
+                try:
+                    mode = modes.set_mode(cfg, args.get("mode", "drive"))
+                except ValueError as exc:
+                    return str(exc)
+                if hook_app is not None and isinstance(getattr(hook_app, "cfg", None), dict):
+                    hook_app.cfg["action_mode"] = mode
+                    try:
+                        save_config(hook_app.cfg)
+                    except OSError:
+                        pass
+                return "Action mode set.\n" + modes.mode_summary(cfg)
+            if action in ("speed", "set_speed"):
+                try:
+                    speed = modes.set_speed(cfg, args.get("speed", "balanced"))
+                except ValueError as exc:
+                    return str(exc)
+                if hook_app is not None and isinstance(getattr(hook_app, "cfg", None), dict):
+                    hook_app.cfg["action_speed"] = speed
+                    try:
+                        save_config(hook_app.cfg)
+                    except OSError:
+                        pass
+                return "Action speed set to %s.\n%s" % (speed, modes.mode_summary(cfg))
+            if action in ("reset", "default"):
+                modes.set_mode(cfg, "drive")
+                modes.set_speed(cfg, "balanced")
+                if hook_app is not None and isinstance(getattr(hook_app, "cfg", None), dict):
+                    hook_app.cfg["action_mode"] = "drive"
+                    hook_app.cfg["action_speed"] = "balanced"
+                    try:
+                        save_config(hook_app.cfg)
+                    except OSError:
+                        pass
+                return "Action mode reset.\n" + modes.mode_summary(cfg)
+            return "Unknown computer_mode action. Use get, set, speed or reset."
+        if name == "agents":
+            return agents.execute_agents(args, cfg=cfg)
+        if name == "suggestions":
+            return suggestions.execute_suggestions(args, cfg=cfg, hooks=hooks)
         if name == "get_news":
             return news.execute_news(args)
         if name == "media":

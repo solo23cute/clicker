@@ -13,7 +13,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-from . import agent, ai, autonomy, automation, localcmd, memory, theme, tutorial, workflows
+from . import agent, ai, autonomy, automation, localcmd, memory, modes, theme, tutorial, workflows
 from .bridge import LocalBridge
 from .config import (
     AVATAR_SHAPES,
@@ -1223,6 +1223,7 @@ class ClickerApp:
         print("Close this window to quit.")
         self.restart_hotkeys()
         self.restart_wake_listener()
+        self._start_esc_watcher()
         self.bridge = LocalBridge(self)
         self.bridge.start()
         try:
@@ -1261,6 +1262,30 @@ class ClickerApp:
             self.root.after(1800, self._maybe_start_tutorial)
             self.root.after(3500, self._maybe_resume_mission)
         self.root.mainloop()
+
+    def _start_esc_watcher(self):
+        """Press Esc twice within one second to stop the current task, like Freefall."""
+        if os.name != "nt" or getattr(self, "_esc_thread", None) is not None:
+            return
+
+        def loop():
+            tracker = modes.EscTracker(1.0)
+            was_down = False
+            while not getattr(self, "closed_by_user", False):
+                try:
+                    down = bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+                    busy = bool(getattr(self, "busy", False))
+                    if down and not was_down and busy and tracker.hit():
+                        self.post(self.cancel_running)
+                    if not busy:
+                        tracker.reset()
+                    was_down = down
+                except Exception:
+                    return
+                time.sleep(0.04)
+
+        self._esc_thread = threading.Thread(target=loop, daemon=True)
+        self._esc_thread.start()
 
     def restart_hotkeys(self):
         for thread in self.hotkeys:

@@ -5,7 +5,7 @@ import os
 import re
 import time
 
-from . import automation, media, memory, news, screen as screen_mod, timers
+from . import automation, media, memory, modes, news, screen as screen_mod, suggestions, timers
 
 LAST_NUMBERS = []
 _SCROLL_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -54,6 +54,32 @@ def try_local(text, cfg, annotate=None):
     if not raw:
         return None
     allow_control = bool(cfg.get("allow_control", True))
+
+    m = re.match(r"^(?:(?:set|switch to|use)\s+)?(guide|dry[\s-]?run|background|drive)(?:\s+mode)?$", low)
+    if m:
+        mode = modes.set_mode(cfg, m.group(1))
+        try:
+            from .config import save_config
+            save_config(cfg)
+        except Exception:
+            pass
+        return "Action mode is now %s.\n%s" % (mode.replace("_", "-"), modes.mode_summary(cfg))
+    if low in ("mode", "action mode", "what mode are you in", "computer mode"):
+        return modes.mode_summary(cfg)
+    m = re.match(r"^(?:(?:set|switch|use)\s+)?(?:action\s+)?speed\s+(deliberate|balanced|fast)$", low)
+    if m:
+        try:
+            speed = modes.set_speed(cfg, m.group(1))
+        except ValueError as exc:
+            return str(exc)
+        try:
+            from .config import save_config
+            save_config(cfg)
+        except Exception:
+            pass
+        return "Action speed is now %s." % speed
+    if low in ("suggestions", "what should i do", "what should i do today", "what can you take off my plate", "ideas for today"):
+        return suggestions.format_suggestions(limit=3)
 
     if low in ("what time is it", "what's the time", "what is the time", "time"):
         return "It is %s." % datetime.datetime.now().strftime("%I:%M %p").lstrip("0")
@@ -202,4 +228,15 @@ def try_local(text, cfg, annotate=None):
     m = re.match(r"^(?:news|headlines|latest news)(?:\s+(?:(?:about|on|for)\s+)?(.+))?$", raw, re.I)
     if m:
         return news.get_news(topic=(m.group(1) or "").strip())
+
+    quick_keys = {
+        "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab", "new tab": "ctrl+t",
+        "close tab": "ctrl+w", "refresh page": "f5", "reload page": "f5",
+        "zoom in": "ctrl+=", "zoom out": "ctrl+-",
+    }
+    if low in quick_keys:
+        if not allow_control:
+            return None
+        automation.press_key(quick_keys[low])
+        return "Pressed %s." % quick_keys[low]
     return None
