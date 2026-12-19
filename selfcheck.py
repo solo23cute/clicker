@@ -1254,6 +1254,7 @@ def _run_checks():
     test_projects_and_more()
     test_free_colors_voices()
     test_anywhere_and_projects()
+    test_phone_assistant_and_organizer()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -3425,6 +3426,124 @@ def test_anywhere_and_projects():
           and "Anywhere link" in readme and "Publish to GitHub and install" in readme
           and "Start anywhere link" in open("clicker/app.py", encoding="utf-8").read()
           and "https://github.com/cloudflare/cloudflared" in open("clicker/anywhere.py", encoding="utf-8").read())
+
+
+def test_phone_assistant_and_organizer():
+    import shutil
+    import threading
+    import time
+    from types import SimpleNamespace
+    from clicker import config as config_mod, phone as phone_mod, prompt, tools
+
+    schemas = {t["function"]["name"]: t["function"] for t in tools.tool_schemas()}
+    ph_schema = schemas.get("phone_assistant", {})
+    actions = ph_schema.get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+    check("phone assistant tool is available with organizer actions",
+          "phone_assistant" in tools.CONTROL_TOOLS and "phone_assistant" in schemas
+          and all(a in actions for a in ("status", "stats", "list_apps", "open_app", "app_info", "uninstall",
+                                         "open_settings", "read_screen", "tap", "swipe", "back", "home",
+                                         "recents", "notifications", "quick_settings")))
+    main_java = open("android/java/com/clicker/app/MainActivity.java", encoding="utf-8").read()
+    svc_java = open("android/java/com/clicker/app/ClickerAccessibilityService.java", encoding="utf-8").read()
+    manifest = open("android/AndroidManifest.xml", encoding="utf-8").read()
+    readme = open("README.md", encoding="utf-8").read()
+    page_src = open("clicker/phone.py", encoding="utf-8").read()
+    check("Android app has phone organizer and controls",
+          all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
+                                        "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
+          and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
+          and 'android:versionName="3.0.0"' in manifest)
+    check("phone page has organizer, remote bridge and mode panel",
+          all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
+                                       'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
+                                       'id="uncensoredChk"', 'id="modeSave"', "/api/phone/next", "/api/phone/done",
+                                       "function phonePoll", "runPhoneCommand", "phoneStats", "openPhonePanel",
+                                       "openAppInfo", "uninstallApp", "phoneRecents", "phoneQuickSettings")))
+    check("phone organizer and mode are explained to the AI and in README",
+          "41. Phone organizer and remote assistant" in prompt.SYSTEM_PROMPT
+          and "phone_assistant" in prompt.SYSTEM_PROMPT and "Organize phone" in prompt.SYSTEM_PROMPT
+          and "Organize and control your phone" in readme and "Tap **Mode** on the phone page" in readme)
+
+    folder = tempfile.mkdtemp(prefix="clicker_phone_")
+    old_cfg = os.environ.get("CLICKER_CONFIG")
+    os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    pport = sock.getsockname()[1]
+    sock.close()
+
+    class PhoneStub:
+        def __init__(self):
+            self.cfg = {"persona": "jarvis", "voice": "auto", "accent": "clicker", "allow_commands": True,
+                        "provider": "ollama", "model": "test", "uncensored": False}
+            self.busy = False
+
+        def remote_ask(self, text, speaker=None):
+            return "Reply: " + text
+
+    ph = phone_mod.PhoneServer(PhoneStub(), port=pport, code="PB1", bind="127.0.0.1", https_port=0)
+
+    def post_json(path, payload):
+        data = dict(payload)
+        data["code"] = "PB1"
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (pport, path), data=json.dumps(data).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        return urllib.request.urlopen(req, timeout=8)
+
+    ph.start()
+    try:
+        base = "http://127.0.0.1:%d" % pport
+        nxt = json.loads(urllib.request.urlopen(base + "/api/phone/next?code=PB1", timeout=5).read().decode())
+        check("phone bridge starts with no pending command", nxt.get("ok") is True and nxt.get("command") is None)
+        holder = {}
+        def run_cmd():
+            holder["result"] = ph.phone_command("stats", timeout=5)
+        worker = threading.Thread(target=run_cmd)
+        worker.start()
+        cmd = None
+        deadline = time.time() + 5
+        while time.time() < deadline and worker.is_alive():
+            nxt = json.loads(urllib.request.urlopen(base + "/api/phone/next?code=PB1", timeout=5).read().decode())
+            if nxt.get("command"):
+                cmd = nxt["command"]
+                break
+            time.sleep(0.1)
+        check("PC Jarvis sends a phone command to the phone page",
+              cmd is not None and cmd.get("action") == "stats" and bool(cmd.get("id")))
+        done = json.loads(post_json("/api/phone/done", {"id": cmd["id"] if cmd else "", "result": "{\"battery\":88}"}).read().decode())
+        worker.join(timeout=6)
+        check("phone page result returns to PC Jarvis",
+              done.get("ok") is True and holder.get("result") == "{\"battery\":88}", str((done, holder))[:200])
+        m0 = json.loads(urllib.request.urlopen(base + "/api/mode?code=PB1", timeout=5).read().decode())
+        ms = json.loads(post_json("/api/mode", {"uncensored": True}).read().decode())
+        m1 = json.loads(urllib.request.urlopen(base + "/api/mode?code=PB1", timeout=5).read().decode())
+        on_disk = json.load(open(os.path.join(folder, "config.json"), encoding="utf-8"))
+        post_json("/api/mode", {"uncensored": False}).read()
+        check("phone mode API reads and saves Uncensored mode honestly",
+              m0.get("ok") and m0.get("uncensored") is False and m0.get("provider") == "ollama"
+              and ms.get("ok") and ms.get("uncensored") is True and "Provider filters" in ms.get("message", "")
+              and "Hard safety limits remain" in ms.get("message", "")
+              and m1.get("uncensored") is True and on_disk.get("uncensored") is True, str((m0, ms, m1))[:240])
+    finally:
+        ph.stop()
+        if old_cfg is None:
+            os.environ.pop("CLICKER_CONFIG", None)
+        else:
+            os.environ["CLICKER_CONFIG"] = old_cfg
+        shutil.rmtree(folder, ignore_errors=True)
+
+    calls = []
+    class FakePhone:
+        def phone_command(self, action, params=None, timeout=25):
+            calls.append((action, params, timeout))
+            return "Phone says battery 88%."
+    hooks = SimpleNamespace(app=SimpleNamespace(phone=FakePhone()))
+    res = tools.execute_tool("phone_assistant", {"action": "open_settings", "panel": "wifi"},
+                             {"allow_control": True}, hooks=hooks)
+    off = tools.execute_tool("phone_assistant", {"action": "stats"}, {"allow_control": False}, hooks=hooks)
+    check("phone_assistant tool routes to the phone bridge and respects PC control setting",
+          res == "Phone says battery 88%." and calls and calls[0][0] == "open_settings"
+          and calls[0][1].get("panel") == "wifi" and "PC control is turned off" in off, str((res, calls, off))[:200])
 
 
 def test_downloads_and_mac():

@@ -853,9 +853,10 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <div class="jarvisbar"><button id="jarvisBtn" type="button"><span class="jorb"></span>Jarvis <small>tap and talk</small></button></div>
 <div id="wave" class="wave" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <div id="log"></div>
-<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><button id="anywhereBtn" type="button" class="miniBtn">Anywhere</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
+<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><button id="anywhereBtn" type="button" class="miniBtn">Anywhere</button><button id="modeBtn" type="button" class="miniBtn">Mode</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
 <div id="chips">
 <button data-say="Help me plan my day. Ask me what I need to do, then make a simple plan and set reminders for the important things.">Plan my day</button>
+<button data-say="Help me organize my week and schedule my tasks: ask me what matters, make a simple plan, then add the reminders and scheduled tasks for me.">Organize my week</button>
 <button data-say="What is on my schedule and reminders today?">My schedule</button>
 <button data-say="Help me plan my stream schedule for this week and set reminders before each stream.">Stream schedule</button>
 <button data-say="Where did I leave off on my projects? Check what you remember and tell me the next step.">Where did I leave off?</button>
@@ -870,20 +871,30 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <button id="projectsBtn">My projects</button>
 <button id="makeGameBtn">Make a game</button>
 <button id="phoneControlBtn">Phone control</button>
+<button id="organizeBtn">Organize phone</button>
 <button id="scheduleBtn">Schedule tasks</button>
 <button id="stopBtn">Stop</button>
 </div>
 <div id="phoneCtl" hidden style="position:fixed;inset:0;z-index:60;background:rgba(2,10,20,.96);padding:18px;overflow:auto;color:#e6fbff">
-  <h2 style="color:#22d3ee;margin:4px 0 8px">Phone control</h2>
-  <p id="pcNote" style="color:#a5f3fc">Open any app on your phone, including games from Google Play, then read the screen and tap buttons from the Clicker bubble or here.</p>
+  <h2 style="color:#22d3ee;margin:4px 0 8px">Phone organizer &amp; control</h2>
+  <p id="pcNote" style="color:#a5f3fc">Open any app on your phone, including games from Google Play, check storage and battery, jump to phone settings, open app info to clear cache or uninstall, and let Jarvis read the screen and tap buttons.</p>
+  <div id="pcStats" style="color:#a5f3fc;font-size:13px;margin:6px 0">Tap to refresh phone info.</div>
   <div id="pcStatus" style="color:#fde68a;margin:8px 0"></div>
-  <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+  <div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
+    <button id="pcOrganize" type="button">Ask Jarvis to organize my phone</button>
+    <button id="pcSchedule" type="button">Schedule tasks</button>
+    <button id="pcClose" type="button">Close</button>
+  </div>
+  <h3 style="color:#a5f3fc;font-size:15px;margin:10px 0 4px">Phone settings shortcuts</h3>
+  <div id="pcPanels" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0"></div>
+  <div style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
     <button id="pcAccess" type="button">1. Turn on phone control</button>
     <button id="pcOverlay" type="button">2. Allow floating bubble</button>
     <button id="pcShow" type="button">3. Show floating bubble</button>
-    <button id="pcClose" type="button">Close</button>
   </div>
-  <p style="color:#7dd3fc;font-size:13px">Only the Clicker Android app can control other apps. Chrome on the phone cannot. Android needs Accessibility and Display over other apps permissions. Some games block automation or need a human player; Clicker cannot make payments or earn rewards.</p>
+  <p style="color:#7dd3fc;font-size:13px">Only the Clicker Android app can control other apps. Chrome on the phone cannot. Android needs Accessibility and Display over other apps permissions. Android asks you to confirm an uninstall. Some games block automation or need a human player; Clicker cannot make payments or earn rewards, or bypass locks.</p>
+  <h3 style="color:#a5f3fc;font-size:15px;margin:10px 0 4px">Apps on this phone</h3>
+  <input id="pcSearch" placeholder="Search apps..." maxlength="40">
   <div id="pcApps"></div>
 </div>
 <div id="voicePanel" class="panel" hidden>
@@ -929,6 +940,14 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <input id="repoName" placeholder="yourname/my-game" maxlength="200">
   <div><button id="repoOpen" type="button">Open install link</button><button id="projectsClose" type="button" class="alt">Close</button></div>
   <p>A public repo with GitHub Pages turned on opens at https://yourname.github.io/repo/ . On Android Chrome tap Install app or Add to Home screen; on iPhone Safari tap Share > Add to Home screen.</p>
+</div>
+<div id="modePanel" class="panel" hidden>
+  <h2>Assistant mode</h2>
+  <p>Uncensored mode lets Jarvis answer adult, rude, edgy or dark requests with fewer refusals. The AI provider still has its own filter: for the least filtered help, use the Ollama uncensored provider on your PC (free, offline). Clicker still keeps hard safety limits: no minors, no serious harm to real people, no malware or real private data.</p>
+  <label style="display:flex;align-items:center;gap:8px;color:#e6fbff;font-size:15px"><input type="checkbox" id="uncensoredChk" style="width:auto;margin:0"> Uncensored mode (adult, direct answers)</label>
+  <div id="modeStatus"></div>
+  <div><button id="modeSave" type="button">Save mode</button><button id="modeClose" type="button" class="alt">Close</button></div>
+  <p>To change the AI provider, open Clicker Settings on your PC. Uncensored mode cannot remove a provider's own filter or bypass Android permissions.</p>
 </div>
 <div id="callOverlay" hidden>
   <div id="callOrb"></div>
@@ -1083,32 +1102,72 @@ $('scheduleBtn').addEventListener('click', ()=>{
   if(!code) askCode();
   location.href = '/schedule?code=' + encodeURIComponent(code);
 });
+const pcPanelDefs = [['wifi','Wi-Fi'],['bluetooth','Bluetooth'],['data','Mobile data'],['storage','Storage'],['battery','Battery'],['apps','Apps'],['sound','Sound'],['display','Display'],['notifications','Notifications'],['location','Location'],['security','Security'],['accessibility','Accessibility'],['settings','All settings']];
+let pcAppsCache = [];
+function pcRenderPanels(){
+  const holder = $('pcPanels');
+  if(holder.dataset.ready) return;
+  holder.dataset.ready = '1';
+  pcPanelDefs.forEach(function(def){
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = def[1];
+    b.style.cssText = 'margin:4px 6px 4px 0;padding:8px 12px;border-radius:12px;border:1px solid #22d3ee;background:#0b1f33;color:#e6fbff;font-size:13px';
+    b.addEventListener('click', function(){ if(Android && Android.openPhonePanel){ try{ Android.openPhonePanel(def[0]); }catch(e){} } else { add('bot', 'Phone settings shortcuts need the Clicker Android app.'); } });
+    holder.appendChild(b);
+  });
+}
+function renderPcApps(){
+  const box = $('pcApps');
+  box.innerHTML = '';
+  const q = ($('pcSearch').value || '').trim().toLowerCase();
+  const apps = pcAppsCache.filter(function(a){ return !q || String(a.name || '').toLowerCase().indexOf(q) >= 0 || String(a.package || '').toLowerCase().indexOf(q) >= 0; }).slice(0, 100);
+  if(!apps.length){ box.innerHTML = '<p style="color:#7dd3fc;font-size:13px">No apps match.</p>'; return; }
+  apps.forEach(function(a){
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid rgba(34,211,238,.15)';
+    const name = document.createElement('span');
+    name.textContent = a.name; name.style.cssText = 'flex:1;color:#e6fbff;font-size:14px';
+    const open = document.createElement('button');
+    open.type = 'button'; open.textContent = 'Open';
+    open.style.cssText = 'padding:6px 10px;border-radius:10px;border:1px solid #22d3ee;background:#0e7490;color:#fff;font-size:12px';
+    open.addEventListener('click', function(){ try{ Android.openApp(a.package); }catch(e){ add('bot', 'Could not open that app.'); } });
+    const info = document.createElement('button');
+    info.type = 'button'; info.textContent = 'App info';
+    info.style.cssText = 'padding:6px 10px;border-radius:10px;border:1px solid #22d3ee;background:#0b1f33;color:#e6fbff;font-size:12px';
+    info.addEventListener('click', function(){ if(Android.openAppInfo){ try{ Android.openAppInfo(a.package); }catch(e){} } });
+    row.appendChild(name); row.appendChild(open); row.appendChild(info); box.appendChild(row);
+  });
+}
 function pcRefresh(){
-  const status = $('pcStatus'), note = $('pcNote'), box = $('pcApps');
+  const status = $('pcStatus'), note = $('pcNote'), stats = $('pcStats'), box = $('pcApps');
+  pcRenderPanels();
   if(!Android || !Android.phoneControlInfo){
-    note.textContent = 'Phone control works inside the Clicker Android app. Tap Install Android app, open Clicker.apk, then paste your phone link.';
-    status.textContent = ''; box.innerHTML = '';
+    note.textContent = 'Phone organizer works inside the Clicker Android app. Tap Install Android app, open Clicker.apk, then paste your phone link.';
+    status.textContent = ''; box.innerHTML = ''; stats.textContent = '';
     return;
   }
   let info = {};
   try{ info = JSON.parse(Android.phoneControlInfo()); }catch(e){}
-  note.textContent = 'Open any app on your phone, including games from Google Play. Turn on phone control and the floating bubble, then open a game and tap the Clicker bubble to read the screen and tap its buttons.';
+  note.textContent = 'Check phone info, open settings shortcuts, open apps, and let Jarvis read the screen and tap buttons.';
   status.textContent = (info.enabled ? 'Phone control: ON. ' : 'Phone control: OFF. ') + (info.overlay ? 'Floating bubble: allowed.' : 'Floating bubble: not allowed yet.');
+  stats.textContent = '';
+  if(Android.phoneStats){
+    try{
+      const s = JSON.parse(Android.phoneStats());
+      if(s && !s.error){ stats.textContent = 'Battery ' + (s.battery >= 0 ? s.battery + '%' : '?') + (s.charging ? ' (charging)' : '') + '  |  Storage ' + s.free_gb + ' GB free of ' + s.total_gb + ' GB  |  ' + s.apps + ' apps  |  ' + s.model + '  |  Android ' + s.android; }
+    }catch(e){}
+  }
   box.innerHTML = '';
   if(!info.enabled){ return; }
-  let apps = [];
-  try{ apps = JSON.parse(Android.listApps()); }catch(e){}
-  apps.forEach(function(a){
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = 'Open ' + a.name;
-    b.style.cssText = 'margin:4px 6px 4px 0;padding:8px 12px;border-radius:12px;border:1px solid #22d3ee;background:#0b1f33;color:#e6fbff';
-    b.addEventListener('click', function(){ try{ Android.openApp(a.package); }catch(e){ add('bot', 'Could not open that app.'); } });
-    box.appendChild(b);
-  });
+  try{ pcAppsCache = JSON.parse(Android.listApps()); }catch(e){ pcAppsCache = []; }
+  renderPcApps();
 }
 $('phoneControlBtn').addEventListener('click', ()=>{ $('phoneCtl').hidden = false; pcRefresh(); });
+$('organizeBtn').addEventListener('click', ()=>{ $('phoneCtl').hidden = false; pcRefresh(); });
 $('pcClose').addEventListener('click', ()=>{ $('phoneCtl').hidden = true; });
+$('pcSearch').addEventListener('input', renderPcApps);
+$('pcOrganize').addEventListener('click', ()=>{ $('phoneCtl').hidden = true; send('Help me organize my phone. Use phone_assistant to check my phone stats and apps, then guide me and do it step by step. Start with storage and apps.'); });
+$('pcSchedule').addEventListener('click', ()=>{ if(!code) askCode(); location.href = '/schedule?code=' + encodeURIComponent(code); });
 $('pcAccess').addEventListener('click', ()=>{ if(Android && Android.openPhoneControlSettings) Android.openPhoneControlSettings(); });
 $('pcOverlay').addEventListener('click', ()=>{ if(Android && Android.openOverlaySettings) Android.openOverlaySettings(); });
 $('pcShow').addEventListener('click', ()=>{
@@ -1119,6 +1178,86 @@ $('pcShow').addEventListener('click', ()=>{
   pcRefresh();
 });
 document.addEventListener('visibilitychange', ()=>{ if(!$('phoneCtl').hidden) pcRefresh(); });
+
+async function loadMode(){
+  if(!code) return;
+  try{
+    const r = await fetch('/api/mode?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if(d.ok){ $('uncensoredChk').checked = !!d.uncensored; $('modeStatus').textContent = d.uncensored ? 'Uncensored mode is ON. Provider filters can still refuse some things.' : 'Uncensored mode is off.'; }
+  }catch(e){ $('modeStatus').textContent = 'Could not read the mode.'; }
+}
+$('modeBtn').addEventListener('click', function(){ $('modePanel').hidden = false; if(!code) askCode(); loadMode(); });
+$('modeClose').addEventListener('click', function(){ $('modePanel').hidden = true; });
+$('modeSave').addEventListener('click', async function(){
+  try{
+    const d = await api('/api/mode', {uncensored: !!$('uncensoredChk').checked});
+    $('modeStatus').textContent = d.message || (d.uncensored ? 'Uncensored mode saved: ON.' : 'Uncensored mode saved: off.');
+  }catch(e){ $('modeStatus').textContent = 'Problem: ' + e.message; }
+});
+
+function phoneFindApp(name){
+  const q = String(name || '').trim().toLowerCase();
+  if(!q) return null;
+  let apps = [];
+  try{ apps = JSON.parse(Android.listApps()); }catch(e){ apps = []; }
+  let hit = apps.find(function(a){ return String(a.package || '').toLowerCase() === q; });
+  if(!hit) hit = apps.find(function(a){ return String(a.name || '').toLowerCase() === q; });
+  if(!hit) hit = apps.find(function(a){ return String(a.name || '').toLowerCase().indexOf(q) >= 0; });
+  return hit || null;
+}
+async function runPhoneCommand(action, p){
+  if(!Android) return 'This action needs the Clicker Android app.';
+  if(action === 'status' || action === 'info'){ return Android.phoneControlInfo ? Android.phoneControlInfo() : 'Phone control is not available.'; }
+  if(action === 'stats'){ return Android.phoneStats ? Android.phoneStats() : 'Phone stats are not available in this app version. Update Clicker.apk.'; }
+  if(action === 'list_apps'){ let apps=[]; try{ apps = JSON.parse(Android.listApps()); }catch(e){} return apps.map(function(a){ return a.name + ' (' + a.package + ')'; }).join('\n'); }
+  if(action === 'open_app'){
+    const a = phoneFindApp(p.app || p.name || p.text);
+    if(!a) return 'No app found with that name.';
+    return Android.openApp(a.package) ? 'Opened ' + a.name + '.' : 'Could not open ' + a.name + '.';
+  }
+  if(action === 'app_info'){
+    const a = phoneFindApp(p.app || p.name || p.text);
+    if(!a) return 'No app found with that name.';
+    return (Android.openAppInfo && Android.openAppInfo(a.package)) ? 'Opened Android app info for ' + a.name + '. You can clear cache, clear data or uninstall there.' : 'App info is not available.';
+  }
+  if(action === 'uninstall'){
+    const a = phoneFindApp(p.app || p.name || p.text);
+    if(!a) return 'No app found with that name.';
+    return (Android.uninstallApp && Android.uninstallApp(a.package)) ? 'Opened the Android uninstall screen for ' + a.name + '. The user must confirm on the phone.' : 'Uninstall is not available.';
+  }
+  if(action === 'open_settings'){
+    const panel = String(p.panel || 'settings').trim().toLowerCase();
+    if(!Android.openPhonePanel) return 'Open the phone Settings app manually. Update Clicker.apk for one-tap settings.';
+    return Android.openPhonePanel(panel) ? 'Opened phone settings: ' + panel + '.' : 'Could not open phone settings.';
+  }
+  if(action === 'read_screen'){ return Android.readScreen ? Android.readScreen() : 'Reading the screen needs phone control in Clicker.apk.'; }
+  if(action === 'tap'){ return Android.tap(Number(p.x) || 0, Number(p.y) || 0) ? 'Tapped.' : 'Could not tap. Turn on Phone control in Accessibility.'; }
+  if(action === 'swipe'){ return Android.swipe(Number(p.x1) || 0, Number(p.y1) || 0, Number(p.x2) || 0, Number(p.y2) || 0, Number(p.ms) || 400) ? 'Swiped.' : 'Could not swipe. Turn on Phone control in Accessibility.'; }
+  if(action === 'back'){ return Android.phoneBack() ? 'Went back on the phone.' : 'Could not go back.'; }
+  if(action === 'home'){ return Android.phoneHome() ? 'Went to the phone home screen.' : 'Could not go home.'; }
+  if(action === 'recents'){ return Android.phoneRecents ? (Android.phoneRecents() ? 'Opened recent apps.' : 'Could not open recent apps.') : 'Recents need the updated Clicker.apk.'; }
+  if(action === 'notifications'){ return Android.phoneNotifications ? (Android.phoneNotifications() ? 'Opened the notification shade.' : 'Could not open notifications.') : 'Notifications need the updated Clicker.apk.'; }
+  if(action === 'quick_settings'){ return Android.phoneQuickSettings ? (Android.phoneQuickSettings() ? 'Opened quick settings.' : 'Could not open quick settings.') : 'Quick settings need the updated Clicker.apk.'; }
+  return 'Unknown phone action: ' + action;
+}
+let phoneCmdBusy = false;
+async function phonePoll(){
+  if(!Android || !code || phoneCmdBusy) return;
+  try{
+    const r = await fetch('/api/phone/next?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if(!d.ok || !d.command) return;
+    phoneCmdBusy = true;
+    const c = d.command;
+    let out = '';
+    try{ out = await runPhoneCommand(c.action, c.params || {}); }catch(e){ out = 'Problem: ' + (e.message || e); }
+    try{ await api('/api/phone/done', {id: c.id, result: String(out)}); }catch(e){}
+    phoneCmdBusy = false;
+    if(!$('phoneCtl').hidden) pcRefresh();
+  }catch(e){ phoneCmdBusy = false; }
+}
+setInterval(phonePoll, 1500);
 $('wake').addEventListener('click', async ()=>{
   try{
     const res = await fetch('/api/wake?code=' + encodeURIComponent(code));
@@ -1440,6 +1579,8 @@ class PhoneServer:
         self.https_thread = None
         self.url = ""
         self.secure_url = ""
+        self._phone_lock = threading.Lock()
+        self._phone_pending = None
 
     def start(self):
         if self.port <= 0:
@@ -1620,6 +1761,11 @@ class PhoneServer:
                                       "name": "Clicker", "persona": personas_mod.persona_name(cfg_now),
                                       "voice": cfg_now.get("voice", "auto")})
                     return
+                if url.path == "/api/mode":
+                    cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
+                    self._json(200, {"ok": True, "uncensored": bool(cfg_now.get("uncensored", False)),
+                                      "provider": str(cfg_now.get("provider") or "free")})
+                    return
                 if url.path == "/api/voices":
                     from . import personas as personas_mod
                     cfg_now = getattr(self.server.clicker_app, "cfg", None) or {}
@@ -1644,6 +1790,16 @@ class PhoneServer:
                     from . import github_tools
                     self._json(200, {"ok": True, "local": list_web_projects(),
                                       "published": github_tools.list_published()})
+                    return
+                if url.path == "/api/phone/next":
+                    phone_srv = getattr(self.server, "clicker_phone", None)
+                    cmd = None
+                    if phone_srv is not None:
+                        with phone_srv._phone_lock:
+                            pending = phone_srv._phone_pending
+                            if pending is not None:
+                                cmd = {"id": pending["id"], "action": pending["action"], "params": pending["params"]}
+                    self._json(200, {"ok": True, "command": cmd})
                     return
                 if url.path == "/api/tasks":
                     store = getattr(self.server.clicker_app, "store", None)
@@ -1835,6 +1991,25 @@ class PhoneServer:
                     self._json(200, {"ok": True, "key": key, "label": label,
                                       "custom": personas_mod.custom_voices(cfg_now)})
                     return
+                if url.path == "/api/mode":
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    value = body.get("uncensored", False)
+                    if isinstance(value, str):
+                        value = value.strip().lower() in ("1", "true", "yes", "on")
+                    cfg_now["uncensored"] = bool(value)
+                    try:
+                        config_mod.save_config(cfg_now)
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save mode: %s" % exc})
+                        return
+                    self._json(200, {"ok": True, "uncensored": bool(cfg_now["uncensored"]),
+                                      "message": ("Uncensored mode saved: ON. Provider filters can still refuse some things; "
+                                                  "use Ollama uncensored on your PC for the least filtered help. "
+                                                  "Hard safety limits remain.")})
+                    return
                 if url.path == "/api/theme":
                     from . import theme as theme_mod
                     cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
@@ -1853,6 +2028,25 @@ class PhoneServer:
                         return
                     pal = theme_mod.palette(cfg_now)
                     self._json(200, {"ok": True, "accent": key, "palette": pal})
+                    return
+                if url.path == "/api/phone/done":
+                    phone_srv = getattr(self.server, "clicker_phone", None)
+                    cid = str(body.get("id") or "")
+                    result = str(body.get("result") or "")[:20000]
+                    matched = False
+                    event = None
+                    if phone_srv is not None:
+                        with phone_srv._phone_lock:
+                            pending = phone_srv._phone_pending
+                            if pending is not None and pending["id"] == cid:
+                                pending["result"] = result
+                                event = pending["event"]
+                                matched = True
+                    if matched:
+                        event.set()
+                        self._json(200, {"ok": True})
+                    else:
+                        self._json(404, {"ok": False, "error": "No matching phone command."})
                     return
                 if url.path == "/api/anywhere/start":
                     from . import anywhere as anywhere_mod
@@ -1911,6 +2105,7 @@ class PhoneServer:
         server.handle_error = lambda request, client_address: None
         server.clicker_code = code
         server.clicker_app = app
+        server.clicker_phone = self
         server.clicker_port = server.server_address[1]
         server.clicker_https_url = ""
         server.clicker_apk_path = apk_path()
@@ -1944,6 +2139,7 @@ class PhoneServer:
                     hserver.handle_error = lambda request, client_address: None
                     hserver.clicker_code = code
                     hserver.clicker_app = app
+                    hserver.clicker_phone = self
                     hserver.clicker_port = self.port
                     hserver.clicker_https_url = "https://%s:%d/?code=%s" % (host, https_port, code)
                     hserver.clicker_apk_path = apk_path()
@@ -1958,6 +2154,29 @@ class PhoneServer:
         print("Phone remote: %s (open this on your phone on the same Wi-Fi)" % self.url)
         if self.secure_url:
             print("Phone secure link (voice and app install, Android Chrome): %s" % self.secure_url)
+
+    def phone_command(self, action, params=None, timeout=25):
+        """Ask the connected Android phone to run one command and wait for its answer."""
+        if self.server is None:
+            return "The phone remote is off. Turn on the phone port in Clicker Settings."
+        action = str(action or "status").strip().lower()
+        try:
+            timeout = max(5, min(60, int(timeout or 25)))
+        except (TypeError, ValueError):
+            timeout = 25
+        pending = {"id": secrets.token_hex(6), "action": action, "params": dict(params or {}),
+                   "event": threading.Event(), "result": None}
+        with self._phone_lock:
+            self._phone_pending = pending
+        got = pending["event"].wait(timeout)
+        with self._phone_lock:
+            if self._phone_pending is pending:
+                self._phone_pending = None
+            result = pending.get("result")
+        if got and result is not None:
+            return str(result)
+        return ("The phone did not answer. Keep the Clicker Android app open on the phone and connected to this PC. "
+                "For tapping and reading screens, turn on Phone control (Accessibility) on the phone page.")
 
     def stop(self):
         try:

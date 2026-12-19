@@ -6,6 +6,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Environment;
+import android.os.StatFs;
 import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.net.http.SslError;
@@ -483,6 +487,139 @@ public class MainActivity extends Activity {
         return ClickerAccessibilityService.home();
     }
 
+    @JavascriptInterface
+    public boolean phoneRecents() {
+        return ClickerAccessibilityService.recents();
+    }
+
+    @JavascriptInterface
+    public boolean phoneNotifications() {
+        return ClickerAccessibilityService.notifications();
+    }
+
+    @JavascriptInterface
+    public boolean phoneQuickSettings() {
+        return ClickerAccessibilityService.quickSettings();
+    }
+
+    @JavascriptInterface
+    public String phoneStats() {
+        try {
+            JSONObject out = new JSONObject();
+            BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+            int pct = -1;
+            if (bm != null) {
+                pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            }
+            boolean charging = false;
+            try {
+                Intent battery = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (battery != null) {
+                    int status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL;
+                }
+            } catch (Exception ignored) {
+            }
+            StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
+            long freeBytes = stat.getAvailableBytes();
+            long totalBytes = stat.getTotalBytes();
+            Set<String> packages = new HashSet<String>();
+            for (ResolveInfo ri : launchableApps()) {
+                packages.add(ri.activityInfo.packageName);
+            }
+            out.put("battery", pct);
+            out.put("charging", charging);
+            out.put("free_gb", Math.round((freeBytes / 1073741824.0) * 10.0) / 10.0);
+            out.put("total_gb", Math.round((totalBytes / 1073741824.0) * 10.0) / 10.0);
+            out.put("apps", packages.size());
+            out.put("model", (Build.MANUFACTURER + " " + Build.MODEL).trim());
+            out.put("android", Build.VERSION.RELEASE);
+            return out.toString();
+        } catch (Exception exc) {
+            return "{\"error\":\"Could not read phone stats.\"}";
+        }
+    }
+
+    @JavascriptInterface
+    public boolean openPhonePanel(final String key) {
+        final String panel = key == null ? "" : key.trim().toLowerCase(Locale.US);
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                String action;
+                if ("wifi".equals(panel)) {
+                    action = Settings.ACTION_WIFI_SETTINGS;
+                } else if ("bluetooth".equals(panel)) {
+                    action = Settings.ACTION_BLUETOOTH_SETTINGS;
+                } else if ("data".equals(panel)) {
+                    action = Settings.ACTION_DATA_USAGE_SETTINGS;
+                } else if ("storage".equals(panel)) {
+                    action = Settings.ACTION_INTERNAL_STORAGE_SETTINGS;
+                } else if ("battery".equals(panel)) {
+                    action = Settings.ACTION_BATTERY_SAVER_SETTINGS;
+                } else if ("apps".equals(panel)) {
+                    action = Settings.ACTION_APPLICATION_SETTINGS;
+                } else if ("sound".equals(panel)) {
+                    action = Settings.ACTION_SOUND_SETTINGS;
+                } else if ("display".equals(panel)) {
+                    action = Settings.ACTION_DISPLAY_SETTINGS;
+                } else if ("notifications".equals(panel)) {
+                    action = "android.settings.NOTIFICATION_SETTINGS";
+                } else if ("location".equals(panel)) {
+                    action = Settings.ACTION_LOCATION_SOURCE_SETTINGS;
+                } else if ("security".equals(panel)) {
+                    action = Settings.ACTION_SECURITY_SETTINGS;
+                } else if ("accessibility".equals(panel)) {
+                    action = Settings.ACTION_ACCESSIBILITY_SETTINGS;
+                } else {
+                    action = Settings.ACTION_SETTINGS;
+                }
+                try {
+                    startActivity(new Intent(action));
+                } catch (Exception exc) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    } catch (Exception ignored) {
+                        Toast.makeText(MainActivity.this, "Open your phone Settings app.", Toast.LENGTH_LONG).show();
+                    }
+                }
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean openAppInfo(final String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + pkg.trim()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            return true;
+        } catch (Exception exc) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public boolean uninstallApp(final String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.parse("package:" + pkg.trim()));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            return true;
+        } catch (Exception exc) {
+            return false;
+        }
+    }
+
     private Button overlayButton(String label, View.OnClickListener listener) {
         Button button = new Button(this);
         button.setText(label);
@@ -573,19 +710,40 @@ public class MainActivity extends Activity {
         overlayPanel.addView(row1);
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.addView(overlayButton("Settings", new View.OnClickListener() {
+        row2.addView(overlayButton("Recents", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClickerAccessibilityService.recents();
+            }
+        }));
+        row2.addView(overlayButton("Quick", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClickerAccessibilityService.quickSettings();
+            }
+        }));
+        row2.addView(overlayButton("Notify", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClickerAccessibilityService.notifications();
+            }
+        }));
+        overlayPanel.addView(row2);
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        row3.addView(overlayButton("Settings", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openPhoneControlSettings();
             }
         }));
-        row2.addView(overlayButton("Hide", new View.OnClickListener() {
+        row3.addView(overlayButton("Hide", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 overlayPanel.setVisibility(View.GONE);
             }
         }));
-        overlayPanel.addView(row2);
+        overlayPanel.addView(row3);
         ScrollView scroll = new ScrollView(this);
         overlayContent = new LinearLayout(this);
         overlayContent.setOrientation(LinearLayout.VERTICAL);

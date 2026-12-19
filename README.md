@@ -419,7 +419,7 @@ Example requests:
   timer and Hang up. This is an in-app call, not a real phone number. Real
   phone numbers and mobile calls need a paid calling service.
 - New chips: **Plan my day**, **My schedule**, **Stream schedule**, **Where
-did I leave off?** and **Phone control**. **Change PC** lets you point the app
+did I leave off?** and   **Phone control**, **Organize phone** and **Mode**. **Change PC** lets you point the app
   at another PC link.
 - Rebuild after code changes with `python make_apk.py` (uses Android Studio's
   tools on this PC).
@@ -448,6 +448,27 @@ logins, payments or anti-cheat, and it cannot earn rewards in games. Games that
 draw only pictures (no readable buttons) may not give Clicker anything to tap,
 and fast action games usually need a human player. Only the Clicker Android app
 has phone control; Chrome on the phone does not.
+
+### Organize and control your phone with Jarvis
+
+Tap **Organize phone** on the phone page to see battery, storage, app count and
+phone model, open phone settings shortcuts (Wi-Fi, Bluetooth, mobile data,
+storage, battery, apps, sound, display, notifications, location, security,
+accessibility), open any app, or open its **App info** to clear cache or
+uninstall. Tap **Ask Jarvis to organize my phone** to let Jarvis check the phone,
+make a plan and do steps with it. While the Clicker Android app is open on the
+phone and connected to your PC, Jarvis can also use `phone_assistant` to check
+phone stats, list and open apps, open Android settings, read the screen, tap,
+swipe, go Back and Home, and open recent apps, notifications and quick settings.
+Android asks you to confirm uninstall, some apps block accessibility, and Clicker
+cannot make payments, bypass locks, or bypass Android permissions. Chrome on the
+phone can show the organizer, but only the Clicker Android app can control other
+apps.
+
+Tap **Mode** on the phone page to turn **Uncensored mode** on or off from the
+phone. It gives direct adult answers with fewer extra refusals, but it cannot
+remove the AI provider's own filter. For the least filtered help, use **Ollama
+uncensored on this PC**. Hard safety limits stay on.
 
 1. Start Clicker on your PC. The console prints two lines, for example
    `Phone remote: http://10.0.0.243:8765/?code=ABCDEF` and

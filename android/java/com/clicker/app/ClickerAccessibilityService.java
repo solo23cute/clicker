@@ -221,4 +221,31 @@ public class ClickerAccessibilityService extends AccessibilityService {
             }
         });
     }
+
+    public static boolean recents() {
+        return onMain(new Callable<Boolean>() {
+            @Override
+            public Boolean call() {
+                return instance.performGlobalAction(GLOBAL_ACTION_RECENTS);
+            }
+        });
+    }
+
+    public static boolean notifications() {
+        return onMain(new Callable<Boolean>() {
+            @Override
+            public Boolean call() {
+                return instance.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+            }
+        });
+    }
+
+    public static boolean quickSettings() {
+        return onMain(new Callable<Boolean>() {
+            @Override
+            public Boolean call() {
+                return instance.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
+            }
+        });
+    }
 }
