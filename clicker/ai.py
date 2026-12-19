@@ -1,7 +1,12 @@
 """Talk to an OpenAI-compatible vision API using only the standard library."""
 
 import base64
+import importlib.util
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -212,28 +217,85 @@ def ask(question, image_jpeg, cfg, history=None):
     return text
 
 
+_LOCAL_WHISPER_CACHE = {}
+
+
+def _has_faster_whisper():
+    try:
+        return importlib.util.find_spec("faster_whisper") is not None
+    except Exception:
+        return False
+
+
+def _whisper_cli():
+    return shutil.which("whisper") or ""
+
+
+def local_stt_available(cfg=None):
+    """True when offline speech-to-text can run on this PC (faster-whisper or Whisper CLI)."""
+    return bool(_has_faster_whisper() or _whisper_cli())
+
+
+def transcribe_local(wav_bytes, cfg=None):
+    """Turn speech into text offline with faster-whisper or the OpenAI Whisper command."""
+    cfg = cfg or {}
+    model_name = str(cfg.get("local_stt_model") or os.environ.get("CLICKER_WHISPER_MODEL") or "base").strip() or "base"
+    out_dir = ""
+    path = ""
+    try:
+        fd, path = tempfile.mkstemp(prefix="clicker_stt_", suffix=".wav")
+        with os.fdopen(fd, "wb") as f:
+            f.write(wav_bytes)
+        text = ""
+        if _has_faster_whisper():
+            from faster_whisper import WhisperModel
+            model = _LOCAL_WHISPER_CACHE.get(model_name)
+            if model is None:
+                model = WhisperModel(model_name, device="cpu", compute_type="int8")
+                _LOCAL_WHISPER_CACHE[model_name] = model
+            segments, _info = model.transcribe(path)
+            text = "".join(getattr(seg, "text", "") for seg in segments).strip()
+        elif _whisper_cli():
+            out_dir = tempfile.mkdtemp(prefix="clicker_stt_out_")
+            cmd = [_whisper_cli(), path, "--model", model_name, "--output_format", "txt", "--output_dir", out_dir]
+            kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "timeout": 300}
+            if os.name == "nt":
+                kwargs["creationflags"] = 0x08000000
+            subprocess.run(cmd, **kwargs)
+            txt_path = os.path.join(out_dir, os.path.splitext(os.path.basename(path))[0] + ".txt")
+            if os.path.isfile(txt_path):
+                with open(txt_path, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read().strip()
+        else:
+            raise AIError("Local speech-to-text is not installed. Install faster-whisper (pip install faster-whisper) or OpenAI Whisper, or add a Google Gemini key in Settings.")
+        if not text:
+            raise AIError("I could not understand the recording. Please try again.")
+        return text
+    except AIError:
+        raise
+    except Exception as exc:
+        raise AIError("Local speech-to-text failed: %s" % str(exc)[:160])
+    finally:
+        for target in (path,):
+            try:
+                if target and os.path.isfile(target):
+                    os.remove(target)
+            except OSError:
+                pass
+        if out_dir:
+            shutil.rmtree(out_dir, ignore_errors=True)
+
+
 def can_transcribe(cfg):
-    """True when voice input and the wake word have a Gemini key to use."""
+    """True when voice input and the wake word can use a Gemini key or offline Whisper."""
     cfg = cfg or {}
     base = str(cfg.get("base_url") or "").strip()
     key = str(cfg.get("api_key") or "").strip()
-    return "generativelanguage.googleapis.com" in base and bool(key)
+    gemini = "generativelanguage.googleapis.com" in base and bool(key)
+    return gemini or local_stt_available(cfg)
 
 
-def transcribe(wav_bytes, cfg):
-    """Turn recorded speech into text. Works with Gemini's native API."""
-    base = (cfg.get("base_url") or "").strip()
-    if "generativelanguage.googleapis.com" not in base:
-        raise AIError(
-            "Voice input works with a Google Gemini key. "
-            "Type your question instead, or pick Gemini in Settings."
-        )
-    key = (cfg.get("api_key") or "").strip()
-    if not key:
-        raise AIError("Add your free Gemini API key in Settings to use voice input.")
-    model = (cfg.get("model") or "").strip()
-    if not model:
-        raise AIError("No model is set. Open Settings and add one.")
+def _transcribe_gemini(wav_bytes, base, key, model):
     if "/v1beta" in base:
         native = base[: base.index("/v1beta")] + "/v1beta"
     else:
@@ -269,3 +331,27 @@ def transcribe(wav_bytes, cfg):
     if not text:
         raise AIError("I could not understand the recording. Please try again.")
     return text
+
+
+def transcribe(wav_bytes, cfg):
+    """Turn recorded speech into text with Gemini, or offline with local Whisper when installed."""
+    base = (cfg.get("base_url") or "").strip()
+    key = (cfg.get("api_key") or "").strip()
+    model = (cfg.get("model") or "").strip()
+    if "generativelanguage.googleapis.com" in base and key and model:
+        try:
+            return _transcribe_gemini(wav_bytes, base, key, model)
+        except AIError:
+            if local_stt_available(cfg):
+                return transcribe_local(wav_bytes, cfg)
+            raise
+    if local_stt_available(cfg):
+        return transcribe_local(wav_bytes, cfg)
+    if "generativelanguage.googleapis.com" not in base:
+        raise AIError(
+            "Voice input works with a Google Gemini key, or offline with local Whisper. "
+            "Type your question instead, or pick Gemini in Settings, or install faster-whisper."
+        )
+    if not key:
+        raise AIError("Add your free Gemini API key in Settings to use voice input, or install faster-whisper for offline voice input.")
+    raise AIError("No model is set. Open Settings and add one.")

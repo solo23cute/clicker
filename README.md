@@ -43,6 +43,20 @@ images, 3D, games and voices need no key.
   and iPhone QR codes to scan from the PC screen. Rebuild the QR pages with
   `python make_downloads.py`.
 
+## Jarvis Core (built from open-source Jarvis ideas)
+
+Clicker 3.4.0 adds the main features found across open-source Jarvis assistants:
+
+- **MCP tools (Model Context Protocol).** Add MCP servers from other AI and Jarvis projects with `mcp` action `add_server`. Clicker lists their tools, calls them and reads the text results. Server settings are saved in Clicker's folder. Only servers you add can run.
+- **Local document knowledge base (RAG).** `knowledge` learns text files or pasted text, splits the search with a local TF-IDF ranker and returns matching passages with titles, sources and excerpts. It works offline with no extra package.
+- **Timers and Pomodoro.** `timer` sets a timer (for example 10 minutes or 30 seconds), lists active timers with time left, cancels one, and starts a 25-minute Pomodoro. Quick commands like "set a timer for 10 minutes" and "start a pomodoro" also work without an AI call. Timers use Clicker's reminder scheduler and alert you with text and voice while Clicker is open.
+- **News with sources.** `get_news` reads free Google News RSS feeds for top stories or any topic and category, with source, time and link. No key is needed. Use `open_webpage` to read a full story.
+- **Music and media control.** `media` opens YouTube, Spotify or SoundCloud searches and controls play/pause, next, previous, mute and volume. Quick commands like "play music lofi hip hop", "pause music", "next song" and "volume up" work without an AI call.
+- **Deep research reports.** `deep_research` runs several web searches, opens the best pages, saves a Markdown report with source links and source text in your Clicker Projects/Research folder, and returns the path.
+- **Local Ollama control.** `local_ai` checks whether Ollama is running, lists installed and loaded models, recommends free models and pulls a model by name. Use it with Settings > Ollama for offline chat and PC tools with no key.
+- **Offline speech-to-text.** Voice input and the wake word still use Google Gemini when a key is set. If `faster-whisper` is installed (`pip install faster-whisper`) or the OpenAI Whisper command is in PATH, Clicker can turn speech into text on the PC with no internet. Pick a model with `local_stt_model` in config or `CLICKER_WHISPER_MODEL`, default `base`. Gemini remains first when configured; local Whisper is the fallback.
+- **Open-source limits stay honest.** No app can install every feature from every Jarvis project automatically. MCP covers outside tools, plugins and skills cover saved workflows, and the limits on device status and missed calls are Android and network limits: a phone must open the Clicker page or app to report status, and Android requires Phone permission for the call log. Some phones block call logs in their system. Clicker says so plainly and never fakes those results.
+
 ## What Clicker can do
 
 - **Talk with you.** Press `Ctrl + Alt + Space`. The bar opens next to the mouse.

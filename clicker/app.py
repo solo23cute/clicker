@@ -2337,7 +2337,10 @@ class ClickerApp:
             pass
 
     def notify_reminder(self, entry):
-        text = "Reminder: " + entry.get("text", "")
+        if entry.get("kind") == "timer":
+            text = "Timer finished: " + entry.get("text", "")
+        else:
+            text = "Reminder: " + entry.get("text", "")
         self.last_answer = text
         try:
             self.store.add_history("Reminder: " + entry.get("text", ""), "", kind="reminder")

@@ -286,11 +286,16 @@ def test_ai_mock():
             check("401 raises AIError", "API key" in str(exc), str(exc))
         MockHandler.mode = "ok"
 
+        orig_local_avail = ai.local_stt_available
+        ai.local_stt_available = lambda cfg=None: False
         try:
-            ai.transcribe(b"RIFFfake", cfg)
-            check("transcribe needs Gemini", False)
-        except ai.AIError as exc:
-            check("transcribe needs Gemini", "Gemini" in str(exc), str(exc))
+            try:
+                ai.transcribe(b"RIFFfake", cfg)
+                check("transcribe needs Gemini", False)
+            except ai.AIError as exc:
+                check("transcribe needs Gemini", "Gemini" in str(exc), str(exc))
+        finally:
+            ai.local_stt_available = orig_local_avail
 
         gcfg = dict(cfg)
         gcfg["base_url"] = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -1280,6 +1285,7 @@ def _run_checks():
     test_multiple_workflows()
     test_jarvis_home_and_briefing()
     test_personal_assistant_features()
+    test_jarvis_core()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -2442,7 +2448,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.3.0"' in manifest)
+          and 'android:versionName="3.4.0"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -2465,9 +2471,14 @@ def test_tutorial_profile():
     from clicker import wake as wake_mod
 
     gemini = {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "test-key"}
-    check("voice helper checks the Gemini key", ai_mod.can_transcribe(gemini)
-          and not ai_mod.can_transcribe({"base_url": "http://localhost:11434/v1", "api_key": "k"})
-          and not ai_mod.can_transcribe({"base_url": gemini["base_url"], "api_key": ""}))
+    orig_local_avail = ai_mod.local_stt_available
+    ai_mod.local_stt_available = lambda cfg=None: False
+    try:
+        check("voice helper checks the Gemini key", ai_mod.can_transcribe(gemini)
+              and not ai_mod.can_transcribe({"base_url": "http://localhost:11434/v1", "api_key": "k"})
+              and not ai_mod.can_transcribe({"base_url": gemini["base_url"], "api_key": ""}))
+    finally:
+        ai_mod.local_stt_available = orig_local_avail
     check("wake phrase also accepts Jarvis", wake_mod.match_wake("Hey Jarvis, open Notepad") == (True, "open Notepad")
           and wake_mod.match_wake("hey jarvis")[0] and not wake_mod.match_wake("Jarvis is a name")[0])
     names = [tutorial.extract_name("My name is Alex and I love games."), tutorial.extract_name("Call me Lady Bear, please"),
@@ -3706,7 +3717,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.3.0"' in manifest)
+          and 'android:versionName="3.4.0"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3834,7 +3845,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.3.0"' in manifest)
+          and 'android:versionName="3.4.0"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4308,7 +4319,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.3.0"' in manifest and 'android:versionCode="6"' in manifest
+          'android:versionName="3.4.0"' in manifest and 'android:versionCode="7"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4473,6 +4484,177 @@ def test_personal_assistant_features():
     except Exception as exc:
         check("personal assistant test block ran", False, repr(exc))
     finally:
+        for key, value in old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_jarvis_core():
+    import shutil
+    from clicker import ai as ai_mod, knowledge, localai, localcmd, mcp, media, memory, news, prompt, research, timers, tools
+
+    cfg = {"allow_files": True, "allow_control": True, "allow_commands": True}
+    schemas = {t["function"]["name"] for t in tools.tool_schemas()}
+    check("Jarvis Core tools are available",
+          all(name in schemas for name in ("timer", "get_news", "media", "knowledge", "deep_research", "local_ai", "mcp")))
+    readme = open("README.md", encoding="utf-8").read()
+    check("Jarvis Core is explained to the AI and in README",
+          "45. Jarvis Core" in prompt.SYSTEM_PROMPT
+          and all(s in prompt.SYSTEM_PROMPT for s in ("timer", "get_news", "deep_research", "local_ai", "mcp", "knowledge"))
+          and all(s in readme for s in ("Jarvis Core", "MCP tools", "Local document knowledge base", "Timers and Pomodoro",
+                                         "Deep research reports", "Local Ollama control", "Offline speech-to-text")))
+
+    folder = tempfile.mkdtemp(prefix="clicker_core_")
+    env_keys = ("CLICKER_KNOWLEDGE", "CLICKER_MEMORY", "CLICKER_MCP")
+    old_env = {key: os.environ.get(key) for key in env_keys}
+    os.environ["CLICKER_KNOWLEDGE"] = os.path.join(folder, "knowledge.json")
+    os.environ["CLICKER_MEMORY"] = os.path.join(folder, "memory.json")
+    os.environ["CLICKER_MCP"] = os.path.join(folder, "mcp.json")
+    memory.reset_store()
+    try:
+        saved = tools.execute_tool("knowledge", {"action": "add_text", "title": "Arc reactor notes",
+                                                 "text": "The blue arc reactor uses a palladium core and a red outer ring for Jarvis armor."}, cfg)
+        found = tools.execute_tool("knowledge", {"action": "search", "query": "palladium core"}, cfg)
+        check("knowledge base saves and searches documents",
+              "Saved to the knowledge base" in saved and "Arc reactor notes" in found and "palladium" in found.lower(),
+              str((saved, found))[:220])
+        doc_path = os.path.join(folder, "rocket.md")
+        open(doc_path, "w", encoding="utf-8").write("# Rocket\nLaunch checklist: fuel, guidance, weather and range safety.")
+        learned = tools.execute_tool("knowledge", {"action": "add_file", "path": doc_path}, cfg)
+        found_file = tools.execute_tool("knowledge", {"action": "search", "query": "launch checklist"}, cfg)
+        listed = tools.execute_tool("knowledge", {"action": "list"}, cfg)
+        check("knowledge base learns files and lists documents",
+              "rocket.md" in learned and "fuel" in found_file.lower() and "Arc reactor notes" in listed and "rocket.md" in listed,
+              str((learned, found_file, listed))[:240])
+        doc_id = knowledge.list_documents()[0]["id"]
+        deleted = tools.execute_tool("knowledge", {"action": "delete", "id": doc_id}, cfg)
+        check("knowledge base deletes a document by id", "Deleted knowledge document" in deleted, deleted)
+
+        started = tools.execute_tool("timer", {"action": "start", "minutes": 5, "label": "Tea"}, cfg)
+        check("timer tool starts a timer", "is set for 5 minutes" in started and "Tea" in started, started)
+        active = timers.list_timers()
+        check("timer uses Clicker reminder scheduler",
+              len(active) == 1 and active[0].get("kind") == "timer" and active[0].get("text") == "Tea", str(active))
+        timer_list = tools.execute_tool("timer", {"action": "list"}, cfg)
+        check("timer list shows time left", "Tea" in timer_list and "ends in" in timer_list, timer_list)
+        canceled = tools.execute_tool("timer", {"action": "cancel", "id": active[0]["id"]}, cfg)
+        check("timer cancel removes the timer", "Canceled timer" in canceled and len(timers.list_timers()) == 0, canceled)
+        quick_timer = localcmd.try_local("set a timer for 2 minutes", {"allow_control": True, "allow_files": True})
+        check("quick timer command works without an AI call",
+              bool(quick_timer) and "2 minutes" in quick_timer and "is set for" in quick_timer, str(quick_timer))
+
+        sample = ('<?xml version="1.0"?><rss version="2.0"><channel><title>News</title>'
+                  '<item><title>Big AI news - Example News</title><link>https://example.com/ai</link>'
+                  '<pubDate>Sat, 19 Dec 2026 10:00:00 GMT</pubDate></item>'
+                  '<item><title>Second story - Other Source</title><link>https://example.com/two</link>'
+                  '<pubDate>Sat, 19 Dec 2026 09:00:00 GMT</pubDate></item></channel></rss>')
+        items = news.parse_rss(sample, limit=2)
+        news_text = news.get_news("AI", fetch=lambda url: sample)
+        check("news reads RSS headlines with sources and links",
+              len(items) == 2 and items[0]["title"] == "Big AI news" and items[0]["source"] == "Example News"
+              and "Latest news for AI" in news_text and "Example News" in news_text and "https://example.com/ai" in news_text,
+              str((items, news_text))[:240])
+        orig_get_news = news.get_news
+        news.get_news = lambda topic="", category="", limit=6, fetch=None: "Latest news for %s: test headline." % (topic or "top stories")
+        try:
+            quick_news = localcmd.try_local("news artificial intelligence", {"allow_control": True})
+        finally:
+            news.get_news = orig_get_news
+        check("quick news command works without an AI call",
+              bool(quick_news) and "artificial intelligence" in quick_news and "test headline" in quick_news, str(quick_news))
+
+        pressed = []
+        opened = []
+        next_out = media.control("next", key_press=pressed.append)
+        song_out = media.control("play_music", "lofi beats", "youtube", opener=opened.append)
+        check("media controls keys and opens music searches",
+              pressed == ["nexttrack"] and "next track" in next_out.lower()
+              and opened and "youtube.com/results?search_query=lofi%20beats" in opened[0] and "YouTube" in song_out,
+              str((pressed, opened, next_out))[:240])
+        orig_open = media.webbrowser.open
+        quick_opened = []
+        media.webbrowser.open = lambda url: quick_opened.append(url)
+        try:
+            quick_music = localcmd.try_local("play music lofi beats", {"allow_control": True})
+        finally:
+            media.webbrowser.open = orig_open
+        check("quick music command opens a search without an AI call",
+              bool(quick_music) and "YouTube" in quick_music and quick_opened
+              and "lofi%20beats" in quick_opened[0], str((quick_music, quick_opened))[:200])
+
+        def fake_search(query):
+            return "1. Result for %s\n   https://example.com/a\n   snippet text" % query
+
+        def fake_page(url):
+            return "Page text for %s about Jarvis features and arc reactors." % url
+
+        report = research.deep_research("Arc reactor", cfg, depth=1, search_fn=fake_search, page_fn=fake_page,
+                                        save_dir=os.path.join(folder, "research"))
+        report_path = ""
+        if "Research report saved to " in report:
+            report_path = report.split("Research report saved to ", 1)[1].splitlines()[0].strip()
+        report_text = open(report_path, encoding="utf-8").read() if report_path and os.path.isfile(report_path) else ""
+        check("deep research saves a cited Markdown report",
+              bool(report_path) and os.path.isfile(report_path) and "https://example.com/a" in report_text
+              and "Search results" in report_text and "Source 1" in report_text, report[:220])
+
+        def fake_fetch(url, payload=None, timeout=15):
+            if url.endswith("/api/tags"):
+                return {"models": [{"name": "qwen2.5:7b", "size": 4700000000, "modified_at": "2026-12-19"}]}
+            if url.endswith("/api/ps"):
+                return {"models": [{"name": "qwen2.5:7b"}]}
+            if url.endswith("/api/pull"):
+                return {"status": "success"}
+            return {}
+
+        info = localai.get_status({"base_url": "http://localhost:11434/v1"}, fetcher=fake_fetch)
+        pulled = localai.pull_model("qwen2.5:7b", fetcher=fake_fetch)
+        missing = localai.get_status({"base_url": "http://localhost:11434/v1"},
+                                     fetcher=lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+        check("local AI status lists models and handles a stopped Ollama",
+              info["ok"] and info["models"][0]["name"] == "qwen2.5:7b" and info["running"] == ["qwen2.5:7b"]
+              and "Pull finished" in pulled and not missing["ok"] and "not reachable" in localai.format_status(missing),
+              str((info, pulled, missing))[:220])
+
+        server_path = os.path.join(folder, "fake_mcp.py")
+        with open(server_path, "w", encoding="utf-8") as f:
+            f.write("import sys, json\nfor line in sys.stdin:\n"
+                    "    try: msg=json.loads(line)\n    except Exception: continue\n"
+                    "    rid=msg.get('id'); method=msg.get('method')\n"
+                    "    if method=='initialize':\n"
+                    "        print(json.dumps({'jsonrpc':'2.0','id':rid,'result':{'protocolVersion':'2025-06-18','capabilities':{'tools':{}},'serverInfo':{'name':'fake','version':'1'}}}), flush=True)\n"
+                    "    elif method=='tools/list':\n"
+                    "        print(json.dumps({'jsonrpc':'2.0','id':rid,'result':{'tools':[{'name':'echo','description':'Echo text back','inputSchema':{'type':'object'}}]}}), flush=True)\n"
+                    "    elif method=='tools/call':\n"
+                    "        args=(msg.get('params') or {}).get('arguments') or {}\n"
+                    "        print(json.dumps({'jsonrpc':'2.0','id':rid,'result':{'content':[{'type':'text','text':'echo: '+str(args.get('text',''))}]}}), flush=True)\n")
+        added = mcp.add_server("fake", sys.executable, [server_path])
+        servers_text = mcp.execute_mcp({"action": "list_servers"})
+        tools_text = mcp.execute_mcp({"action": "tools", "server": "fake"})
+        called = mcp.execute_mcp({"action": "call", "server": "fake", "tool": "echo", "params": {"text": "jarvis"}})
+        removed = mcp.execute_mcp({"action": "remove_server", "name": "fake"})
+        check("MCP client adds a server, lists tools and calls a tool",
+              added["name"] == "fake" and "fake" in servers_text and "echo" in tools_text
+              and called == "echo: jarvis" and "Removed" in removed, str((tools_text, called, removed))[:240])
+        blocked = tools.execute_tool("mcp", {"action": "call", "server": "fake", "tool": "echo", "params": {"text": "x"}},
+                                     {"allow_commands": False})
+        check("MCP is blocked when commands are off", "turned off" in blocked, blocked)
+
+        orig_avail = ai_mod.local_stt_available
+        orig_local = ai_mod.transcribe_local
+        ai_mod.local_stt_available = lambda cfg=None: True
+        ai_mod.transcribe_local = lambda wav, cfg=None: "local words"
+        try:
+            heard = ai_mod.transcribe(b"wav", {"base_url": "http://localhost:11434/v1", "api_key": "", "model": "qwen"})
+        finally:
+            ai_mod.local_stt_available = orig_avail
+            ai_mod.transcribe_local = orig_local
+        check("offline Whisper fallback turns speech into text", heard == "local words", str(heard))
+    finally:
+        memory.reset_store()
         for key, value in old_env.items():
             if value is None:
                 os.environ.pop(key, None)

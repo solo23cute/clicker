@@ -18,7 +18,7 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 
-from . import artkit, automation, coding, designkit, devices, export as export_mod, gamekit, homekit, localcmd, memory, model3d, notebook, screen as screen_mod, share as share_mod, streamer, workflows
+from . import artkit, automation, coding, designkit, devices, export as export_mod, gamekit, homekit, knowledge, localai, localcmd, mcp, media, memory, model3d, news, notebook, research, screen as screen_mod, share as share_mod, streamer, timers, workflows
 from .config import DEFAULT_IMAGE_ENDPOINT, output_dir
 from .prompt import to_screen
 from .screen import virtual_screen
@@ -69,7 +69,7 @@ CONTROL_TOOLS = {
     "move_mouse", "click", "type_text", "press_key", "scroll", "wait",
     "open_app", "open_url", "open_file", "set_clipboard",
     "focus_window", "close_window", "lock_screen", "annotate_screen",
-    "show_numbers", "click_number", "bluetooth_audio", "drag_mouse", "phone_assistant",
+    "show_numbers", "click_number", "bluetooth_audio", "drag_mouse", "phone_assistant", "media",
 }
 FILE_TOOLS = {
     "list_files", "read_file", "write_file", "create_image", "take_screenshot",
@@ -78,7 +78,7 @@ FILE_TOOLS = {
     "create_project", "rename_file",
     "make_design", "make_game_art", "zip_folder", "share_folder",
     "replace_in_file", "search_in_files", "project_overview", "test_project", "game_design_doc",
-    "get_repo", "export_game", "streamer_coach", "edit_image",
+    "get_repo", "export_game", "streamer_coach", "edit_image", "deep_research",
 }
 
 _NUMBERED = []
@@ -274,6 +274,20 @@ def tool_schemas():
          _obj({"action": {"type": "string", "enum": ["add", "list", "update", "remove", "open", "help"]}, "service": _STR, "email": _STR, "label": _STR, "password": _STR, "notes": _STR, "query": _STR, "imap_host": _STR, "smtp_host": _STR}, ["action"])),
         ("gmail", "Work with any connected Gmail account using its app password. action 'inbox' lists newest mail (optional unread_only, text, limit); 'search' finds mail by words; 'read' reads one message by uid; 'send' sends or replies to email (account, to, subject, body, cc); 'help' explains Gmail app passwords. You may add as many Gmail accounts as the user has. Always read back a draft and get the user's OK before sending or deleting.",
          _obj({"action": {"type": "string", "enum": ["inbox", "search", "read", "send", "help"]}, "account": _STR, "uid": _STR, "text": _STR, "limit": _INT, "unread_only": _BOOL, "to": _STR, "subject": _STR, "body": _STR, "cc": _STR}, ["action"])),
+        ("timer", "Set, list or cancel a timer or Pomodoro like Alexa-style Jarvis assistants. action 'start' with minutes and/or seconds (or duration like '10 minutes'), optional label; 'pomodoro' starts a 25-minute focus timer (optional minutes); 'list' shows active timers with time left; 'cancel' removes one by id. Timers alert the user with sound and text when they finish while Clicker is open.",
+         _obj({"action": {"type": "string", "enum": ["start", "pomodoro", "list", "cancel"]}, "minutes": _NUM, "seconds": _NUM, "duration": _STR, "label": _STR, "id": _STR}, ["action"])),
+        ("get_news", "Get current news headlines from free RSS feeds with no key. Optional topic or query (for example 'AI', 'Formula 1' or 'local news'), optional category like world, tech, science, business, health or sports, and limit (default 6). Returns titles, sources, times and links. Use open_webpage on a link to read the full story.",
+         _obj({"topic": _STR, "query": _STR, "category": _STR, "limit": _INT}, [])),
+        ("media", "Control music and media on the PC and open music searches. action 'play_music' with query and optional service (youtube, spotify, soundcloud) opens a search in the browser; 'play_pause', 'next', 'previous', 'mute', 'volume_up' and 'volume_down' send media keys. Use this when the user asks to play a song, pause music, skip a track, mute or change volume.",
+         _obj({"action": {"type": "string", "enum": ["play_music", "play_pause", "next", "previous", "mute", "volume_up", "volume_down"]}, "query": _STR, "song": _STR, "service": {"type": "string", "enum": ["youtube", "spotify", "soundcloud"]}}, ["action"])),
+        ("knowledge", "Local document knowledge base (RAG): learn documents and search them with sources. action 'add_file' learns a text file by path (optional title); 'add_text' saves text with optional title and source; 'search' finds matching passages by query (optional limit); 'list' shows learned documents; 'delete' removes one by id or title; 'clear' removes all; 'stats' shows counts. Use this when the user asks to learn, read and remember a document, or asks questions about their files and notes.",
+         _obj({"action": {"type": "string", "enum": ["add_file", "add_text", "search", "list", "delete", "clear", "stats"]}, "path": _STR, "text": _STR, "title": _STR, "source": _STR, "query": _STR, "id": _STR, "limit": _INT}, ["action"])),
+        ("deep_research", "Do a deep research report on a topic: runs several web searches, opens the best pages, saves a Markdown report with all links and source text, and returns the report path. topic is the subject; depth 1 to 3 controls how many searches and pages are used (default 2). Use this when the user asks for deep research, a thorough report, a comparison with sources, or a cited overview.",
+         _obj({"topic": _STR, "query": _STR, "depth": _INT}, ["topic"])),
+        ("local_ai", "Manage local Ollama AI models for offline free Jarvis use. action 'status' checks if Ollama is running and shows installed and loaded models; 'models' lists installed models; 'pull' with model downloads a model like qwen2.5vl:7b or qwen2.5:7b (can take several minutes); 'recommend' lists good free models. Use this when the user asks about offline AI, local models, Ollama, or needs to download a model.",
+         _obj({"action": {"type": "string", "enum": ["status", "models", "pull", "recommend"]}, "model": _STR, "name": _STR}, ["action"])),
+        ("mcp", "Connect Clicker to MCP (Model Context Protocol) servers to use tools from other open-source Jarvis and AI projects. action 'list_servers' shows saved servers; 'add_server' saves one with name, command and cmd_args (list of arguments); 'remove_server' with name; 'tools' with optional server lists the tools a server offers; 'call' with server, tool and params (JSON object) runs one tool and returns its text; 'status' tests saved servers. Only servers saved by the user can run.",
+         _obj({"action": {"type": "string", "enum": ["list_servers", "add_server", "remove_server", "tools", "call", "status"]}, "server": _STR, "name": _STR, "command": _STR, "cmd_args": {"type": "array", "items": _STR}, "env": {"type": "object"}, "tool": _STR, "params": {"type": "object"}}, ["action"])),
     ]
     tools = []
     for name, description, params in specs:
@@ -1171,6 +1185,26 @@ def execute_tool(name, args, cfg, hooks=None):
             return open_webpage(args.get("url", ""), args.get("max_chars", 6000))
         if name == "get_weather":
             return get_weather(args.get("city", ""), cfg=cfg)
+        if name == "get_news":
+            return news.execute_news(args)
+        if name == "media":
+            return media.execute_media(args)
+        if name == "timer":
+            return timers.execute_timer(args, store=store)
+        if name == "knowledge":
+            action = str(args.get("action") or "search").strip().lower()
+            if action in ("add_file", "learn_file", "ingest_file", "file", "learn", "add_document") and not cfg.get("allow_files", True):
+                return "File access is turned off in Clicker settings. Ask the user to turn it on."
+            return knowledge.execute_knowledge(args)
+        if name == "deep_research":
+            return research.execute_research(args, cfg=cfg)
+        if name == "local_ai":
+            return localai.execute_local_ai(args, cfg=cfg)
+        if name == "mcp":
+            action = str(args.get("action") or "list_servers").strip().lower()
+            if action in ("add_server", "add", "save", "call", "run", "use") and not cfg.get("allow_commands", True):
+                return "Running commands is turned off in Clicker settings. Ask the user to turn it on to add or run MCP servers."
+            return mcp.execute_mcp(args)
         if name == "daily_briefing":
             return daily_briefing(args.get("city", ""), cfg, name=args.get("name", ""))
         if name == "notes":

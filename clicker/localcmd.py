@@ -5,7 +5,7 @@ import os
 import re
 import time
 
-from . import automation, screen as screen_mod
+from . import automation, media, memory, news, screen as screen_mod, timers
 
 LAST_NUMBERS = []
 _SCROLL_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -141,4 +141,65 @@ def try_local(text, cfg, annotate=None):
                "lock the screen", "lock pc"):
         automation.lock_screen()
         return "Locked the PC."
+
+    m = re.match(r"^(?:(?:set|start|make)\s+)?(?:a\s+|the\s+)?timer(?:\s+for)?\s+(.+)$", low)
+    if m:
+        duration = timers._parse_duration(m.group(1))
+        if duration > 0:
+            try:
+                entry, total = timers.start(store=memory.get_store(), duration=m.group(1))
+                return "Timer %s is set for %s." % (entry["id"], timers.format_duration(total))
+            except ValueError as exc:
+                return str(exc)
+    m = re.match(r"^(?:(?:set|start|make)\s+)?(?:a\s+)?pomodoro(?:\s+(?:timer\s+)?(?:for\s+)?(.+))?$", low)
+    if m:
+        duration = m.group(1) or ""
+        try:
+            entry, total = timers.start(store=memory.get_store(), duration=duration, pomodoro=True,
+                                        label="Pomodoro")
+            return "Pomodoro timer %s is set for %s." % (entry["id"], timers.format_duration(total))
+        except ValueError as exc:
+            return str(exc)
+
+    m = re.match(r"^play\s+(?:music|song)\s+(.+)$", raw, re.I)
+    if m:
+        if not allow_control:
+            return None
+        query = m.group(1).strip()
+        service = "youtube"
+        sm = re.search(r"\s+on\s+(youtube|spotify|soundcloud)$", query, re.I)
+        if sm:
+            service = sm.group(1).lower()
+            query = query[:sm.start()].strip()
+        if query:
+            return media.control("play_music", query, service)
+    m = re.match(r"^play\s+(.+?)\s+on\s+(youtube|spotify|soundcloud)$", raw, re.I)
+    if m:
+        if not allow_control:
+            return None
+        return media.control("play_music", m.group(1).strip(), m.group(2).lower())
+    if low in ("play music", "pause music", "resume music", "stop music", "play the music", "pause the music"):
+        if not allow_control:
+            return None
+        return media.control("play_pause")
+    if low in ("next song", "next track", "next music", "skip song", "skip track", "skip music"):
+        if not allow_control:
+            return None
+        return media.control("next")
+    if low in ("previous song", "previous track", "previous music", "last song", "prev song"):
+        if not allow_control:
+            return None
+        return media.control("previous")
+    if re.match(r"^(mute|unmute)(\s+(the\s+)?(sound|audio|music))?$", low):
+        if not allow_control:
+            return None
+        return media.control("mute")
+    m = re.match(r"^(volume|sound)\s+(up|down)$", low)
+    if m:
+        if not allow_control:
+            return None
+        return media.control("volume_up" if m.group(2) == "up" else "volume_down")
+    m = re.match(r"^(?:news|headlines|latest news)(?:\s+(?:(?:about|on|for)\s+)?(.+))?$", raw, re.I)
+    if m:
+        return news.get_news(topic=(m.group(1) or "").strip())
     return None

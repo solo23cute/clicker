@@ -272,7 +272,7 @@ class MemoryStore:
         with self.lock:
             entry = {
                 "id": uuid.uuid4().hex[:8],
-                "kind": "routine" if kind == "routine" else "reminder",
+                "kind": kind if kind in ("routine", "timer") else "reminder",
                 "text": text,
                 "prompt": str(prompt or text).strip(),
                 "due": due_dt.isoformat(),
