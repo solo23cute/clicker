@@ -1255,6 +1255,7 @@ def _run_checks():
     test_free_colors_voices()
     test_anywhere_and_projects()
     test_phone_assistant_and_organizer()
+    test_assistant_voices()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -3452,7 +3453,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.0.0"' in manifest)
+          and 'android:versionName="3.1.0"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3544,6 +3545,103 @@ def test_phone_assistant_and_organizer():
     check("phone_assistant tool routes to the phone bridge and respects PC control setting",
           res == "Phone says battery 88%." and calls and calls[0][0] == "open_settings"
           and calls[0][1].get("panel") == "wifi" and "PC control is turned off" in off, str((res, calls, off))[:200])
+
+
+def test_assistant_voices():
+    import shutil
+    import urllib.error
+    from clicker import config as config_mod, personas, phone as phone_mod, prompt, tools
+
+    check("Siri-style, Gemini-style and Google Assistant-style assistants exist",
+          all(k in personas.PERSONAS for k in ("siri", "gemini", "google"))
+          and all(k in personas.PERSONA_EDGE for k in ("siri", "gemini", "google"))
+          and "in the style of Siri" in personas.PERSONAS["siri"]["prompt"]
+          and "in the style of Gemini" in personas.PERSONAS["gemini"]["prompt"]
+          and "in the style of Google Assistant" in personas.PERSONAS["google"]["prompt"]
+          and personas.edge_voice({"persona": "siri", "voice": "auto"}) == "en-US-AvaNeural"
+          and personas.edge_voice({"persona": "gemini", "voice": "auto"}) == "en-US-AriaNeural"
+          and personas.edge_voice({"persona": "google", "voice": "auto"}) == "en-US-JennyNeural")
+    check("assistant-style voices are built in with tuning",
+          all(k in personas.EDGE_VOICE_CHOICES and k in personas.EDGE_FOR_KEY for k in (
+              "assistant_siri_f", "assistant_siri_m", "assistant_siri_uk", "assistant_siri_uk_m",
+              "assistant_gemini_f", "assistant_gemini_m", "assistant_google_f", "assistant_google_m",
+              "assistant_google_uk", "assistant_google_au", "assistant_google_in"))
+          and personas.voice_settings({}, "assistant_siri_f") == ("en-US-AvaNeural", 0.96, -2)
+          and personas.voice_settings({}, "assistant_gemini_f") == ("en-US-AriaNeural", 1.0, 1)
+          and personas.voice_settings({}, "assistant_google_f") == ("en-US-JennyNeural", 1.04, 0)
+          and len(personas.EDGE_VOICE_CHOICES) >= 50)
+    phone_src = open("clicker/phone.py", encoding="utf-8").read()
+    java = open("android/java/com/clicker/app/MainActivity.java", encoding="utf-8").read()
+    manifest = open("android/AndroidManifest.xml", encoding="utf-8").read()
+    readme = open("README.md", encoding="utf-8").read()
+    check("phone page has assistant style and built-in voice pickers",
+          all(s in phone_src for s in ('id="assistantSelect"', 'id="assistantSave"', 'id="deviceVoiceSelect"',
+                                       'id="deviceVoiceSave"', "Phone built-in voices", "fillDeviceVoices",
+                                       "deviceVoiceName", "speakWithVoice", "listDeviceVoices", "/api/persona",
+                                       "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
+    check("Android app lists and uses built-in phone voices",
+          "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
+          and 'android:versionName="3.1.0"' in manifest)
+    check("assistant-style voices and honest limits are explained",
+          "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
+          and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
+          and "Siri-style, Gemini-style and Google Assistant-style voices and assistants" in readme)
+
+    folder = tempfile.mkdtemp(prefix="clicker_asst_")
+    old_cfg = os.environ.get("CLICKER_CONFIG")
+    os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    pport = sock.getsockname()[1]
+    sock.close()
+
+    class AsstStub:
+        def __init__(self):
+            self.cfg = {"persona": "jarvis", "voice": "auto", "accent": "clicker", "custom_voices": []}
+            self.busy = False
+
+        def remote_ask(self, text, speaker=None):
+            return "Reply: " + text
+
+    stub = AsstStub()
+    ph = phone_mod.PhoneServer(stub, port=pport, code="ASST1", bind="127.0.0.1", https_port=0)
+
+    def post_json(path, payload):
+        data = dict(payload)
+        data["code"] = "ASST1"
+        req = urllib.request.Request("http://127.0.0.1:%d%s" % (pport, path), data=json.dumps(data).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        return urllib.request.urlopen(req, timeout=8)
+
+    ph.start()
+    try:
+        base = "http://127.0.0.1:%d" % pport
+        voices = json.loads(urllib.request.urlopen(base + "/api/voices?code=ASST1", timeout=5).read().decode())
+        vkeys = {v["key"] for v in voices.get("voices", [])}
+        pkeys = {p["key"] for p in voices.get("personas", [])}
+        check("phone voice list offers assistant-style voices and personas",
+              voices.get("ok") and {"assistant_siri_f", "assistant_gemini_f", "assistant_google_f"} <= vkeys
+              and {"siri", "gemini", "google"} <= pkeys and voices.get("persona_key") == "jarvis",
+              str(voices)[:160])
+        picked = json.loads(post_json("/api/persona", {"persona": "gemini"}).read().decode())
+        saved = json.load(open(os.environ["CLICKER_CONFIG"], encoding="utf-8"))
+        status = json.loads(urllib.request.urlopen(base + "/api/status?code=ASST1", timeout=5).read().decode())
+        bad = False
+        try:
+            post_json("/api/persona", {"persona": "not-a-style"})
+        except urllib.error.HTTPError as exc:
+            bad = exc.code == 400
+        check("phone switches assistant style to Gemini-style and refuses unknown style",
+              picked.get("ok") and picked.get("persona") == "gemini" and "Gemini-style" in picked.get("label", "")
+              and stub.cfg.get("persona") == "gemini" and saved.get("persona") == "gemini"
+              and status.get("persona") == "Gemini-style" and bad, str((picked, status, bad))[:200])
+    finally:
+        ph.stop()
+        if old_cfg is None:
+            os.environ.pop("CLICKER_CONFIG", None)
+        else:
+            os.environ["CLICKER_CONFIG"] = old_cfg
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def test_downloads_and_mac():

@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -62,6 +63,7 @@ public class MainActivity extends Activity {
     private volatile String currentUtteranceId = null;
     private boolean listening = false;
     private String pendingSpeak = null;
+    private volatile String chosenTtsVoice = "";
     private WindowManager overlayWindow;
     private LinearLayout overlayRoot;
     private LinearLayout overlayPanel;
@@ -213,6 +215,21 @@ public class MainActivity extends Activity {
         currentUtteranceId = null;
         tts.stop();
         currentUtteranceId = id;
+        String wanted = chosenTtsVoice;
+        if (wanted != null && !wanted.isEmpty()) {
+            try {
+                Set<Voice> voices = tts.getVoices();
+                if (voices != null) {
+                    for (Voice voice : voices) {
+                        if (voice.getName().equals(wanted)) {
+                            tts.setVoice(voice);
+                            break;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
         int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
         if (result == TextToSpeech.ERROR) {
             speakFinishedFor(id);
@@ -240,6 +257,33 @@ public class MainActivity extends Activity {
                 doSpeak(text);
             }
         });
+    }
+
+    @JavascriptInterface
+    public String listDeviceVoices() {
+        try {
+            JSONArray arr = new JSONArray();
+            if (tts != null) {
+                Set<Voice> voices = tts.getVoices();
+                if (voices != null) {
+                    for (Voice voice : voices) {
+                        JSONObject item = new JSONObject();
+                        item.put("name", voice.getName());
+                        item.put("locale", voice.getLocale() == null ? "" : voice.getLocale().toString());
+                        arr.put(item);
+                    }
+                }
+            }
+            return arr.toString();
+        } catch (Exception exc) {
+            return "[]";
+        }
+    }
+
+    @JavascriptInterface
+    public void speakWithVoice(final String text, final String voiceName) {
+        chosenTtsVoice = voiceName == null ? "" : voiceName.trim();
+        speak(text);
     }
 
     @JavascriptInterface

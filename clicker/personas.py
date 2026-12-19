@@ -19,6 +19,24 @@ PERSONAS = {
         "voice_prefer": ("Sonia", "Libby", "Maisie", "Hazel", "Susan", "Zira", "Female"),
         "prompt": "You are Friday, a bright, warm and quick-witted female AI assistant in the spirit of Jarvis. Speak in a confident, friendly, lightly British style. Address the user as 'boss' or 'you', at most once per answer. Be encouraging and precise, keep answers short, and never be flirty or rude.",
     },
+    "siri": {
+        "name": "Siri-style",
+        "label": "Siri-style (calm, concise assistant)",
+        "voice_prefer": ("Ava", "Andrew", "Libby", "Sonia", "Female"),
+        "prompt": "You are a calm, natural voice assistant in the style of Siri. Be brief, clear, warm and practical. Give a short spoken answer first, then only important detail. Do not claim to be Siri or Apple, and do not copy Apple branding.",
+    },
+    "gemini": {
+        "name": "Gemini-style",
+        "label": "Gemini-style (bright, helpful assistant)",
+        "voice_prefer": ("Aria", "Jenny", "Emma", "Brian", "Female"),
+        "prompt": "You are a bright, helpful voice assistant in the style of Gemini. Be clear, curious and organized. Give a short spoken answer first, then a few easy steps when useful. Do not claim to be Gemini or Google, and do not copy Google branding.",
+    },
+    "google": {
+        "name": "Google Assistant-style",
+        "label": "Google Assistant-style (quick helper)",
+        "voice_prefer": ("Jenny", "Guy", "Sonia", "Natasha", "Female"),
+        "prompt": "You are a quick, friendly voice assistant in the style of Google Assistant. Keep spoken answers short and direct. Offer the next useful step. Do not claim to be Google Assistant or Google, and do not copy Google branding.",
+    },
     "sakura": {
         "name": "Sakura",
         "label": "Sakura (cheerful anime girl)",
@@ -53,6 +71,20 @@ PERSONA_LABELS = {info["label"]: key for key, info in PERSONAS.items()}
 EDGE_VOICE_CHOICES = {
     "auto": "Follow assistant style",
     "windows": "Windows built-in voices only (offline)",
+    # Assistant-style voices: free Edge neural voices tuned for a Siri-like,
+    # Gemini-like or Google Assistant-like sound. These are style approximations,
+    # not Apple, Google or Gemini voices.
+    "assistant_siri_f": "Siri-style woman - Ava (calm, natural, US)",
+    "assistant_siri_m": "Siri-style man - Andrew (calm, natural, US)",
+    "assistant_siri_uk": "Siri-style British woman - Libby (calm, natural, UK)",
+    "assistant_siri_uk_m": "Siri-style British man - Oliver (calm, natural, UK)",
+    "assistant_gemini_f": "Gemini-style woman - Aria (bright, clear, US)",
+    "assistant_gemini_m": "Gemini-style man - Brian (bright, clear, US)",
+    "assistant_google_f": "Google Assistant-style woman - Jenny (friendly, quick, US)",
+    "assistant_google_m": "Google Assistant-style man - Guy (friendly, quick, US)",
+    "assistant_google_uk": "Google Assistant-style British woman - Sonia (friendly, UK)",
+    "assistant_google_au": "Google Assistant-style Australian woman - Natasha (friendly, AU)",
+    "assistant_google_in": "Google Assistant-style Indian woman - Neerja (friendly, IN)",
     # British
     "ryan": "British man - Ryan",
     "thomas": "British man - Thomas",
@@ -134,6 +166,18 @@ EDGE_VOICE_CHOICES = {
 EDGE_VOICE_LABELS = {label: key for key, label in EDGE_VOICE_CHOICES.items()}
 
 EDGE_FOR_KEY = {
+    # Assistant-style voices (tuned with EDGE_VOICE_TUNING below)
+    "assistant_siri_f": "en-US-AvaNeural",
+    "assistant_siri_m": "en-US-AndrewNeural",
+    "assistant_siri_uk": "en-GB-LibbyNeural",
+    "assistant_siri_uk_m": "en-GB-OliverNeural",
+    "assistant_gemini_f": "en-US-AriaNeural",
+    "assistant_gemini_m": "en-US-BrianNeural",
+    "assistant_google_f": "en-US-JennyNeural",
+    "assistant_google_m": "en-US-GuyNeural",
+    "assistant_google_uk": "en-GB-SoniaNeural",
+    "assistant_google_au": "en-AU-NatashaNeural",
+    "assistant_google_in": "en-IN-NeerjaExpressiveNeural",
     "ryan": "en-GB-RyanNeural",
     "thomas": "en-GB-ThomasNeural",
     "oliver": "en-GB-OliverNeural",
@@ -206,7 +250,25 @@ EDGE_FOR_KEY = {
     "dmitry": "ru-RU-DmitryNeural",
 }
 
+# Extra speed and pitch for built-in assistant-style voices: key -> (rate, pitch Hz).
+EDGE_VOICE_TUNING = {
+    "assistant_siri_f": (0.96, -2),
+    "assistant_siri_m": (0.96, -3),
+    "assistant_siri_uk": (0.96, -2),
+    "assistant_siri_uk_m": (0.96, -2),
+    "assistant_gemini_f": (1.0, 1),
+    "assistant_gemini_m": (1.0, 0),
+    "assistant_google_f": (1.04, 0),
+    "assistant_google_m": (1.03, 0),
+    "assistant_google_uk": (1.03, 0),
+    "assistant_google_au": (1.03, 0),
+    "assistant_google_in": (1.02, 0),
+}
+
 PERSONA_EDGE = {
+    "siri": "en-US-AvaNeural",
+    "gemini": "en-US-AriaNeural",
+    "google": "en-US-JennyNeural",
     "clicker": "en-GB-ThomasNeural",
     "jarvis": "en-GB-RyanNeural",
     "friday": "en-GB-SoniaNeural",
@@ -445,4 +507,8 @@ def voice_settings(cfg, key=None):
         if item:
             rate = item["rate"]
             pitch = item["pitch"]
+    elif key in EDGE_VOICE_TUNING:
+        tuned_rate, tuned_pitch = EDGE_VOICE_TUNING[key]
+        rate = _safe_rate(tuned_rate, rate)
+        pitch = _safe_pitch(tuned_pitch)
     return edge_voice_for(cfg, key), rate, pitch

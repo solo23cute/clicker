@@ -899,10 +899,22 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 </div>
 <div id="voicePanel" class="panel" hidden>
   <h2>Voice Studio</h2>
-  <p>All free neural voices are here. Pick one for Jarvis and the phone, tap Preview to hear it, or make your own voice with a base voice, speed and pitch. Voices play over your PC's internet; the phone built-in voice is the offline fallback.</p>
+  <p>All free neural voices are here, including Siri-style, Gemini-style and Google Assistant-style voices. Pick one for Jarvis and the phone, tap Preview to hear it, or make your own voice with a base voice, speed and pitch. These are original neural voices with a similar style, not Apple, Google or Gemini voices.</p>
+  <h3>Assistant style</h3>
+  <label>Assistant</label>
+  <select id="assistantSelect"></select>
+  <button id="assistantSave" type="button">Use this assistant style</button>
+  <div id="assistantMsg"></div>
+  <h3>Voice</h3>
   <select id="voiceSelect"></select>
   <div><button id="voiceSave" type="button">Use this voice</button><button id="voicePreview" type="button" class="alt">Preview</button><button id="voiceClose" type="button" class="alt">Close</button></div>
   <div id="voiceMsg"></div>
+  <h3>Phone built-in voices</h3>
+  <p>Use a real voice already on your phone, offline. Android may list Google speech voices. Safari on iPhone may list Siri voices when iOS offers them to the browser. If your phone does not offer a voice, it does not show here.</p>
+  <label>Voice on this phone</label>
+  <select id="deviceVoiceSelect"><option value="">Default phone voice</option></select>
+  <button id="deviceVoiceSave" type="button">Use phone built-in voice</button>
+  <div id="deviceVoiceMsg"></div>
   <h3>Create your own voice</h3>
   <input id="cvName" placeholder="Voice name, like Deep Jarvis" maxlength="40">
   <label>Base voice</label><select id="cvBase"></select>
@@ -1000,7 +1012,7 @@ async function api(path, body){
   return data;
 }
 const Android = window.ClickerAndroid || null;
-const personaName = "__PERSONA_NAME__";
+let personaName = "__PERSONA_NAME__";
 let heardCb = null, listenEndCb = null, listenErrCb = null, spokeCb = null, rec = null, speakGen = 0;
 let selectedVoice = 'auto', ttsAudio = null, ttsUrl = null, voiceData = [], voiceBuiltin = [];
 window.clickerHeard = (t)=>{ const cb=heardCb; heardCb=null; listenEndCb=null; listenErrCb=null; if(cb) cb(t||''); };
@@ -1012,10 +1024,38 @@ function cleanupAudio(){
   if(ttsAudio){ try{ ttsAudio.pause(); }catch(e){} ttsAudio = null; }
   if(ttsUrl){ try{ URL.revokeObjectURL(ttsUrl); }catch(e){} ttsUrl = null; }
 }
+function deviceVoiceName(){ try{ return localStorage.getItem('clickerDeviceVoice') || ''; }catch(e){ return ''; } }
+function fillDeviceVoices(){
+  const sel = $('deviceVoiceSelect'); if(!sel) return;
+  let list = [];
+  if(Android && Android.listDeviceVoices){ try{ list = JSON.parse(Android.listDeviceVoices()) || []; }catch(e){ list = []; } }
+  else if('speechSynthesis' in window){ try{ list = (speechSynthesis.getVoices() || []).map(function(v){ return {name: v.name, locale: v.lang || ''}; }); }catch(e){ list = []; } }
+  sel.innerHTML = '';
+  const def = document.createElement('option'); def.value = ''; def.textContent = 'Default phone voice'; sel.appendChild(def);
+  list.forEach(function(v){ if(!v || !v.name) return; const o = document.createElement('option'); o.value = v.name; o.textContent = v.name + (v.locale ? ' (' + v.locale + ')' : ''); sel.appendChild(o); });
+  sel.value = deviceVoiceName();
+  const msg = $('deviceVoiceMsg');
+  if(msg) msg.textContent = list.length ? (list.length + ' phone voices found.') : 'No extra built-in voices found. Use Android with a speech engine, or Safari on iPhone.';
+}
 function nativeSpeak(text, finish){
-  if(Android){ spokeCb = finish; try{ Android.speak(text); }catch(e){ spokeCb=null; finish(); } return; }
+  const wanted = deviceVoiceName();
+  if(Android){
+    spokeCb = finish;
+    try{ if(wanted && Android.speakWithVoice) Android.speakWithVoice(text, wanted); else Android.speak(text); }catch(e){ spokeCb=null; finish(); }
+    return;
+  }
   if(!('speechSynthesis' in window)){ finish(); return; }
-  try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.05; u.onend=finish; u.onerror=finish; speechSynthesis.speak(u); }catch(e){ finish(); }
+  try{
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.rate = 1.05;
+    if(wanted && speechSynthesis.getVoices){
+      const voices = speechSynthesis.getVoices() || [];
+      let hit = voices.find(function(v){ return v.name === wanted; });
+      if(!hit) hit = voices.find(function(v){ return v.name.toLowerCase().indexOf(wanted.toLowerCase()) >= 0; });
+      if(hit) u.voice = hit;
+    }
+    u.onend = finish; u.onerror = finish; speechSynthesis.speak(u);
+  }catch(e){ finish(); }
 }
 function speakNative(text, done, voiceOverride){
   const gen = ++speakGen;
@@ -1363,16 +1403,37 @@ async function loadVoices(){
     const d = await res.json();
     if(!d.ok) throw new Error(d.error || 'Could not load voices');
     voiceData = d.voices || []; voiceBuiltin = d.builtin || []; selectedVoice = d.selected || 'auto';
-    const sel = $('voiceSelect'), base = $('cvBase');
-    sel.innerHTML = ''; base.innerHTML = '';
+    const sel = $('voiceSelect'), base = $('cvBase'), asel = $('assistantSelect');
+    sel.innerHTML = ''; base.innerHTML = ''; asel.innerHTML = '';
     voiceData.forEach(function(v){ const o=document.createElement('option'); o.value=v.key; o.textContent=v.label; sel.appendChild(o); });
     voiceBuiltin.forEach(function(v){ const o=document.createElement('option'); o.value=v.key; o.textContent=v.label; base.appendChild(o); });
+    (d.personas || []).forEach(function(p){ const o=document.createElement('option'); o.value=p.key; o.textContent=p.label; asel.appendChild(o); });
     sel.value = selectedVoice;
+    if(d.persona_key) asel.value = d.persona_key;
     const personaOpt = base.querySelector('option[value="auto"]'); if(personaOpt) base.value = 'auto';
   }catch(e){ $('voiceMsg').textContent = 'Voices: ' + e.message; }
 }
-$('voiceBtn').addEventListener('click', function(){ $('voicePanel').hidden = false; $('voiceMsg').textContent = ''; if(!code) askCode(); if(code) loadVoices(); });
+$('voiceBtn').addEventListener('click', function(){ $('voicePanel').hidden = false; $('voiceMsg').textContent = ''; fillDeviceVoices(); if(!code) askCode(); if(code) loadVoices(); });
+if('speechSynthesis' in window && speechSynthesis.addEventListener){ speechSynthesis.addEventListener('voiceschanged', fillDeviceVoices); }
+$('deviceVoiceSave').addEventListener('click', async function(){
+  const chosen = $('deviceVoiceSelect').value || '';
+  try{ localStorage.setItem('clickerDeviceVoice', chosen); }catch(e){}
+  if(!chosen){ $('deviceVoiceMsg').textContent = 'The phone will use its default built-in voice.'; return; }
+  selectedVoice = 'device'; $('voiceSelect').value = 'device';
+  try{
+    await api('/api/voices/select', {voice: 'device'});
+    $('deviceVoiceMsg').textContent = 'Saved "' + chosen + '" as the phone built-in voice. Tap Preview with Phone built-in voice picked to hear it.';
+  }catch(e){ $('deviceVoiceMsg').textContent = 'Problem: ' + e.message; }
+});
 $('voiceClose').addEventListener('click', function(){ $('voicePanel').hidden = true; });
+$('assistantSave').addEventListener('click', async function(){
+  const key = $('assistantSelect').value;
+  try{
+    const d = await api('/api/persona', {persona: key});
+    personaName = d.name || personaName;
+    $('assistantMsg').textContent = 'Assistant style saved: ' + (d.label || key) + '.';
+  }catch(e){ $('assistantMsg').textContent = 'Problem: ' + e.message; }
+});
 $('voiceSave').addEventListener('click', async function(){
   try{
     selectedVoice = $('voiceSelect').value;
@@ -1776,6 +1837,8 @@ class PhoneServer:
                         "builtin": [{"key": k, "label": v} for k, v in personas_mod.EDGE_VOICE_CHOICES.items()],
                         "selected": str(cfg_now.get("voice") or "auto"),
                         "persona": personas_mod.persona_name(cfg_now),
+                        "persona_key": personas_mod.persona_key(cfg_now),
+                        "personas": [{"key": k, "label": v["label"]} for k, v in personas_mod.PERSONAS.items()],
                         "custom": personas_mod.custom_voices(cfg_now),
                     })
                     return
@@ -1990,6 +2053,25 @@ class PhoneServer:
                         return
                     self._json(200, {"ok": True, "key": key, "label": label,
                                       "custom": personas_mod.custom_voices(cfg_now)})
+                    return
+                if url.path == "/api/persona":
+                    from . import personas as personas_mod
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)
+                    if not isinstance(cfg_now, dict):
+                        self._json(500, {"ok": False, "error": "Clicker config is not ready."})
+                        return
+                    key = str(body.get("persona") or "").strip().lower()
+                    if key not in personas_mod.PERSONAS:
+                        self._json(400, {"ok": False, "error": "That assistant style is not in the list."})
+                        return
+                    cfg_now["persona"] = key
+                    try:
+                        config_mod.save_config(cfg_now)
+                    except OSError as exc:
+                        self._json(500, {"ok": False, "error": "Could not save assistant style: %s" % exc})
+                        return
+                    info = personas_mod.PERSONAS[key]
+                    self._json(200, {"ok": True, "persona": key, "name": info["name"], "label": info["label"]})
                     return
                 if url.path == "/api/mode":
                     cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None)

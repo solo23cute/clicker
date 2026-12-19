@@ -206,6 +206,7 @@ Google Gemini key for vision and voice input. Web search, weather, images,
   of real film actors. They need internet and use the free `edge-tts` package. When offline,
   Clicker falls back to the Windows voice, preferring any matching voice on the
   PC. Choose **Windows built-in voices only** for offline talking.
+- **Siri-style, Gemini-style and Google Assistant-style voices and assistants.** Pick an assistant style in **Settings > Assistant** on the PC or **Voice Studio > Assistant style** on the phone: **Siri-style** (calm, concise), **Gemini-style** (bright, helpful) or **Google Assistant-style** (quick helper). Voice Studio also has matching voice styles: Siri-style (US woman or man, British woman or man), Gemini-style (US woman or man), and Google Assistant-style accents (US woman or man, British, Australian and Indian). These are original free neural voices with a similar style; they are not real Apple, Google or Gemini voices. For real voices already on your phone, open **Voice Studio > Phone built-in voices**: Android may list Google speech voices, and Safari on iPhone may list Siri voices when iOS offers them. If your phone does not offer them, they do not show. With the app plugin, the Android app lists its system text-to-speech voices too.
 - **All colors and your own color.** Clicker has its own signature magenta
   glow color. Under **Color** in Settings on the PC or **Colors** on the phone
   page, pick from 30+ colors including Clicker signature, cyan, blue, green,
