@@ -11,6 +11,7 @@ import time
 import tkinter as tk
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1173,7 +1174,56 @@ def test_overlay_and_pet():
         root.destroy()
 
 
+@contextmanager
+def hidden_tk_windows():
+    """Keep every test window hidden so self-check never flashes on the user's screen."""
+    orig_init = tk.Toplevel.__init__
+    orig_deiconify = tk.Toplevel.deiconify
+    orig_wm_deiconify = tk.Toplevel.wm_deiconify
+    orig_lift = tk.Toplevel.lift
+
+    def hidden_init(self, *args, **kwargs):
+        orig_init(self, *args, **kwargs)
+        try:
+            self.withdraw()
+        except Exception:
+            pass
+
+    def hidden_deiconify(self):
+        try:
+            self.withdraw()
+        except Exception:
+            pass
+
+    tk.Toplevel.__init__ = hidden_init
+    tk.Toplevel.deiconify = hidden_deiconify
+    tk.Toplevel.wm_deiconify = hidden_deiconify
+    tk.Toplevel.lift = lambda self: None
+    try:
+        yield
+    finally:
+        tk.Toplevel.__init__ = orig_init
+        tk.Toplevel.deiconify = orig_deiconify
+        tk.Toplevel.wm_deiconify = orig_wm_deiconify
+        tk.Toplevel.lift = orig_lift
+
+
 def main():
+    with hidden_tk_windows():
+        _run_checks()
+
+
+def _run_checks():
+    probe_root = tk.Tk()
+    probe_root.withdraw()
+    try:
+        probe = tk.Toplevel(probe_root)
+        probe.deiconify()
+        probe_root.update()
+        check("self-check test windows stay hidden", not probe.winfo_ismapped())
+        probe.destroy()
+    finally:
+        probe_root.destroy()
     test_parsing()
     test_screen()
     test_memory_store()
