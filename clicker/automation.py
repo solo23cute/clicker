@@ -513,52 +513,222 @@ def _run_powershell(script, timeout=10, extra_env=None):
         kwargs["creationflags"] = 0x08000000
     try:
         proc = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], **kwargs)
-        return proc.returncode, (proc.stdout or "").strip()
+        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
     except Exception as exc:
-        return 1, str(exc)
+        return 1, str(exc), ""
+
+
+def _first_line(text, limit=160):
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if line:
+            return line[:limit]
+    return ""
+
+
+_BG_PRELUDE = (
+    "Add-Type -AssemblyName WindowsBase; Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes; "
+    "$ErrorActionPreference = 'Stop'; "
+)
+_BG_NATIVE = r'''Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class ClickerNative {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize; public uint flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+  [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hwnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO info);
+  [DllImport("user32.dll", EntryPoint="SendMessageW")] public static extern IntPtr SendMessageInt(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageStr(IntPtr hwnd, uint msg, IntPtr wParam, string lParam);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+}
+"@'''
 
 
 def background_click(x, y):
-    """Press or toggle the control at (x, y) through UI Automation without moving the mouse."""
+    """Press, toggle, expand or focus the control at (x, y) through UI Automation without moving the mouse."""
     if os.name != "nt":
         return False, "Background mode uses Windows UI Automation and works on Windows only."
-    script = (
-        "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes; "
-        "$pt = New-Object System.Windows.Point(%d,%d); "
-        "$el = [System.Windows.Automation.AutomationElement]::FromPoint($pt); "
-        "if ($null -eq $el) { Write-Output 'NOELEMENT'; exit 2 }; "
-        "$p = $null; "
-        "if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke(); Write-Output 'OK invoke'; exit 0 }; "
-        "if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$p)) { $p.Toggle(); Write-Output 'OK toggle'; exit 0 }; "
-        "if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select(); Write-Output 'OK select'; exit 0 }; "
-        "Write-Output 'NOPATTERN'; exit 3" % (int(round(float(x))), int(round(float(y))))
-    )
-    code, out = _run_powershell(script, timeout=10)
+    script = _BG_PRELUDE + "\n" + _BG_NATIVE + "\n" + r'''
+$x = %d
+$y = %d
+function Test-BgActionable($e) {
+  $p = $null
+  foreach ($pat in @([System.Windows.Automation.InvokePattern]::Pattern, [System.Windows.Automation.TogglePattern]::Pattern, [System.Windows.Automation.SelectionItemPattern]::Pattern, [System.Windows.Automation.ExpandCollapsePattern]::Pattern)) {
+    try { if ($e.TryGetCurrentPattern($pat, [ref]$p)) { return $true } } catch {}
+  }
+  try {
+    $ct = $e.Current.ControlType.ProgrammaticName
+    if ($e.Current.IsKeyboardFocusable -and ($ct -match 'Edit|Document|ComboBox|Spinner|Slider')) { return $true }
+  } catch {}
+  return $false
+}
+$pt = New-Object System.Windows.Point($x,$y)
+$el = [System.Windows.Automation.AutomationElement]::FromPoint($pt)
+if ($null -eq $el) { Write-Output 'NOELEMENT'; exit 2 }
+if (-not (Test-BgActionable $el)) {
+  try {
+    $npt = New-Object ClickerNative+POINT
+    $npt.X = $x
+    $npt.Y = $y
+    $hwnd = [ClickerNative]::WindowFromPoint($npt)
+    $rootHwnd = [ClickerNative]::GetAncestor($hwnd, 2)
+    if ($rootHwnd -ne [IntPtr]::Zero) {
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($rootHwnd)
+      $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      $best = $null
+      $bestArea = [double]::MaxValue
+      foreach ($e in $all) {
+        $r = $e.Current.BoundingRectangle
+        if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { continue }
+        if ($x -lt $r.X -or $x -gt ($r.X + $r.Width) -or $y -lt $r.Y -or $y -gt ($r.Y + $r.Height)) { continue }
+        if (Test-BgActionable $e) {
+          $area = $r.Width * $r.Height
+          if ($area -lt $bestArea) { $best = $e; $bestArea = $area }
+        }
+      }
+      if ($null -ne $best) { $el = $best }
+    }
+  } catch {}
+}
+$p = $null
+if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p) -and $el.Current.ControlType.ProgrammaticName -eq 'ControlType.MenuItem') {
+  if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $p.Expand() } else { $p.Collapse() }
+  Write-Output 'OK expand'
+  exit 0
+}
+if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke(); Write-Output 'OK invoke'; exit 0 }
+if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$p)) { $p.Toggle(); Write-Output 'OK toggle'; exit 0 }
+if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select(); Write-Output 'OK select'; exit 0 }
+if ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) {
+  if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $p.Expand() } else { $p.Collapse() }
+  Write-Output 'OK expand'
+  exit 0
+}
+try {
+  $ct = $el.Current.ControlType.ProgrammaticName
+  if ($el.Current.IsKeyboardFocusable -and ($ct -match 'Edit|Document|ComboBox|Spinner|Slider')) { $el.SetFocus(); Write-Output 'OK focus field'; exit 0 }
+} catch {}
+try {
+  $npt2 = New-Object ClickerNative+POINT
+  $npt2.X = $x
+  $npt2.Y = $y
+  $ah = [ClickerNative]::WindowFromPoint($npt2)
+  if ($ah -ne [IntPtr]::Zero) {
+    $sb = New-Object System.Text.StringBuilder 128
+    [ClickerNative]::GetClassNameW($ah, $sb, 128) | Out-Null
+    $cls = $sb.ToString()
+    if ($cls -match '^(Button|CCPushButton)$') {
+      [ClickerNative]::PostMessage($ah, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+      Write-Output 'OK native button'
+      exit 0
+    }
+    if ($cls -match '^(Edit|RichEdit|ComboBox)') {
+      $fg = [ClickerNative]::GetForegroundWindow()
+      $fgPid = [uint32]0
+      $fgThread = [ClickerNative]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+      $curThread = [ClickerNative]::GetCurrentThreadId()
+      [ClickerNative]::AttachThreadInput($curThread, $fgThread, $true) | Out-Null
+      [ClickerNative]::SetFocus($ah) | Out-Null
+      [ClickerNative]::AttachThreadInput($curThread, $fgThread, $false) | Out-Null
+      Write-Output 'OK focus field'
+      exit 0
+    }
+  }
+} catch {}
+Write-Output 'NOPATTERN'
+exit 3
+''' % (int(round(float(x))), int(round(float(y))))
+    code, out, err = _run_powershell(script, timeout=10)
+    out = out.splitlines()[-1].strip() if out else ""
     if code == 0 and out.startswith("OK"):
-        return True, "Background click pressed the control through Windows accessibility (%s) without moving the pointer." % out[3:].strip()
+        action = out[3:].strip() or "action"
+        if action == "focus field":
+            return True, "Background click focused the field through Windows accessibility without moving the pointer. Background typing can go into it now."
+        return True, "Background click pressed the control through Windows accessibility (%s) without moving the pointer." % action
     if code == 3:
         return False, ("Background mode found the control but it has no accessibility press action. "
                        "It did not move the pointer. Switch to Drive mode to click it with the mouse.")
-    return False, "Background mode could not find a control there. Switch to Drive mode for this click."
+    if code == 2:
+        return False, "Background mode could not find a control there. Switch to Drive mode for this click."
+    detail = _first_line(err)
+    return False, ("Background mode could not press the control there%s. It did not move the pointer. "
+                   "Switch to Drive mode for this click." % ((" (%s)" % detail) if detail else ""))
 
 
 def background_type_text(text):
     """Set text on the focused control through UI Automation without moving the pointer or sending keys."""
     if os.name != "nt":
         return False, "Background mode uses Windows UI Automation and works on Windows only."
-    script = (
-        "Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes; "
-        "$el = [System.Windows.Automation.AutomationElement]::FocusedElement; "
-        "if ($null -eq $el) { Write-Output 'NOELEMENT'; exit 2 }; "
-        "$p = $null; "
-        "if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$p)) { "
-        "$p.SetValue([string]$env:CLICKER_BG_TEXT); Write-Output 'OK value'; exit 0 }; "
-        "Write-Output 'NOPATTERN'; exit 3"
-    )
-    code, out = _run_powershell(script, timeout=10, extra_env={"CLICKER_BG_TEXT": str(text or "")})
+    script = _BG_PRELUDE + "\n" + _BG_NATIVE + "\n" + r'''
+try {
+  $fg = [ClickerNative]::GetForegroundWindow()
+  $fgPid = [uint32]0
+  $fgThread = [ClickerNative]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+  $gui = New-Object ClickerNative+GUITHREADINFO
+  $gui.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][ClickerNative+GUITHREADINFO])
+  $got = [ClickerNative]::GetGUIThreadInfo($fgThread, [ref]$gui)
+  $h = [IntPtr]::Zero
+  if ($got) { $h = $gui.hwndFocus }
+  if ($h -ne [IntPtr]::Zero -and $h -ne $fg) {
+    $sb = New-Object System.Text.StringBuilder 128
+    [ClickerNative]::GetClassNameW($h, $sb, 128) | Out-Null
+    $cls = $sb.ToString()
+    if ($cls -eq 'Edit' -or $cls -eq 'ComboBox') {
+      [ClickerNative]::SendMessageInt($h, 0x00B1, [IntPtr]::Zero, [IntPtr](-1)) | Out-Null
+      $txt = [string]$env:CLICKER_BG_TEXT
+      for ($c = 0; $c -lt $txt.Length; $c++) {
+        $code = [int][char]$txt[$c]
+        if ($code -eq 10) { $code = 13 }
+        [ClickerNative]::SendMessageInt($h, 0x0102, [IntPtr]$code, [IntPtr]1) | Out-Null
+      }
+      Write-Output 'OK native type'
+      exit 0
+    }
+    if ($cls -match '^(RichEdit|Scintilla)') {
+      [ClickerNative]::SendMessageStr($h, 0x000C, [IntPtr]::Zero, [string]$env:CLICKER_BG_TEXT) | Out-Null
+      Write-Output 'OK native value'
+      exit 0
+    }
+  }
+} catch {}
+$el = [System.Windows.Automation.AutomationElement]::FocusedElement
+$p = $null
+$cur = $el
+if ($null -ne $cur) {
+  for ($i = 0; $i -lt 4 -and $null -ne $cur; $i++) {
+    try {
+      if ($cur.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$p)) {
+        $p.SetValue([string]$env:CLICKER_BG_TEXT)
+        Write-Output 'OK value'
+        exit 0
+      }
+    } catch {}
+    try { $cur = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cur) } catch { $cur = $null }
+  }
+}
+if ($null -eq $el) { Write-Output 'NOELEMENT'; exit 2 }
+Write-Output 'NOPATTERN'
+exit 3
+'''
+    code, out, err = _run_powershell(script, timeout=10, extra_env={"CLICKER_BG_TEXT": str(text or "")})
+    out = out.splitlines()[-1].strip() if out else ""
     if code == 0 and out.startswith("OK"):
         return True, "Background mode put the text into the focused field through Windows accessibility without moving the pointer."
     if code == 3:
         return False, ("Background mode could not set text in the focused control because it has no accessibility value pattern. "
                        "It did not type anything. Switch to Drive mode to type with the keyboard.")
-    return False, "Background mode could not find the focused text field. Switch to Drive mode to type."
+    if code == 2:
+        return False, "Background mode could not find the focused text field. Switch to Drive mode to type."
+    detail = _first_line(err)
+    return False, ("Background mode could not put text into the focused field%s. It did not type anything. "
+                   "Switch to Drive mode to type." % ((" (%s)" % detail) if detail else ""))

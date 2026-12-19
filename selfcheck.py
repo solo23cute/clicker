@@ -2454,7 +2454,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.5"' in manifest)
+          and 'android:versionName="3.5.6"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3723,7 +3723,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.5"' in manifest)
+          and 'android:versionName="3.5.6"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3851,7 +3851,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.5"' in manifest)
+          and 'android:versionName="3.5.6"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4325,7 +4325,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.5"' in manifest and 'android:versionCode="13"' in manifest
+          'android:versionName="3.5.6"' in manifest and 'android:versionCode="14"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -4719,6 +4719,25 @@ def test_skydive_heyclicky_freefall():
     check("Background mode sends clicks and text without moving the pointer",
           "without moving the pointer" in bg_click and "without moving the pointer" in bg_type
           and bg_calls and bg_calls[0][0] == "click" and bg_calls[1] == ("type", "background words"), str((bg_click, bg_type))[:220])
+    bg_src = open("clicker/automation.py", encoding="utf-8").read()
+    check("Background mode finds WinUI and legacy dialog controls and types through native controls",
+          all(s in bg_src for s in ("Add-Type -AssemblyName WindowsBase", "WindowFromPoint", "GetGUIThreadInfo",
+                                      "PostMessage($ah, 0x00F5", "0x0102", "0x00B1", "ControlViewWalker")))
+    orig_run_ps = automation._run_powershell
+    ps_scripts = []
+    def fake_ps(script, timeout=10, extra_env=None):
+        ps_scripts.append(script)
+        return 0, "OK invoke", ""
+    automation._run_powershell = fake_ps
+    try:
+        ok_click, msg_click = automation.background_click(10, 20)
+        ok_type, msg_type = automation.background_type_text("hello")
+    finally:
+        automation._run_powershell = orig_run_ps
+    check("Background click and text keep the pointer still and report accessibility actions",
+          ok_click and "invoke" in msg_click and ok_type and "without moving the pointer" in msg_type
+          and any("GetGUIThreadInfo" in s for s in ps_scripts) and all("WindowsBase" in s for s in ps_scripts),
+          str((msg_click, msg_type))[:200])
 
     safe_cfg = dict(cfg, safety_gate=True, action_mode="drive")
     hooks = DummyHooks()

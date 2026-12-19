@@ -45,6 +45,12 @@ images, 3D, games and voices need no key.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
 
+## Clicker 3.5.6: Background mode fixes for real Windows apps
+
+- **Background mode now works on real Notepad and dialogs.** Tested on Windows 11 Notepad and its Save As dialog. Background click now adds the missing WindowsBase point type, finds inner controls inside WinUI apps and legacy Win32 dialogs, expands menus, invokes buttons and focuses text fields without moving the pointer. Standard Win32 buttons are clicked with a posted button message, so dialogs that open another dialog do not make Background mode report a false failure.
+- **Background typing updates dialogs correctly.** Standard dialog edit boxes now receive select-all and typed characters through native control messages instead of a raw text set, so the Save As dialog actually saves under the new name. Notepad's editor still uses Windows accessibility. Tested: background click into Notepad, background text into Notepad, File > Save as, text into the filename box, Save and Cancel all worked with the mouse pointer left still.
+- **Builds:** `Clicker.apk` (version 3.5.6, versionCode 14) and `Clicker.exe` are rebuilt for this release.
+
 ## Clicker 3.5.5: Jarvis for Windows, tiny top screen, instant games and phone control
 
 - **Jarvis for Windows has its own full screen.** The new Jarvis window is a dark, arc-reactor Jarvis screen with its own header and controls. **Settings** opens a panel right inside the Jarvis screen, so provider, API key, model, API address, voice, Speak replies and Listen as I speak are all in one place. **Open full Settings** still opens the full Clicker Settings window when needed.
