@@ -2455,7 +2455,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.9"' in manifest)
+          and 'android:versionName="3.5.10"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3724,7 +3724,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.9"' in manifest)
+          and 'android:versionName="3.5.10"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3852,7 +3852,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.9"' in manifest)
+          and 'android:versionName="3.5.10"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4326,7 +4326,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.9"' in manifest and 'android:versionCode="17"' in manifest
+          'android:versionName="3.5.10"' in manifest and 'android:versionCode="18"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -5450,7 +5450,159 @@ def test_jarvis_pc_mini_and_speed():
           and cfg_default.get("stream_replies") is True, "PC Jarvis mini/settings strings missing")
     check("PC replies stream text and start the first sentence early",
           "def _post_stream" in ai_src and "on_text=stream_cb" in agent_src
-          and "_first_sentence" in app_src and "Speaking..." in jarvis_src)
+          and "_first_sentence" in app_src and "Speaking..." in jarvis_src
+          and all(s in app_src for s in ("_queue_speech", "_speech_queue", "speak_narration",
+                                           "_reset_speech_queue", "_speech_item_done")))
+
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import jarvis as jarvis_mod
+
+    class QueuedSpeaker:
+        def __init__(self):
+            self.calls = []
+            self.current = None
+            self.on_done = None
+            self.interruptions = 0
+
+        def speak(self, text, rate=1.0, prefer=None, edge_voice=None, on_done=None, pitch=0):
+            if self.current is not None:
+                self.interruptions += 1
+            self.current = text
+            self.on_done = on_done
+            self.calls.append(text)
+
+        def finish(self):
+            cb = self.on_done
+            self.current = None
+            self.on_done = None
+            if cb:
+                cb()
+
+        def stop(self):
+            self.current = None
+            self.on_done = None
+
+        def is_active(self):
+            return self.current is not None
+
+    scfg = config_mod.default_config()
+    scfg.update({"speak": True, "speech_rate": 1.0, "persona": "jarvis"})
+
+    def make_speech_app():
+        f = object.__new__(app_mod.ClickerApp)
+        f.cfg = dict(scfg)
+        f.speaker = QueuedSpeaker()
+        f.pet_states = []
+        f.set_pet = lambda s: f.pet_states.append(s)
+        f.post = lambda fn: fn()
+        f.root = SimpleNamespace(after=lambda ms, fn: None)
+        f.busy = True
+        f._stream_text = ""
+        f._early_spoken = ""
+        f._early_token = 0
+        f._speech_queue = []
+        f._speech_epoch = 0
+        f._speech_running = False
+        f._speech_gen = 0
+        f.jarvis_win = None
+        f.realtime_voice = None
+        f._last_spoken_text = ""
+        return f
+
+    f1 = make_speech_app()
+    done1 = []
+    reply = "Hello there, this is Jarvis. The second sentence is here. And a third one too."
+    for cut in range(4, len(reply) + 1, 4):
+        app_mod.ClickerApp.stream_text(f1, reply[:cut])
+    check("streamed speech starts once on the first sentence",
+          f1.speaker.calls == ["Hello there, this is Jarvis."] and f1.speaker.interruptions == 0,
+          str(f1.speaker.calls))
+    early1 = f1._early_spoken
+    f1._early_spoken = ""
+    app_mod.ClickerApp._speak_after_early(f1, reply, early1, on_done=lambda: done1.append(1))
+    check("the rest of streamed speech waits and does not cut off the first sentence",
+          f1.speaker.calls == ["Hello there, this is Jarvis."] and len(f1._speech_queue) == 1,
+          str((f1.speaker.calls, f1._speech_queue)))
+    while f1.speaker.current is not None:
+        f1.speaker.finish()
+    check("streamed speech speaks each part once without repeating or cutting off",
+          f1.speaker.calls == ["Hello there, this is Jarvis.",
+                               "The second sentence is here. And a third one too."]
+          and f1.speaker.interruptions == 0 and done1 == [1] and f1.pet_states[-1] == "idle",
+          str(f1.speaker.calls))
+
+    f2 = make_speech_app()
+    done2 = []
+    narration = "I will open Notepad now. Then I will type your note."
+    final = "I finished opening Notepad now. Your note is saved on the screen."
+    app_mod.ClickerApp.stream_text(f2, narration)
+    app_mod.ClickerApp.speak_narration(f2, narration)
+    f2._early_spoken = ""
+    app_mod.ClickerApp.stream_text(f2, final)
+    early2 = f2._early_spoken
+    f2._early_spoken = ""
+    app_mod.ClickerApp._speak_after_early(f2, final, early2, on_done=lambda: done2.append(1))
+    while f2.speaker.current is not None:
+        f2.speaker.finish()
+    check("tool narration and final answer are queued without cutting each other off",
+          f2.speaker.calls == ["I will open Notepad now.", "Then I will type your note.",
+                               "I finished opening Notepad now.", "Your note is saved on the screen."]
+          and f2.speaker.interruptions == 0 and done2 == [1], str(f2.speaker.calls))
+
+    f3 = make_speech_app()
+    app_mod.ClickerApp._queue_speech(f3, "First long sentence.")
+    app_mod.ClickerApp._queue_speech(f3, "Second sentence to drop.")
+    f3.speaker.stop()
+    app_mod.ClickerApp._reset_speech_queue(f3)
+    check("stopping a task clears queued speech",
+          f3._speech_queue == [] and not f3._speech_running and f3.speaker.current is None,
+          str((f3._speech_queue, f3._speech_running)))
+
+    try:
+        mroot = tk.Tk()
+        mroot.withdraw()
+        opened = []
+        talked = []
+
+        class JarvisStub:
+            def talk(self):
+                talked.append(1)
+
+        mini_app = SimpleNamespace(root=mroot, cfg=dict(scfg), pet=SimpleNamespace(state="idle"), busy=False,
+                                   bar=SimpleNamespace(recording=False), open_jarvis=lambda: opened.append(1),
+                                   jarvis_win=JarvisStub())
+        mini = jarvis_mod.JarvisMini(mini_app)
+        mini.show()
+        for _ in range(3):
+            mroot.update()
+        check("Mini orb creates a top-most 112 orb with drawn shapes",
+              mini.win.overrideredirect() and bool(mini.win.attributes("-topmost"))
+              and mini.win.winfo_width() >= 100 and mini.win.winfo_exists()
+              and len(mini.canvas.find_all()) > 20 and mini.win.geometry().startswith("112x112"),
+              str((mini.win.geometry(), len(mini.canvas.find_all()), mini.win.overrideredirect(),
+                   mini.win.attributes("-topmost"), mini.win.winfo_width(), mini.win.winfo_viewable())))
+        mini._press(SimpleNamespace(x_root=100, y_root=100))
+        mini._release(None)
+        check("clicking Mini orb opens Jarvis", opened == [1], str(opened))
+        mini.talk()
+        check("right-clicking Mini orb opens Jarvis and starts talk",
+              talked == [1] and len(opened) == 2, str((talked, opened)))
+        before = len(opened)
+        mini._press(SimpleNamespace(x_root=100, y_root=100))
+        mini._drag_move(SimpleNamespace(x_root=140, y_root=130))
+        drag_moved = mini._moved
+        geo_after_drag = mini.win.geometry()
+        mini._release(None)
+        mroot.update()
+        check("dragging Mini orb moves it and does not open Jarvis",
+              drag_moved and len(opened) == before and "+752+38" in geo_after_drag,
+              str((drag_moved, len(opened) - before, geo_after_drag)))
+        mini.close()
+        mroot.destroy()
+    except Exception as exc:
+        check("Mini orb UI test ran", False, repr(exc))
+
     page = phone_mod.PHONE_PAGE
     check("phone Jarvis can change the voice model and control the PC",
           all(s in page for s in ('id="jaVoice"', 'id="jaSaveVoice"', 'id="jaManageVoices"',

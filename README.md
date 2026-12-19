@@ -47,6 +47,13 @@ images, 3D, games and voices need no key.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
 
+## Clicker 3.5.10: Streamed speech plays once in order, and Mini orb check
+
+- **Streamed speech now uses a queue.** The first sentence of a streamed reply starts once when it is ready. The rest of the reply waits until the current sentence finishes, then plays in order. Tool narration and the final reply also wait in the same queue. Stopping or cancelling clears the queue, so old speech does not repeat or cut off newer speech.
+- **Windows speech playback no longer hangs or ignores Stop.** The Windows MCI audio commands must run on the same worker thread that opened the audio. Before, status and stop calls came from another thread and failed with MCI error 263, so the finished callback waited up to 60 seconds and Stop could not stop the audio. Playback checks now run on the owning thread, so the finished callback fires when audio ends and Stop works.
+- **Checked on this PC:** The rebuilt EXE was run with a local streaming test server. A two-sentence reply made exactly two temp audio files, one after the other with no overlap, and no repeated playback. The real Jarvis window and Mini orb were also checked with screenshots: clicking **Mini** shrinks Jarvis to a 112x112 top-center orb, clicking the orb restores Jarvis, and right-clicking the orb starts Talk.
+- **Builds:** `Clicker.apk` (version 3.5.10, versionCode 18) and `Clicker.exe` are rebuilt for this release. The APK was checked for manifest version and packaging; no Android phone was connected to this PC, so it was not installed on a real phone.
+
 ## Clicker 3.5.9: Clearer action controls and quick agents and suggestions on the PC panel
 
 - **Action mode, action speed and safety gate are now plain Settings rows.** The full Settings window has separate labeled controls for **Action mode** (Drive, Guide, Dry-run, Background), **Action speed** (Deliberate, Balanced, Fast), and the **Safety gate** check box "Ask before risky actions (recommended)", each with a short note that says what it does. The Jarvis Settings panel on the PC now has the same three controls and saves them too.

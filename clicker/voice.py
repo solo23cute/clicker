@@ -212,6 +212,12 @@ class Speaker:
         return self._play_mp3(gen, path, on_done)
 
     def _play_mp3(self, gen, path, on_done=None):
+        """Open, play, wait for the end and close the MP3 on this same worker thread.
+
+        Windows MCI aliases belong to the thread that opened them. Status and stop
+        commands from another thread fail with error 263, so the whole playback
+        stays here and stop() only marks the generation as stale.
+        """
         alias = "clicker_voice_%d" % gen
         if self._mci('open "%s" type mpegvideo alias %s' % (path, alias)) is None:
             self._remove(path)
@@ -224,34 +230,36 @@ class Speaker:
             self._mci_alias = alias
             self._mci_file = path
         if self._mci("play %s" % alias) is None:
+            self._mci("close %s" % alias)
             with self._lock:
                 if self._mci_alias == alias:
-                    self._mci("close %s" % alias)
                     self._mci_alias = None
                     self._mci_file = None
             self._remove(path)
             return False
-        threading.Thread(target=self._wait_play, args=(gen, alias, path, on_done), daemon=True).start()
-        return True
-
-    def _wait_play(self, gen, alias, path, on_done=None):
         try:
             length = int(self._mci("status %s length" % alias) or 0)
         except (TypeError, ValueError):
             length = 0
-        if length <= 0:
-            length = 60000
-        deadline = time.time() + length / 1000.0 + 0.8
-        while time.time() < deadline and not self._stale(gen):
-            time.sleep(0.1)
+        started = time.time()
+        deadline = started + (length / 1000.0 + 1.5 if length > 0 else 30.0)
+        while not self._stale(gen) and time.time() < deadline:
+            try:
+                mode = (self._mci("status %s mode" % alias) or "").strip().lower()
+            except Exception:
+                mode = ""
+            if mode in ("stopped", "not ready"):
+                break
+            time.sleep(0.05)
+        self._mci("stop %s" % alias)
+        self._mci("close %s" % alias)
         with self._lock:
             if self._mci_alias == alias:
-                self._mci("stop %s" % alias)
-                self._mci("close %s" % alias)
                 self._mci_alias = None
                 self._mci_file = None
         self._remove(path)
         self._call_done(gen, on_done)
+        return True
 
     @staticmethod
     def _mci(command):
@@ -335,12 +343,7 @@ class Speaker:
 
     def _stop_locked(self):
         self._kill_locked()
-        alias = self._mci_alias
+        # MCI aliases are closed by the worker thread that owns them when it sees
+        # the new generation. Calling MCI stop/close from this thread would fail.
         self._mci_alias = None
-        path = self._mci_file
         self._mci_file = None
-        if alias:
-            self._mci("stop %s" % alias)
-            self._mci("close %s" % alias)
-        if path:
-            self._remove(path)
