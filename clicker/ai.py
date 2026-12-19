@@ -80,6 +80,127 @@ def _post(url, payload, headers, timeout=120):
         raise AIError("The AI service sent a reply that is not valid JSON.")
 
 
+def _post_stream(url, payload, headers, timeout=120, on_text=None):
+    """POST with stream: true and collect text and tool calls as they arrive."""
+    data = json.dumps(payload).encode("utf-8")
+    all_headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    all_headers.update(headers or {})
+    req = urllib.request.Request(url, data=data, headers=all_headers, method="POST")
+    text_parts = []
+    tool_map = {}
+    saw_event = False
+    raw_lines = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw in resp:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                if not line.startswith("data:"):
+                    raw_lines.append(line)
+                    continue
+                chunk = line[5:].strip()
+                if chunk == "[DONE]":
+                    break
+                if not chunk:
+                    continue
+                try:
+                    obj = json.loads(chunk)
+                except ValueError:
+                    continue
+                if isinstance(obj, dict) and obj.get("error"):
+                    err = obj.get("error")
+                    if isinstance(err, dict):
+                        raise AIError(_friendly_error(400, str(err.get("message") or err), url))
+                    raise AIError(_friendly_error(400, str(err), url))
+                saw_event = True
+                for choice in (obj.get("choices") or []) if isinstance(obj, dict) else []:
+                    if not isinstance(choice, dict):
+                        continue
+                    whole = choice.get("message")
+                    if isinstance(whole, dict):
+                        if whole.get("content"):
+                            text_parts.append(str(whole.get("content")))
+                        if whole.get("tool_calls"):
+                            for tc in whole.get("tool_calls") or []:
+                                fn = tc.get("function") or {}
+                                tool_map.setdefault(len(tool_map), {
+                                    "id": tc.get("id") or "call_stream_%d" % len(tool_map),
+                                    "type": tc.get("type") or "function",
+                                    "function": {"name": fn.get("name") or "", "arguments": str(fn.get("arguments") or "")},
+                                })
+                        if on_text:
+                            try:
+                                on_text("".join(text_parts))
+                            except Exception:
+                                pass
+                        continue
+                    delta = choice.get("delta") or {}
+                    if not isinstance(delta, dict):
+                        continue
+                    piece = delta.get("content")
+                    if isinstance(piece, list):
+                        piece = "".join(p.get("text", "") for p in piece if isinstance(p, dict))
+                    if piece:
+                        text_parts.append(str(piece))
+                        if on_text:
+                            try:
+                                on_text("".join(text_parts))
+                            except Exception:
+                                pass
+                    for tc in delta.get("tool_calls") or []:
+                        if not isinstance(tc, dict):
+                            continue
+                        index = int(tc.get("index") or 0)
+                        slot = tool_map.setdefault(index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        if tc.get("id"):
+                            slot["id"] = tc.get("id")
+                        if tc.get("type"):
+                            slot["type"] = tc.get("type")
+                        fn = tc.get("function") or {}
+                        if fn.get("name"):
+                            slot["function"]["name"] += str(fn.get("name"))
+                        if fn.get("arguments"):
+                            slot["function"]["arguments"] += str(fn.get("arguments"))
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        raise AIError(_friendly_error(exc.code, body, url))
+    except urllib.error.URLError as exc:
+        raise AIError("Cannot reach the AI service. Check your internet connection. (%s)" % exc.reason)
+    except TimeoutError:
+        raise AIError("The AI service took too long to answer. Try again.")
+    if not saw_event:
+        raw = "".join(raw_lines)
+        try:
+            whole = json.loads(raw) if raw else {}
+        except ValueError:
+            raise AIError("The AI service sent a reply that is not valid JSON.")
+        try:
+            message = whole["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError):
+            raise AIError("The AI service sent an answer in an unexpected shape.")
+        if not isinstance(message, dict):
+            raise AIError("The AI service sent an answer in an unexpected shape.")
+        if on_text and message.get("content"):
+            try:
+                on_text(str(message.get("content")))
+            except Exception:
+                pass
+        return {"choices": [{"message": message}]}
+    message = {"role": "assistant", "content": "".join(text_parts)}
+    if tool_map:
+        message["tool_calls"] = [tool_map[k] for k in sorted(tool_map)]
+        for i, call in enumerate(message["tool_calls"]):
+            if not call.get("id"):
+                call["id"] = "call_stream_%d" % i
+            if not call["function"].get("name"):
+                call["function"]["name"] = "unknown_tool"
+    return {"choices": [{"message": message}]}
+
+
 def chat_url(base_url):
     base = (base_url or "").strip().rstrip("/")
     if not base:
@@ -122,7 +243,7 @@ def _extract_text(message):
     return text
 
 
-def chat(messages, cfg, tools=None, timeout=120):
+def chat(messages, cfg, tools=None, timeout=120, on_text=None):
     """Send messages to the model and return its raw message dict."""
     provider = str(cfg.get("provider") or "").lower()
     model = (cfg.get("model") or "").strip()
@@ -163,23 +284,45 @@ def chat(messages, cfg, tools=None, timeout=120):
     payload["max_tokens"] = max_tokens
     if tools and not plain_chat:
         payload["tools"] = tools
+    streaming = bool(on_text) and bool(cfg.get("stream_replies", True))
+
+    def send(pl):
+        if streaming:
+            try:
+                return _post_stream(url, dict(pl, stream=True), headers, timeout, on_text)
+            except AIError as exc:
+                msg = str(exc).lower()
+                if ("error 400" in msg or "error 404" in msg or "error 405" in msg or "error 422" in msg
+                        or "error 501" in msg or "not valid json" in msg or "stream" in msg):
+                    data_plain = _post(url, pl, headers, timeout=timeout)
+                    if on_text:
+                        try:
+                            note = data_plain["choices"][0]["message"]
+                            if isinstance(note, dict) and note.get("content"):
+                                on_text(str(note.get("content")))
+                        except Exception:
+                            pass
+                    return data_plain
+                raise
+        return _post(url, pl, headers, timeout=timeout)
+
     try:
-        data = _post(url, payload, headers, timeout=timeout)
+        data = send(payload)
     except AIError as exc:
         text = str(exc).lower()
         if "error 400" in text and "max_tokens" in text:
             payload.pop("max_tokens", None)
             payload["max_completion_tokens"] = max_tokens
-            data = _post(url, payload, headers, timeout=timeout)
+            data = send(payload)
         elif free_online and "invalid model" in text:
             # The free service sometimes renames its one anonymous model; try the other name once.
             payload["model"] = "openai" if payload.get("model") != "openai" else "openai-fast"
-            data = _post(url, payload, headers, timeout=timeout)
+            data = send(payload)
         elif plain_chat and "error 400" in text:
             # Last try for plain chat: drop tools and token limits.
             payload.pop("tools", None)
             payload.pop("max_tokens", None)
-            data = _post(url, payload, headers, timeout=timeout)
+            data = send(payload)
         elif plain_chat and ("error 413" in text or "payload_too_large" in text):
             # Retry with a short system prompt and only the latest messages.
             short = []
@@ -191,7 +334,7 @@ def chat(messages, cfg, tools=None, timeout=120):
             payload["messages"] = short[:1] + short[1:][-4:]
             payload.pop("tools", None)
             payload.pop("max_tokens", None)
-            data = _post(url, payload, headers, timeout=timeout)
+            data = send(payload)
         elif tools and "error 400" in text and ("tool" in text or "function" in text):
             raise AIError(
                 "This model or provider does not accept tools. "

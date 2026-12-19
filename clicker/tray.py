@@ -35,6 +35,7 @@ def start_tray(app):
 
     menu = pystray.Menu(
         pystray.MenuItem("Open Jarvis screen", lambda _icon, _item: post(app.open_jarvis), default=True),
+        pystray.MenuItem("Mini Jarvis (tiny top screen)", lambda _icon, _item: post(getattr(app, "toggle_mini", app.open_jarvis))),
         pystray.MenuItem("Ask Clicker", lambda _icon, _item: post(app.open_bar)),
         pystray.MenuItem("Open Clicker Panel", lambda _icon, _item: post(app.open_panel)),
         pystray.MenuItem("Settings", lambda _icon, _item: post(app.open_settings)),

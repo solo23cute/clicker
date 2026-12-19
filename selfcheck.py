@@ -1289,6 +1289,7 @@ def _run_checks():
     test_skydive_heyclicky_freefall()
     test_jarvis_screen_and_controls()
     test_realtime_voice_mode()
+    test_jarvis_pc_mini_and_speed()
     test_chrome_extension()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
@@ -2453,7 +2454,7 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.4"' in manifest)
+          and 'android:versionName="3.5.5"' in manifest)
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3722,7 +3723,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.4"' in manifest)
+          and 'android:versionName="3.5.5"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3850,7 +3851,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.4"' in manifest)
+          and 'android:versionName="3.5.5"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4324,7 +4325,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.4"' in manifest and 'android:versionCode="12"' in manifest
+          'android:versionName="3.5.5"' in manifest and 'android:versionCode="13"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -5320,6 +5321,115 @@ def test_chrome_extension():
         check("browser command timeout is clear", res.get("ok") is False and "did not answer" in res.get("error", ""), str(res))
     finally:
         local.stop()
+
+
+def test_jarvis_pc_mini_and_speed():
+    import shutil
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from clicker import ai as ai_mod, config as config_mod, localcmd, gamekit
+    from clicker import phone as phone_mod
+
+    folder = tempfile.mkdtemp(prefix="clicker_fast_game_")
+    keys = ("CLICKER_GAMES_DIR", "CLICKER_NO_OPEN")
+    old_env = {k: os.environ.get(k) for k in keys}
+    os.environ["CLICKER_GAMES_DIR"] = folder
+    os.environ["CLICKER_NO_OPEN"] = "1"
+    try:
+        out = localcmd.try_local("make me a game about a jumping cat", {"accent": "#22d3ee"})
+        games = gamekit.game_folders(folder)
+        check("plain game request builds a playable game at once without the AI",
+              bool(out) and "Built your game right away" in out and len(games) == 1
+              and os.path.isfile(os.path.join(games[0]["folder"], "index.html")), str(out)[:200])
+        out2 = localcmd.try_local("play a game", {"accent": "#22d3ee"})
+        check("play a game opens a saved game at once", bool(out2) and ("Opening your game" in out2 or "opened it to play" in out2), str(out2)[:200])
+        out3 = localcmd.try_local("play my games", {})
+        check("play my games opens the games folder", bool(out3) and "games folder" in out3, str(out3)[:160])
+        out4 = localcmd.try_local("what can you do", {})
+        check("help answers at once locally", bool(out4) and "make and open games" in out4, str(out4)[:120])
+    finally:
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(folder, ignore_errors=True)
+
+    class StreamHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            if payload.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                events = [
+                    {"choices": [{"delta": {"content": "Hello "}}]},
+                    {"choices": [{"delta": {"content": "world."}}]},
+                    {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_s1", "type": "function", "function": {"name": "x", "arguments": "{\"a\": 1}"}}]}}]},
+                ]
+                for ev in events:
+                    self.wfile.write(("data: " + json.dumps(ev) + "\n\n").encode("utf-8"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
+            body = json.dumps({"choices": [{"message": {"role": "assistant", "content": "Plain answer"}}]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), StreamHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        cfg = {"provider": "custom", "api_key": "sk-test", "base_url": "http://127.0.0.1:%d/v1" % port,
+               "model": "mock", "max_tokens": 200}
+        parts = []
+        msg = ai_mod.chat([{"role": "user", "content": "hi"}], cfg,
+                          tools=[{"type": "function", "function": {"name": "x", "parameters": {}}}],
+                          on_text=parts.append)
+        check("streamed replies show text as it arrives and keep tool calls",
+              msg.get("content") == "Hello world." and "Hello " in parts and parts[-1] == "Hello world."
+              and len(msg.get("tool_calls") or []) == 1
+              and msg["tool_calls"][0]["function"]["name"] == "x"
+              and json.loads(msg["tool_calls"][0]["function"]["arguments"]) == {"a": 1},
+              str((msg, parts))[:300])
+        plain = ai_mod.chat([{"role": "user", "content": "hi"}], cfg)
+        check("non-stream replies still work", plain.get("content") == "Plain answer", str(plain)[:160])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    jarvis_src = open("clicker/jarvis.py", encoding="utf-8").read()
+    app_src = open("clicker/app.py", encoding="utf-8").read()
+    tray_src = open("clicker/tray.py", encoding="utf-8").read()
+    ai_src = open("clicker/ai.py", encoding="utf-8").read()
+    agent_src = open("clicker/agent.py", encoding="utf-8").read()
+    cfg_default = config_mod.default_config()
+    check("PC Jarvis has a tiny top screen and a unified settings panel",
+          all(s in jarvis_src for s in ("class JarvisMini", "def minimize", "def toggle_settings", "JARVIS SETTINGS",
+                                          "Listen as I speak", "def stream_reply", "def _quick_save", "Live voice"))
+          and all(s in app_src for s in ("def show_mini", "def toggle_mini", "def _maybe_start_jarvis_live_voice",
+                                            "def stream_text", "_speak_after_early", "_early_spoken"))
+          and "Mini Jarvis" in tray_src and cfg_default.get("jarvis_live_listen") is True
+          and cfg_default.get("stream_replies") is True, "PC Jarvis mini/settings strings missing")
+    check("PC replies stream text and start the first sentence early",
+          "def _post_stream" in ai_src and "on_text=stream_cb" in agent_src
+          and "_first_sentence" in app_src and "Speaking..." in jarvis_src)
+    page = phone_mod.PHONE_PAGE
+    check("phone Jarvis can change the voice model and control the PC",
+          all(s in page for s in ('id="jaVoice"', 'id="jaSaveVoice"', 'id="jaManageVoices"',
+                                  'id="jsVoiceBtn"', 'id="jsPcBtn"', 'id="jsPcPanel"',
+                                  "function loadJarvisVoices", "Control your PC from this phone")))
+    standalone_src = open("android/assets/standalone.html", encoding="utf-8").read()
+    check("Android app can change its voice model, change AI model and connect to PC",
+          all(s in standalone_src for s in ('id="voicePanel"', 'id="deviceVoiceSelect"', 'id="jsVoiceBtn"',
+                                             'id="jsPcBtn"', 'voiceName', 'A.speakWithVoice', 'Voice model',
+                                             'id="speakToggle"')))
 
 
 def test_downloads_and_mac():

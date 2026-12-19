@@ -1155,10 +1155,10 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <div id="jarvisScreen" class="jscreen" hidden>
   <div class="jshead"><h2>J A R V I S</h2><small id="jsWho">tap the character to talk</small><button id="jsCloseBtn" type="button">Close</button></div>
   <div class="jstage"><canvas id="jsOrb" class="jcanvas" width="260" height="260" aria-label="Jarvis character"></canvas>
-  <div id="jsState">Ready</div><div id="jsHint" class="jshint">Tap the character or Talk to speak. Speak anytime to interrupt Jarvis.</div></div>
+  <div id="jsState">Ready</div><div id="jsHint" class="jshint">Tap the character or Talk to speak. Speak anytime to interrupt Jarvis. This page controls your PC.</div></div>
   <div id="jsLog"></div>
   <div class="jsinput"><textarea id="jsInput" rows="2" placeholder="Type to Jarvis... (Shift+Enter for a new line)" autocomplete="off" enterkeyhint="send"></textarea><div class="jsbtns"><button id="jsSendBtn" type="button">Send</button><button id="jsTalkBtn" type="button">Talk</button><button id="jsConvoBtn" type="button" class="alt">Hands-free: Off</button></div></div>
-  <div class="jsrow"><button id="jsSettingsBtn" type="button">Settings</button><button id="jsAgentsBtn" type="button">Agents</button><button id="jsSuggestBtn" type="button">Suggestions</button><button id="jsCallBtn" type="button">Call Jarvis</button><button id="jsStopBtn" type="button">Stop</button></div>
+  <div class="jsrow"><button id="jsVoiceBtn" type="button">Voice</button><button id="jsPcBtn" type="button">Control PC</button><button id="jsSettingsBtn" type="button">Settings</button><button id="jsAgentsBtn" type="button">Agents</button><button id="jsSuggestBtn" type="button">Suggestions</button><button id="jsCallBtn" type="button">Call Jarvis</button><button id="jsStopBtn" type="button">Stop</button></div>
 </div>
 <div id="jaSettingsPanel" class="panel" hidden>
   <h2>Jarvis settings</h2>
@@ -1168,9 +1168,27 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <label>Action speed</label>
   <select id="jaSpeed"><option value="deliberate">Deliberate (slower, easy to follow)</option><option value="balanced">Balanced</option><option value="fast">Fast</option></select>
   <label style="display:flex;align-items:center;gap:8px;color:#e6fbff;font-size:15px"><input type="checkbox" id="jaSafety" style="width:auto;margin:0"> Ask before risky actions (safety gate)</label>
+  <label for="jaVoice">Jarvis voice model (PC and phone)</label>
+  <select id="jaVoice"></select>
+  <div><button id="jaSaveVoice" type="button">Save voice</button><button id="jaManageVoices" type="button" class="alt">Manage and preview voices</button></div>
+  <div id="jaVoiceMsg"></div>
   <p>Guide and Dry-run never click or type. The safety gate asks before deleting files, running commands, sending mail, payment pages and credentials.</p>
   <div id="jaSettingsMsg"></div>
   <div><button id="jaSettingsSave" type="button">Save settings</button><button id="jaSettingsClose" type="button" class="alt">Close</button></div>
+</div>
+<div id="jsPcPanel" class="panel" hidden>
+  <h2>Control your PC from this phone</h2>
+  <p>This page runs Jarvis on your PC. Ask anything below, or type in Jarvis. It can open apps on your PC, move the mouse and type, make and open games, take screenshots, read files and lock your PC.</p>
+  <div id="jsPcRow" style="display:flex;flex-wrap:wrap;gap:8px">
+    <button type="button" data-pc="Take a screenshot of my PC screen and tell me what you see.">PC screenshot</button>
+    <button type="button" data-pc="Open Notepad on my PC.">Open Notepad</button>
+    <button type="button" data-pc="Make me a game on my PC and open it to play.">Make a game</button>
+    <button type="button" data-pc="Show me my games on my PC.">My games</button>
+    <button type="button" data-pc="Lock my PC.">Lock PC</button>
+    <button type="button" data-pc="Check my PC status: battery, storage and open windows.">PC status</button>
+  </div>
+  <p>You can also say: play a game, open Chrome, type this text, take a screenshot, or ask Jarvis to build a project.</p>
+  <div><button id="jsPcClose" type="button" class="alt">Close</button></div>
 </div>
 <div id="jaAgentsPanel" class="panel" hidden>
   <h2>Named agents</h2>
@@ -2145,6 +2163,23 @@ async function loadJarvis(){
     renderJarvisAgents(); renderJarvisSuggestions();
   }catch(e){ if($('jaSettingsMsg')) $('jaSettingsMsg').textContent = 'Problem: ' + e.message; }
 }
+async function loadJarvisVoices(){
+  if(!code){ try{ code = localStorage.getItem('clickerCode') || ''; }catch(e){} }
+  if(!code) return;
+  try{
+    const res = await fetch('/api/voices?code=' + encodeURIComponent(code));
+    const d = await res.json();
+    if(!d || !d.ok) return;
+    const sel = $('jaVoice'); if(!sel) return;
+    sel.innerHTML = '';
+    const active = d.selected || selectedVoice || 'auto';
+    (d.voices || []).forEach(function(v){
+      const o = document.createElement('option'); o.value = v.key; o.textContent = v.label; sel.appendChild(o);
+    });
+    sel.value = active;
+    if(!sel.value && sel.options.length) sel.selectedIndex = 0;
+  }catch(e){}
+}
 function renderJarvisAgents(){
   const list = $('jaAgentsList'); if(!list) return;
   list.innerHTML = '';
@@ -2229,7 +2264,33 @@ if($('jsInput')){
   $('jsCloseBtn').addEventListener('click', function(){ jarvisConvo = false; updateConvoBtn(); jarvisTurn++; stopBarge(); stopListening(); stopSpeaking(); $('jarvisScreen').hidden = true; waveOn(false); jsSetState('ready'); });
   $('jsStopBtn').addEventListener('click', async function(){ jarvisConvo = false; updateConvoBtn(); jarvisTurn++; sendSeq++; stopBarge(); stopListening(); stopSpeaking(); try{ await api('/api/stop', {}); jsAdd('work', 'Stopped.'); }catch(e){ jsAdd('work', 'Problem: ' + e.message); } jsSetState('ready'); waveOn(false); });
   $('jsCallBtn').addEventListener('click', function(){ $('jarvisScreen').hidden = true; startCall(); });
-  $('jsSettingsBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaSettingsMsg').textContent = ''; if(!code) askCode(); loadJarvis(); });
+  $('jsSettingsBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaSettingsMsg').textContent = ''; $('jaVoiceMsg').textContent = ''; if(!code) askCode(); loadJarvis(); loadJarvisVoices(); });
+  $('jsVoiceBtn').addEventListener('click', function(){ $('jaSettingsPanel').hidden = false; $('jaSettingsMsg').textContent = ''; $('jaVoiceMsg').textContent = ''; if(!code) askCode(); loadJarvis(); loadJarvisVoices(); setTimeout(function(){ try{ $('jaVoice').focus(); }catch(e){} }, 200); });
+  $('jsPcBtn').addEventListener('click', function(){ $('jsPcPanel').hidden = false; });
+  $('jsPcClose').addEventListener('click', function(){ $('jsPcPanel').hidden = true; });
+  $('jsPcRow').addEventListener('click', function(e){
+    const b = e.target.closest('button[data-pc]'); if(!b) return;
+    const text = b.getAttribute('data-pc');
+    $('jsPcPanel').hidden = true;
+    if(jarvisConvo){ stopBarge(); stopListening(); stopSpeaking(); }
+    send(text, {fromJarvis: true, interrupt: true});
+  });
+  $('jaSaveVoice').addEventListener('click', async function(){
+    const sel = $('jaVoice'); const voice = sel ? sel.value : '';
+    if(!voice){ $('jaVoiceMsg').textContent = 'Pick a voice first.'; return; }
+    try{
+      stopSpeaking();
+      await api('/api/voices/select', {voice: voice});
+      selectedVoice = voice;
+      $('jaVoiceMsg').textContent = 'Voice saved for Jarvis on PC and this phone.';
+      const mainSel = $('voiceSelect'); if(mainSel) mainSel.value = voice;
+    }catch(e){ $('jaVoiceMsg').textContent = 'Problem: ' + e.message; }
+  });
+  $('jaManageVoices').addEventListener('click', function(){
+    $('jaSettingsPanel').hidden = true;
+    $('voicePanel').hidden = false; $('voiceMsg').textContent = '';
+    fillDeviceVoices(); if(!code) askCode(); if(code) loadVoices();
+  });
   $('jaSettingsClose').addEventListener('click', function(){ $('jaSettingsPanel').hidden = true; });
   $('jaSettingsSave').addEventListener('click', async function(){
     try{
@@ -2465,6 +2526,7 @@ if (window.visualViewport) {
   vv.addEventListener('resize', keepVisible);
 }
 loadVoices();
+loadJarvisVoices();
 ping(); setInterval(ping, 5000);
 updateConvoBtn();
 if(!/[?&]chat=1/.test(location.search)){ setTimeout(function(){ if($('jarvisScreen').hidden) openJarvis(); }, 200); }

@@ -41,6 +41,7 @@ h1{margin:0;font-size:16px;letter-spacing:2px;color:var(--core);line-height:1.1}
 #sendBtn:disabled{opacity:.5}
 .panel{position:fixed;inset:0;z-index:30;background:var(--bg);display:none;flex-direction:column;overflow-y:auto;padding:12px 14px calc(28px + env(safe-area-inset-bottom,0px))}
 .panel.open{display:flex}
+.panel.above{z-index:50}
 .panelHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;position:sticky;top:-12px;background:var(--bg);padding:6px 0;z-index:2}
 .panelHead h2{margin:0;font-size:18px;color:var(--core)}
 label{display:block;font-size:12px;color:var(--bright);margin:10px 0 0}
@@ -119,7 +120,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
   <div class="jstage"><canvas id="jarvisCanvas" width="260" height="260" aria-label="Jarvis character"></canvas><div id="jsState">Ready</div><div class="jshint">Tap the character or Talk to speak. Speak anytime to interrupt Jarvis.</div></div>
   <div id="jsLog"></div>
   <div class="jscomposer"><textarea id="jsInput" rows="2" placeholder="Type to Jarvis... (Shift+Enter for a new line)" autocomplete="off" enterkeyhint="send"></textarea><div class="jsbtns"><button class="primary" id="jsSendBtn" type="button">Send</button><button id="jsTalkBtn" type="button">Talk</button><button id="jsConvoBtn" type="button">Hands-free: Off</button></div></div>
-  <div class="jsrow"><button id="jsStopBtn" type="button">Stop</button><button id="jsPhoneCallBtn" type="button">Call a number</button></div>
+  <div class="jsrow"><button id="jsVoiceBtn" type="button">Voice model</button><button id="jsPcBtn" type="button">Connect PC</button><button id="jsPhoneCallBtn" type="button">Call a number</button><button id="jsStopBtn" type="button">Stop</button></div>
 </div>
 
 <div class="panel" id="colorPanel">
@@ -156,6 +157,17 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
   <div class="row"><button class="primary" id="evAddBtn">Add to schedule</button></div>
   <h3>SCHEDULE</h3>
   <div id="localEvents"></div>
+</div>
+
+<div class="panel above" id="voicePanel">
+  <div class="panelHead"><h2>Jarvis voice model</h2><button class="mini" data-close="voicePanel">Close</button></div>
+  <p class="hint">Pick the voice model on this phone for Jarvis. Tap Preview to hear it. For the PC voice list, connect to your PC and use the phone page Voice option.</p>
+  <label>Voice model<select id="deviceVoiceSelect"><option value="">Default phone voice</option></select></label>
+  <div class="row"><button class="primary" id="voicePreview">Preview</button><button id="voiceReload">Refresh voices</button></div>
+  <div id="voiceMsg" class="small"></div>
+  <h3>SPEAKING</h3>
+  <div class="row"><button id="speakToggle">Speak replies: On</button></div>
+  <p class="small">The phone voice list comes from Android text-to-speech. Install more voices in Android Settings > Text-to-speech if the list is short.</p>
 </div>
 
 <div class="panel" id="aiPanel">
@@ -251,7 +263,8 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
       base: typeof saved.base === 'string' && saved.base ? saved.base : preset.base,
       model: typeof saved.model === 'string' && saved.model ? saved.model : preset.model,
       key: typeof saved.key === 'string' ? saved.key : '',
-      speak: saved.speak !== false
+      speak: saved.speak !== false,
+      voiceName: typeof saved.voiceName === 'string' ? saved.voiceName : ''
     };
   }
 
@@ -321,7 +334,11 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
       else if (jVisible()) { if (jarvisConvo) jarvisListenOnce(); else jSetState('ready'); }
     };
     spokeCb = finish;
-    try { A.speak(String(text).replace(/[*#`_]/g, '').slice(0, 4000)); } catch(e){ spokeCb = null; finish(); }
+    var cleanText = String(text).replace(/[*#`_]/g, '').slice(0, 4000);
+    try {
+      if (cfg.voiceName && A.speakWithVoice) A.speakWithVoice(cleanText, cfg.voiceName);
+      else A.speak(cleanText);
+    } catch(e){ spokeCb = null; finish(); }
   }
   function cleanWords(text){ return String(text || '').toLowerCase().replace(/[^a-z0-9'\s]/g, ' ').split(/\s+/).filter(Boolean); }
   function isStopPhrase(text){ return /^(?:stop|stop jarvis|stop clicker|cancel|abort|wait|quiet|be quiet|enough|never mind)$/i.test(String(text || '').trim()); }
@@ -1177,6 +1194,49 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     try { $('myNumberMsg').textContent = A.setMyNumber($('myNumber').value || ''); } catch(e){ $('myNumberMsg').textContent = 'Could not save your number.'; }
   });
 
+  function loadDeviceVoices(){
+    var sel = $('deviceVoiceSelect'); if (!sel) return;
+    var list = [];
+    try { if (A && A.listDeviceVoices) list = JSON.parse(A.listDeviceVoices() || '[]') || []; } catch(e){ list = []; }
+    sel.innerHTML = '';
+    var def = document.createElement('option'); def.value = ''; def.textContent = 'Default phone voice'; sel.appendChild(def);
+    list.forEach(function(v){
+      if (!v || !v.name) return;
+      var o = document.createElement('option'); o.value = v.name; o.textContent = v.name + (v.locale ? ' (' + v.locale + ')' : ''); sel.appendChild(o);
+    });
+    if (cfg.voiceName && list.some(function(v){ return v.name === cfg.voiceName; })) sel.value = cfg.voiceName;
+    $('voiceMsg').textContent = list.length ? (list.length + ' voice model(s) found on this phone.') : 'No extra phone voices found. Default phone voice will be used.';
+  }
+  $('jsVoiceBtn').addEventListener('click', function(){
+    $('voicePanel').classList.add('open');
+    loadDeviceVoices();
+  });
+  $('jsPcBtn').addEventListener('click', function(){
+    if (A && A.openSetup) A.openSetup();
+    else addMessage('assistant', 'Connect to your PC needs the Clicker Android app. Open Clicker on your PC, copy the phone link, and tap Connect in setup.');
+  });
+  $('deviceVoiceSelect').addEventListener('change', function(){
+    cfg.voiceName = $('deviceVoiceSelect').value || ''; saveConfig();
+    $('voiceMsg').textContent = cfg.voiceName ? ('Voice model saved: ' + cfg.voiceName) : 'Using the default phone voice.';
+  });
+  $('voiceReload').addEventListener('click', loadDeviceVoices);
+  $('voicePreview').addEventListener('click', function(){
+    var sel = $('deviceVoiceSelect'); var chosen = sel ? sel.value : '';
+    stopSpeak();
+    try {
+      var line = 'Hello, I am Jarvis. This is my voice on this phone.';
+      if (chosen && A && A.speakWithVoice) A.speakWithVoice(line, chosen); else if (A && A.speak) A.speak(line);
+      $('voiceMsg').textContent = 'Playing preview...';
+    } catch(e){ $('voiceMsg').textContent = 'Could not play the preview.'; }
+  });
+  function updateSpeakToggle(){ var b = $('speakToggle'); if (b) b.textContent = 'Speak replies: ' + (cfg.speak ? 'On' : 'Off'); }
+  $('speakToggle').addEventListener('click', function(){
+    cfg.speak = !cfg.speak; saveConfig(); updateSpeakToggle();
+    $('speakBtn').textContent = cfg.speak ? 'Voice' : 'Mute';
+    $('speakBtn').style.opacity = cfg.speak ? '1' : '.55';
+    if (!cfg.speak && A && A.stopSpeak) { try { A.stopSpeak(); } catch(e){} }
+  });
+
   $('speakBtn').addEventListener('click', function(){
     cfg.speak = !cfg.speak;
     saveConfig();
@@ -1262,6 +1322,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
 
   applyTheme(cfg.accent || 'clicker');
   applyAvatar(avatarShape());
+  updateSpeakToggle();
   $('speakBtn').textContent = cfg.speak ? 'Voice' : 'Mute';
   $('speakBtn').style.opacity = cfg.speak ? '1' : '.55';
   try { if (A && A.getMyNumber) $('myNumber').value = A.getMyNumber() || ''; } catch(e){}

@@ -20,7 +20,7 @@ PROVIDERS = {
         "key_url": "https://freebuff.com/account/api",
         "key_hint": "Get a free Freebuff API key",
         "key_error": "Paste your free Freebuff API key first.",
-        "note": "Freebuff AI is OpenAI-compatible and chats in text. For PC tools, screen vision and voice input, use Ollama on this PC or Google Gemini.",
+        "note": "Freebuff AI is OpenAI-compatible and chats fast in text. Simple PC actions like playing games, opening apps, screenshots and music still run right away on the PC. For full PC tools, screen vision and voice input, use Ollama on this PC or Google Gemini.",
         "plain_chat": True,
     },
     "openai": {
@@ -172,6 +172,8 @@ def default_config(provider="free"):
         "speak": True,
         "wake_word": False,
         "realtime_voice": False,
+        "jarvis_live_listen": True,
+        "stream_replies": True,
         "uncensored": False,
         "speech_rate": 1.0,
         "voice": "auto",

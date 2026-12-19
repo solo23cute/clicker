@@ -9,10 +9,10 @@ import wave
 SAMPLE_RATE = 16000
 SPEECH_RMS = 450.0
 BLOCK_SECONDS = 0.10
-PARTIAL_EVERY = 0.55
-PARTIAL_START = 0.32
-MIN_SPEECH = 0.20
-SILENCE_END = 0.62
+PARTIAL_EVERY = 0.40
+PARTIAL_START = 0.26
+MIN_SPEECH = 0.16
+SILENCE_END = 0.48
 MAX_UTTERANCE = 12.0
 
 _STOP_RE = re.compile(
@@ -31,7 +31,7 @@ _STOP_ANY_RE = re.compile(
 _EARLY_PREFIX = r"(?:(?:hey|ok|okay)[\s,]+)?(?:clicker|jarvis)[\s,]+|(?:please|can you|could you|would you|will you|i want you to|i need you to)[\s,]+"
 _EARLY_VERBS = (
     "open", "launch", "click", "double click", "right click", "type", "press", "scroll",
-    "go to", "navigate", "close", "minimize", "maximize", "take a screenshot",
+    "go to", "navigate", "close", "minimize", "maximize", "take a screenshot", "call", "dial",
     "take screenshot", "show numbers", "lock the", "lock my", "play music", "play song",
     "pause music", "pause the music", "mute", "unmute", "volume up", "volume down",
     "next tab", "previous tab", "new tab", "close tab", "refresh page", "zoom in", "zoom out",

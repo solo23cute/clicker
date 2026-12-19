@@ -26,6 +26,7 @@ from .config import (
 )
 from .hotkey import HotkeyThread, parse_hotkey
 from .jarvis import JarvisWindow
+from .jarvis import JarvisMini
 from . import overlay as overlay_mod
 from .overlay import LiveBar, Overlay
 from . import panel as panel_mod
@@ -1091,6 +1092,14 @@ class _Hooks:
     def status(self, text):
         self.app.ui(lambda t=text: self.app.show_status(t))
 
+    def on_text(self, text):
+        """Live text from the model while it is being written (called from the worker thread)."""
+        text = str(text or "")
+        try:
+            self.app.post(lambda t=text: self.app.stream_text(t))
+        except Exception:
+            pass
+
     def narrate(self, text):
         text = (text or "").strip()
         if not text:
@@ -1098,7 +1107,15 @@ class _Hooks:
         print("Clicker:", text)
         self.app.post(lambda: self.app.set_pet("working"))
         self.app.post(lambda t=text: self.app.livebar.show(t))
-        if self.app.cfg.get("speak", True):
+        early = str(getattr(self.app, "_early_spoken", "") or "").strip()
+        already_said = bool(early and speech_text(early) and (
+            speech_text(text).startswith(speech_text(early)) or speech_text(early).startswith(speech_text(text))))
+        if early:
+            try:
+                self.app._early_spoken = ""
+            except Exception:
+                pass
+        if self.app.cfg.get("speak", True) and not already_said:
             edge_id, vrate, vpitch = voice_settings(self.app.cfg)
             extra = {"pitch": vpitch} if vpitch else {}
             self.app.speaker.speak(text, vrate, prefer=voice_prefer(self.app.cfg),
@@ -1149,6 +1166,10 @@ class ClickerApp:
         self.settings_win = None
         self.panel_win = None
         self.jarvis_win = None
+        self.mini_jarvis = None
+        self._stream_text = ""
+        self._early_spoken = ""
+        self._early_token = 0
         self.tray_icon = None
         self.bridge = None
         self.phone = None
@@ -1639,6 +1660,11 @@ class ClickerApp:
                 self.jarvis_win.persona_label.config(text=persona_name(cfg))
             except Exception:
                 pass
+        if getattr(self, "mini_jarvis", None) is not None:
+            try:
+                self.mini_jarvis.pal = pal
+            except Exception:
+                pass
         if self.panel_win is not None:
             try:
                 self.panel_win.close()
@@ -1867,7 +1893,12 @@ class ClickerApp:
         if win is not None:
             try:
                 if win.win.winfo_exists():
-                    win.lift()
+                    self.hide_mini()
+                    if getattr(win, "minimized", False) or not win.win.winfo_viewable():
+                        win.restore()
+                    else:
+                        win.lift()
+                    self._maybe_start_jarvis_live_voice()
                     return
             except Exception:
                 pass
@@ -1876,6 +1907,162 @@ class ClickerApp:
             self.jarvis_win = JarvisWindow(self)
         except Exception:
             self.jarvis_win = None
+        self.hide_mini()
+        self._maybe_start_jarvis_live_voice()
+
+    def _maybe_start_jarvis_live_voice(self):
+        """Open the Jarvis screen ready to listen as the user speaks when voice input is available."""
+        if not self.cfg.get("jarvis_live_listen", True):
+            return
+        try:
+            if hasattr(ai, "can_transcribe") and ai.can_transcribe(self.cfg) and not self.realtime_running():
+                self.set_realtime_voice(True, save=False, quiet=True)
+        except Exception:
+            pass
+
+    def show_mini(self):
+        """Show the tiny always-on-top Jarvis screen at the top of the display."""
+        mini = getattr(self, "mini_jarvis", None)
+        if mini is not None:
+            try:
+                if mini.win.winfo_exists():
+                    mini.show()
+                    return
+            except Exception:
+                pass
+            self.mini_jarvis = None
+        try:
+            mini = JarvisMini(self)
+            mini.win.protocol("WM_DELETE_WINDOW", self.hide_mini)
+            self.mini_jarvis = mini
+            mini.show()
+        except Exception:
+            self.mini_jarvis = None
+
+    def hide_mini(self):
+        mini = getattr(self, "mini_jarvis", None)
+        if mini is not None:
+            mini.hide()
+
+    def toggle_mini(self):
+        win = getattr(self, "jarvis_win", None)
+        mini = getattr(self, "mini_jarvis", None)
+        if win is not None:
+            try:
+                if win.win.winfo_exists() and win.win.winfo_viewable():
+                    win.minimize()
+                    return
+            except Exception:
+                pass
+        try:
+            if mini is not None and mini.win.winfo_exists():
+                self.open_jarvis()
+                return
+        except Exception:
+            pass
+        self.show_mini()
+
+    def _sync_mini(self):
+        mini = getattr(self, "mini_jarvis", None)
+        if mini is None:
+            return
+        win = getattr(self, "jarvis_win", None)
+        if win is not None:
+            try:
+                if win.win.winfo_viewable():
+                    try:
+                        self.pal = theme.palette(self.cfg)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+    def close_mini_from_jarvis(self):
+        self.hide_mini()
+        mini = getattr(self, "mini_jarvis", None)
+        if mini is not None:
+            try:
+                mini.close()
+            except Exception:
+                pass
+            self.mini_jarvis = None
+
+    def stream_text(self, text):
+        """Show reply text in the Jarvis screen while the model is still writing it."""
+        self._stream_text = str(text or "")
+        if getattr(self, "jarvis_win", None) is not None:
+            try:
+                self.jarvis_win.stream_reply(self._stream_text)
+            except Exception:
+                pass
+        if (self._stream_text and self.busy and self.cfg.get("speak", True)
+                and not getattr(self, "_early_spoken", "")):
+            chunk = self._first_sentence(self._stream_text)
+            if chunk:
+                self._early_spoken = chunk
+                self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
+                try:
+                    edge_id, vrate, vpitch = voice_settings(self.cfg)
+                    extra = {"pitch": vpitch} if vpitch else {}
+                    self.speaker.speak(chunk, vrate, prefer=voice_prefer(self.cfg),
+                                       edge_voice=edge_id, **extra)
+                    self.set_pet("speaking")
+                    if getattr(self, "jarvis_win", None) is not None:
+                        self.jarvis_win.show_status("Speaking...")
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _first_sentence(text):
+        """Return the first complete sentence of a streaming reply, if one is ready."""
+        text = " ".join(str(text or "").split())
+        if len(text) < 12:
+            return ""
+        for mark in (". ", "! ", "? ", ".", "!", "?"):
+            idx = text.find(mark)
+            if 0 <= idx < 220:
+                end = idx + (len(mark) if mark.endswith(" ") else len(mark))
+                chunk = text[:end].strip()
+                if len(chunk) >= 12:
+                    return chunk
+        return ""
+
+    def _speak_after_early(self, text, early, on_done=None):
+        """Finish speaking the rest of a reply after the early first sentence is done."""
+        token = int(getattr(self, "_early_token", 0) or 0)
+        spoken = speech_text(text)
+        early_sp = speech_text(early)
+        rest = spoken[len(early_sp):].strip() if (early_sp and spoken.startswith(early_sp)) else spoken
+        start = time.time()
+        def ready():
+            if token != int(getattr(self, "_early_token", 0) or 0):
+                return
+            elapsed = time.time() - start
+            active = False
+            try:
+                active = bool(self.speaker.is_active())
+            except Exception:
+                active = False
+            if (active or elapsed < 1.5) and elapsed < 15.0:
+                try:
+                    self.root.after(140, ready)
+                except Exception:
+                    pass
+                return
+            if rest:
+                self.speak_text(rest, with_pet=True, on_done=on_done)
+            else:
+                self.set_pet("idle")
+                if on_done is not None:
+                    try:
+                        self.root.after(200, on_done)
+                    except Exception:
+                        pass
+        try:
+            self.root.after(180, ready)
+        except Exception:
+            if rest:
+                self.speak_text(rest, with_pet=True, on_done=on_done)
 
     def jarvis_ask(self, text):
         """Ask from the Jarvis screen without showing the small ask bar. Talk or type over Jarvis to interrupt."""
@@ -2163,6 +2350,8 @@ class ClickerApp:
             return
         self.cancel_event.set()
         self.pause_event.clear()
+        self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
+        self._early_spoken = ""
         self.speaker.stop()
         self.set_pet("idle")
         if self.bar.visible:
@@ -2258,6 +2447,8 @@ class ClickerApp:
 
     def start_task(self, question, prompt_bar=True, kind="ask", routine_id=None):
         self.busy = True
+        self._early_spoken = ""
+        self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
         self.closed_by_user = False
         self.restore_bar = self.bar.visible or prompt_bar
         self.cancel_event.clear()
@@ -2292,6 +2483,8 @@ class ClickerApp:
         self.cancel_event.clear()
         self.pause_event.clear()
         self.livebar.hide()
+        if hasattr(self, "stream_text"):
+            self.stream_text("")
         if status == "cancelled":
             if getattr(self.bar, "hands_free", False):
                 self.bar.stop_hands_free()
@@ -2338,8 +2531,13 @@ class ClickerApp:
         self.bar.set_status("Ask a follow-up, or press Esc to close.")
         if self.bar.visible:
             self.bar.focus_entry()
-        self.speak_text(text, with_pet=True, speaker=self._reply_speaker,
-                        on_done=getattr(self, "_hands_free_after_answer", None))
+        early = getattr(self, "_early_spoken", "") or ""
+        self._early_spoken = ""
+        if early:
+            self._speak_after_early(text, early, on_done=getattr(self, "_hands_free_after_answer", None))
+        else:
+            self.speak_text(text, with_pet=True, speaker=self._reply_speaker,
+                            on_done=getattr(self, "_hands_free_after_answer", None))
         self._reply_speaker = None
         if self.panel_win is not None:
             self.panel_win.refresh()
@@ -2352,6 +2550,10 @@ class ClickerApp:
             self._next_realtime()
 
     def fail_answer(self, message, routine_id=None, kind=None):
+        if hasattr(self, "stream_text"):
+            self.stream_text("")
+        self._early_spoken = ""
+        self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
         if getattr(self.bar, "hands_free", False):
             self.bar.stop_hands_free()
         self.busy = False

@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 
 from . import ai, memory, streamer
+from .config import PROVIDERS
 from .personas import persona_prompt
 from .prompt import SYSTEM_PROMPT, speech_text, split_response
 from .tools import execute_tool, tool_schemas
@@ -97,9 +98,13 @@ def run(task, cfg, history, hooks):
         content = item.get("content")
         if role in ("user", "assistant") and isinstance(content, str) and content:
             messages.append({"role": role, "content": content})
-    jpeg, _size = hooks.capture()
+    provider = str(cfg.get("provider") or "").lower()
+    plain_only = provider == "free" or bool(PROVIDERS.get(provider, {}).get("plain_chat"))
+    jpeg = None
+    if not plain_only:
+        jpeg, _size = hooks.capture()
     messages.append(_user_message(task, jpeg))
-    tools = tool_schemas() if cfg.get("allow_controls_enabled", True) else None
+    tools = tool_schemas() if (cfg.get("allow_controls_enabled", True) and not plain_only) else None
     max_steps = max(1, int(cfg.get("max_steps") or 12))
     last_text = ""
 
@@ -115,10 +120,16 @@ def run(task, cfg, history, hooks):
         if hooks.cancelled():
             raise Cancelled()
 
+    stream_cb = getattr(hooks, "on_text", None)
     for step in range(max_steps):
         checkpoint()
         hooks.status("Thinking\u2026" if step == 0 else "Working\u2026")
-        message = ai.chat(messages, cfg, tools=tools)
+        if stream_cb:
+            try:
+                stream_cb("")
+            except Exception:
+                pass
+        message = ai.chat(messages, cfg, tools=tools, on_text=stream_cb)
         calls = message.get("tool_calls") or []
         text = _content_text(message)
         if text:
