@@ -13,7 +13,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import messagebox
 
-from . import agent, ai, autonomy, automation, localcmd, memory, theme, tutorial
+from . import agent, ai, autonomy, automation, localcmd, memory, theme, tutorial, workflows
 from .bridge import LocalBridge
 from .config import (
     PROVIDERS,
@@ -1088,6 +1088,9 @@ class ClickerApp:
         self._tutorial_wake_turned = False
         self._mission_id = ""
         self._mission_errors = 0
+        self._workflow_id = ""
+        self._workflow_errors = 0
+        self._workflow_cursor = 0
         self._routine_queue = []
         self._remote_waiter = None
         self._reply_speaker = None
@@ -1881,11 +1884,16 @@ class ClickerApp:
                 self.bar.focus_entry()
             if kind == "mission":
                 self._mission_cancelled()
+            elif kind == "workflow":
+                self._workflow_cancelled()
             self._next_routine()
             return
         mission_state = None
+        workflow_state = None
         if kind == "mission":
             mission_state, raw = autonomy.parse_result(raw)
+        elif kind == "workflow":
+            workflow_state, raw = workflows.parse_result(raw)
         text, points = split_response(raw)
         _record_turn(self, question, text, kind, routine_id)
         self.overlay.show(text, points)
@@ -1903,6 +1911,8 @@ class ClickerApp:
             self.panel_win.refresh()
         if kind == "mission":
             self._mission_round_done(mission_state, text)
+        elif kind == "workflow":
+            self._workflow_round_done(workflow_state, text)
         self._next_routine()
 
     def fail_answer(self, message, routine_id=None, kind=None):
@@ -1923,6 +1933,8 @@ class ClickerApp:
                 self.panel_win.refresh()
         if kind == "mission":
             self._mission_round_failed(message)
+        elif kind == "workflow":
+            self._workflow_round_failed(message)
         if self.closed_by_user:
             self._next_routine()
             return
@@ -2078,6 +2090,187 @@ class ClickerApp:
             except Exception:
                 pass
 
+    # --- multiple workflows ---
+    def begin_workflow(self, workflow_id):
+        """Make a workflow active and run it now, or queue it when Clicker is busy."""
+        entry = workflows.get(workflow_id)
+        if not entry:
+            return "No workflow has that id."
+        if entry.get("status") != "active":
+            workflows.update(workflow_id, status="active", errors=0)
+        if getattr(self, "_workflow_id", "") == workflow_id:
+            return "Workflow %s is already running." % workflow_id
+        if getattr(self, "busy", False):
+            return "Workflow %s is active and queued. It starts after the current task." % workflow_id
+        self._workflow_run_one(workflow_id)
+        return "Workflow %s is running." % workflow_id
+
+    def _workflow_run_one(self, workflow_id):
+        if (getattr(self, "busy", False) or getattr(self, "tutorial_step", None)
+                or getattr(self, "settings_win", None) is not None):
+            return False
+        entry = workflows.get(workflow_id)
+        if not entry or entry.get("status") != "active":
+            return False
+        if getattr(self, "closed_by_user", False):
+            self._workflow_cancelled()
+            return False
+        active = workflows.active_workflows()
+        ids = [item.get("id") for item in active]
+        if workflow_id in ids:
+            self._workflow_cursor = (ids.index(workflow_id) + 1) % max(1, len(ids))
+        self._workflow_id = workflow_id
+        self._workflow_errors = 0
+        entry = workflows.mark_round(workflow_id) or entry
+        prompt = workflows.next_prompt(entry)
+        try:
+            self.bar.set_status("Workflow %s: round %d. Press Esc to pause." % (
+                entry.get("name") or workflow_id, int(entry.get("round", 0) or 0)))
+        except Exception:
+            pass
+        self.start_task(prompt, prompt_bar=False, kind="workflow")
+        return True
+
+    def _workflow_tick(self):
+        """Start the next active workflow in turn when Clicker is free."""
+        if getattr(self, "closed_by_user", False):
+            return
+        if (getattr(self, "busy", False) or getattr(self, "_workflow_id", "")
+                or getattr(self, "tutorial_step", None) or getattr(self, "settings_win", None) is not None):
+            return
+        active = workflows.active_workflows()
+        if not active:
+            return
+        cursor = int(getattr(self, "_workflow_cursor", 0) or 0)
+        entry = active[cursor % len(active)]
+        self._workflow_run_one(entry["id"])
+
+    def _schedule_workflow_tick(self, delay=1500):
+        try:
+            self.root.after(delay, self._workflow_tick)
+        except Exception:
+            pass
+
+    def _workflow_cancelled(self):
+        wid = getattr(self, "_workflow_id", "")
+        self._workflow_id = ""
+        self._workflow_errors = 0
+        if not wid:
+            return
+        entry = workflows.set_status(wid, "paused", "Paused by the user.")
+        try:
+            self.bar.set_status("Workflow %s paused. Ask Clicker to resume it." % (
+                (entry or {}).get("name") or wid))
+        except Exception:
+            pass
+
+    def _workflow_round_done(self, state, text):
+        wid = getattr(self, "_workflow_id", "")
+        self._workflow_id = ""
+        self._workflow_errors = 0
+        entry = workflows.get(wid) if wid else None
+        if not entry:
+            return
+        name = entry.get("name") or wid
+        summary = str(text or "").strip()[:2000]
+        if state == "done":
+            workflows.set_status(wid, "done", summary)
+            try:
+                self.bar.set_status("Workflow %s done." % name)
+            except Exception:
+                pass
+        elif state == "blocked":
+            workflows.set_status(wid, "blocked", summary)
+            try:
+                self.bar.set_status("Workflow %s needs you. Read the message." % name)
+            except Exception:
+                pass
+        else:
+            workflows.update(wid, last_result=summary[:1500], errors=0)
+            try:
+                self.bar.set_status("Workflow %s: round %d done. Next workflow or round starts soon. Press Esc to pause." % (
+                    name, int(entry.get("round", 0) or 0)))
+            except Exception:
+                pass
+        self._schedule_workflow_tick(1400)
+
+    def _workflow_round_failed(self, message):
+        wid = getattr(self, "_workflow_id", "")
+        entry = workflows.get(wid) if wid else None
+        if not entry:
+            self._workflow_id = ""
+            return
+        name = entry.get("name") or wid
+        errors = int(entry.get("errors", 0) or 0) + 1
+        if errors >= 3:
+            workflows.set_status(wid, "blocked", "Stopped after 3 errors in a row: " + str(message)[:1500])
+            self._workflow_id = ""
+            self._workflow_errors = 0
+            try:
+                self.bar.set_status("Workflow %s blocked after 3 errors. Read the message." % name)
+            except Exception:
+                pass
+            self._schedule_workflow_tick(1400)
+        else:
+            workflows.update(wid, last_result="Error: " + str(message)[:1500], errors=errors)
+            self._workflow_errors = errors
+            try:
+                self.bar.set_status("Workflow %s hit a problem. Trying again in a few seconds (%d of 3)." % (
+                    name, errors))
+            except Exception:
+                pass
+            try:
+                self.root.after(3000, lambda w=wid: self._workflow_retry(w))
+            except Exception:
+                pass
+
+    def _workflow_retry(self, wid):
+        if getattr(self, "_workflow_id", "") != wid:
+            return
+        self._workflow_id = ""
+        self._workflow_errors = 0
+        self._workflow_tick()
+
+    def pause_workflow(self, wid):
+        entry = workflows.get(wid)
+        if not entry:
+            return "No workflow has that id."
+        workflows.set_status(wid, "paused", "Paused by the user.")
+        if getattr(self, "_workflow_id", "") == wid:
+            self._workflow_id = ""
+            self._workflow_errors = 0
+            if getattr(self, "busy", False):
+                self.cancel_running()
+        return "Paused workflow %s." % wid
+
+    def stop_workflow(self, wid):
+        entry = workflows.get(wid)
+        if not entry:
+            return "No workflow has that id."
+        workflows.set_status(wid, "stopped", "Stopped by the user.")
+        if getattr(self, "_workflow_id", "") == wid:
+            self._workflow_id = ""
+            self._workflow_errors = 0
+            if getattr(self, "busy", False):
+                self.cancel_running()
+        return "Stopped workflow %s." % wid
+
+    def resume_workflow(self, wid):
+        entry = workflows.get(wid)
+        if not entry:
+            return "No workflow has that id."
+        workflows.update(wid, status="active", errors=0)
+        return self.begin_workflow(wid)
+
+    def delete_workflow(self, wid):
+        if getattr(self, "_workflow_id", "") == wid:
+            self._workflow_id = ""
+            self._workflow_errors = 0
+            if getattr(self, "busy", False):
+                self.cancel_running()
+        ok = workflows.delete(wid)
+        return "Deleted workflow %s." % wid if ok else "No workflow has that id."
+
     # --- reminders and routines ---
     def scheduler_tick(self):
         try:
@@ -2089,6 +2282,14 @@ class ClickerApp:
                     self.post(lambda e=entry: self.notify_reminder(e))
             if self.panel_win is not None and fired:
                 self.panel_win.refresh()
+        except Exception:
+            traceback.print_exc()
+        try:
+            if (hasattr(self, "_workflow_id") and not getattr(self, "busy", False)
+                    and not getattr(self, "_workflow_id", "") and not getattr(self, "closed_by_user", False)
+                    and getattr(self, "tutorial_step", None) is None
+                    and getattr(self, "settings_win", None) is None and workflows.active_workflows()):
+                self._workflow_tick()
         except Exception:
             traceback.print_exc()
         try:

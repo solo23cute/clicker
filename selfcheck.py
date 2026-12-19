@@ -1257,6 +1257,7 @@ def _run_checks():
     test_anywhere_and_projects()
     test_phone_assistant_and_organizer()
     test_assistant_voices()
+    test_multiple_workflows()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -3735,6 +3736,212 @@ def test_assistant_voices():
               and status.get("persona") == "Gemini-style" and bad, str((picked, status, bad))[:200])
     finally:
         ph.stop()
+        if old_cfg is None:
+            os.environ.pop("CLICKER_CONFIG", None)
+        else:
+            os.environ["CLICKER_CONFIG"] = old_cfg
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_multiple_workflows():
+    import shutil
+    import urllib.error
+    from types import SimpleNamespace
+    from clicker import app as app_mod, memory, phone as phone_mod, prompt, tools, workflows
+
+    folder = tempfile.mkdtemp(prefix="clicker_workflows_")
+    old_env = os.environ.get("CLICKER_WORKFLOWS")
+    old_cfg = os.environ.get("CLICKER_CONFIG")
+    os.environ["CLICKER_WORKFLOWS"] = os.path.join(folder, "workflows.json")
+    os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+    try:
+        first = workflows.create("Fix the repo menu", name="Repo fix", repo="owner/my-game", folder="C:/work/game")
+        check("workflow is saved with dot color, repo and folder",
+              first.get("id", "").startswith("w") and first.get("status") == "active"
+              and first.get("color", "").startswith("#") and first.get("repo") == "owner/my-game"
+              and first.get("folder") == "C:/work/game" and workflows.get(first["id"])["name"] == "Repo fix"
+              and any(w["id"] == first["id"] for w in workflows.active_workflows()))
+        words = workflows.next_prompt(first)
+        check("workflow prompt includes GitHub repo, folder and round markers",
+              "Fix the repo menu" in words and "owner/my-game" in words and "C:/work/game" in words
+              and "[WORKFLOW_DONE]" in words and "[WORKFLOW_BLOCKED]" in words and "Round: 1" in words
+              and "rounds" in words)
+        state, clean = workflows.parse_result("Menu fixed. [WORKFLOW_DONE]")
+        check("workflow done and blocked markers parse and clean up",
+              state == "done" and clean == "Menu fixed." and "WORKFLOW" not in clean
+              and workflows.parse_result("Please log in. [WORKFLOW_BLOCKED]")[0] == "blocked"
+              and workflows.parse_result("Working on it")[0] == "continue")
+        workflows.delete(first["id"])
+
+        class FakeBar:
+            def __init__(self):
+                self.status = ""
+            def set_status(self, text, error=False):
+                self.status = text
+        class FakeRoot:
+            def __init__(self):
+                self.afters = []
+            def after(self, delay, fn):
+                self.afters.append((delay, fn))
+
+        fake = object.__new__(app_mod.ClickerApp)
+        fake.cfg = {"persona": "jarvis"}
+        fake.store = memory.MemoryStore(os.path.join(folder, "memory.json"))
+        fake.busy = False
+        fake.tutorial_step = None
+        fake.settings_win = None
+        fake.closed_by_user = False
+        fake.panel_win = None
+        fake._workflow_id = ""
+        fake._workflow_errors = 0
+        fake._workflow_cursor = 0
+        fake.bar = FakeBar()
+        fake.root = FakeRoot()
+        fake.started = []
+        fake.start_task = lambda text, prompt_bar=True, kind="ask", routine_id=None: fake.started.append(
+            (text, prompt_bar, kind))
+        w1 = workflows.create("Polish the game art", name="Game art")["id"]
+        w2 = workflows.create("Update the README", name="Docs", repo="owner/docs")["id"]
+        out = app_mod.ClickerApp.begin_workflow(fake, w1)
+        check("workflow begins and runs its first round as a workflow task",
+              "running" in out and fake._workflow_id == w1 and len(fake.started) == 1
+              and fake.started[0][1] is False and fake.started[0][2] == "workflow"
+              and "Polish the game art" in fake.started[0][0] and workflows.get(w1)["round"] == 1)
+        app_mod.ClickerApp._workflow_round_done(fake, "continue", "First art pass done.")
+        check("finished workflow round schedules the next workflow turn",
+              fake._workflow_id == "" and workflows.get(w1)["status"] == "active"
+              and workflows.get(w1)["last_result"] == "First art pass done."
+              and fake.root.afters and fake.root.afters[-1][1].__name__ == "_workflow_tick")
+        fake.root.afters[-1][1]()
+        check("second active workflow gets its turn",
+              fake._workflow_id == w2 and len(fake.started) == 2 and "Update the README" in fake.started[-1][0]
+              and workflows.get(w2)["round"] == 1 and "owner/docs" in fake.started[-1][0], str(fake.started[-1])[:180])
+        app_mod.ClickerApp._workflow_round_done(fake, "continue", "README updated.")
+        fake.root.afters[-1][1]()
+        check("workflows take turns round by round", fake._workflow_id == w1 and len(fake.started) == 3
+              and workflows.get(w1)["round"] == 2)
+        app_mod.ClickerApp._workflow_round_done(fake, "done", "Art polished.")
+        check("workflow stops when its goal is done", workflows.get(w1)["status"] == "done"
+              and "done" in fake.bar.status.lower())
+        app_mod.ClickerApp.pause_workflow(fake, w2)
+        check("workflow can be paused", workflows.get(w2)["status"] == "paused")
+        app_mod.ClickerApp.resume_workflow(fake, w2)
+        check("paused workflow can resume", workflows.get(w2)["status"] == "active"
+              and fake._workflow_id == w2)
+        app_mod.ClickerApp.stop_workflow(fake, w2)
+        check("workflow can be stopped", workflows.get(w2)["status"] == "stopped" and fake._workflow_id == "")
+        w3 = workflows.create("Check the store page", name="Store")["id"]
+        app_mod.ClickerApp.begin_workflow(fake, w3)
+        app_mod.ClickerApp._workflow_cancelled(fake)
+        check("stopping the bar pauses the running workflow", workflows.get(w3)["status"] == "paused"
+              and fake._workflow_id == "")
+        w4 = workflows.create("Try the build", name="Build")["id"]
+        app_mod.ClickerApp.begin_workflow(fake, w4)
+        app_mod.ClickerApp._workflow_round_failed(fake, "error 1")
+        app_mod.ClickerApp._workflow_round_failed(fake, "error 2")
+        app_mod.ClickerApp._workflow_round_failed(fake, "error 3")
+        check("workflow blocks after three errors and tells the user",
+              workflows.get(w4)["status"] == "blocked" and fake._workflow_id == ""
+              and "blocked" in fake.bar.status.lower())
+        app_mod.ClickerApp.delete_workflow(fake, w4)
+        check("workflow can be deleted", workflows.get(w4) is None)
+
+        cfg = {"allow_control": True, "allow_files": True, "allow_commands": True}
+        hooks = SimpleNamespace(app=None)
+        out = tools.execute_tool("workflow", {"action": "start", "goal": "Make a release note", "name": "Notes",
+                                             "repo": "owner/app", "folder": "C:/work/app"}, cfg, hooks)
+        made = [w for w in workflows.list_workflows() if w.get("goal") == "Make a release note"]
+        check("workflow tool starts and saves a workflow with repo and folder",
+              "Saved workflow" in out and made and made[0].get("repo") == "owner/app"
+              and made[0].get("folder") == "C:/work/app", out)
+        listed = tools.execute_tool("workflow", {"action": "list"}, cfg, hooks)
+        check("workflow tool lists workflows", "Workflows:" in listed and "Make a release note" in listed, listed[:180])
+        wid = made[0]["id"]
+        paused = tools.execute_tool("workflow", {"action": "pause", "id": wid}, cfg, hooks)
+        resumed = tools.execute_tool("workflow", {"action": "resume", "id": wid}, cfg, hooks)
+        stopped = tools.execute_tool("workflow", {"action": "stop", "id": wid}, cfg, hooks)
+        deleted = tools.execute_tool("workflow", {"action": "delete", "id": wid}, cfg, hooks)
+        check("workflow tool pauses, resumes, stops and deletes by id",
+              "Paused workflow" in paused and "is active" in resumed and "Stopped workflow" in stopped
+              and "Deleted workflow" in deleted and workflows.get(wid) is None,
+              str((paused, resumed, stopped, deleted))[:240])
+
+        schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "workflow"), {})
+        desc = schema.get("function", {}).get("description", "")
+        enum = schema.get("function", {}).get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+        check("workflow tool and prompt explain multiple workflows and GitHub",
+              all(a in enum for a in ("start", "list", "status", "pause", "resume", "stop", "delete"))
+              and all(word in desc for word in ("multiple", "GitHub", "turns", "phone"))
+              and "42. Multiple workflows" in prompt.SYSTEM_PROMPT
+              and "take turns" in prompt.SYSTEM_PROMPT and "github_repo" in prompt.SYSTEM_PROMPT)
+        readme = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md"), encoding="utf-8").read()
+        check("README explains multiple workflows, dots, turns and phone/PC control",
+              "Multiple workflows with status dots" in readme and "take turns" in readme
+              and "Workflows" in readme and "GitHub" in readme)
+        workflows._save([])
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        pport = sock.getsockname()[1]
+        sock.close()
+
+        class WorkflowStub:
+            def __init__(self):
+                self.cfg = {"persona": "jarvis", "voice": "auto", "accent": "clicker"}
+                self.busy = False
+                self._workflow_id = ""
+
+            def remote_ask(self, text, speaker=None):
+                return "Reply: " + text
+
+        stub = WorkflowStub()
+        ph = phone_mod.PhoneServer(stub, port=pport, code="WF1", bind="127.0.0.1", https_port=0)
+
+        def post_json(path, payload):
+            data = dict(payload)
+            data["code"] = "WF1"
+            req = urllib.request.Request("http://127.0.0.1:%d%s" % (pport, path), data=json.dumps(data).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            return urllib.request.urlopen(req, timeout=8)
+
+        ph.start()
+        try:
+            base = "http://127.0.0.1:%d" % pport
+            main_page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+            check("phone main page has a Workflows button and chip",
+                  'id="workflowsBtn"' in main_page and "/workflows?code=" in main_page
+                  and "My workflows" in main_page and "Show me my workflows" in main_page)
+            empty = json.loads(urllib.request.urlopen(base + "/api/workflows?code=WF1", timeout=5).read().decode())
+            check("phone workflows API starts empty", empty.get("ok") is True and empty.get("workflows") == [])
+            added = json.loads(post_json("/api/workflows/add", {"name": "Phone job", "goal": "Fix the footer",
+                                                               "repo": "owner/site", "folder": "C:/site"}).read().decode())
+            wid = added.get("workflow", {}).get("id", "")
+            listed = json.loads(urllib.request.urlopen(base + "/api/workflows?code=WF1", timeout=5).read().decode())
+            check("phone creates a workflow with repo and folder",
+                  added.get("ok") and wid.startswith("w") and added["workflow"].get("status") == "active"
+                  and added["workflow"].get("repo") == "owner/site" and any(w.get("id") == wid for w in listed.get("workflows", [])))
+            page = urllib.request.urlopen(base + "/workflows?code=WF1", timeout=5).read().decode("utf-8", "replace")
+            check("phone workflows page has dots, form and live controls",
+                  all(s in page for s in ("Workflows", "Create workflow", 'id="wfGoal"', 'id="wfRepo"',
+                                           'id="wfFolder"', "wfList", ".dot{", "/api/workflows/control",
+                                           "Pause", "Delete", "New workflow")))
+            paused = json.loads(post_json("/api/workflows/control", {"id": wid, "action": "pause"}).read().decode())
+            check("phone pauses a workflow", paused.get("ok") and paused.get("workflow", {}).get("status") == "paused", str(paused)[:160])
+            resumed = json.loads(post_json("/api/workflows/control", {"id": wid, "action": "run"}).read().decode())
+            check("phone resumes a workflow", resumed.get("ok") and resumed.get("workflow", {}).get("status") == "active")
+            removed = json.loads(post_json("/api/workflows/control", {"id": wid, "action": "delete"}).read().decode())
+            after = json.loads(urllib.request.urlopen(base + "/api/workflows?code=WF1", timeout=5).read().decode())
+            check("phone deletes a workflow", removed.get("ok") and removed.get("deleted") is True
+                  and not any(w.get("id") == wid for w in after.get("workflows", [])))
+        finally:
+            ph.stop()
+    except Exception as exc:
+        check("workflow test block ran", False, repr(exc))
+    finally:
+        if old_env is None:
+            os.environ.pop("CLICKER_WORKFLOWS", None)
+        else:
+            os.environ["CLICKER_WORKFLOWS"] = old_env
         if old_cfg is None:
             os.environ.pop("CLICKER_CONFIG", None)
         else:

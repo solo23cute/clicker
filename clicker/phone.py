@@ -527,6 +527,98 @@ document.querySelectorAll('[data-run]').forEach(function(b){ b.addEventListener(
             .replace("__CODE__", quote(code, safe="")))
 
 
+def workflows_page_html(items, code, running_id=""):
+    """Phone page to run several workflows from the phone, with colored status dots."""
+    initial = json.dumps(items).replace("</", "<\\/")
+    page = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#04121f"><title>Workflows - Clicker</title><style>
+*{box-sizing:border-box}body{margin:0;padding:18px;font-family:'Segoe UI',system-ui,Arial,sans-serif;
+background:radial-gradient(circle at 50% -10%,#0e4a63 0,transparent 55%),#030a14;color:#e6fbff;min-height:100vh}
+h1{color:#22d3ee;font-size:22px;margin:6px 0 4px}h2{color:#22d3ee;font-size:18px;margin:12px 0 8px}
+p,small{color:#a5f3fc;line-height:1.5}.card{background:#0b1f33;border:1px solid rgba(34,211,238,.35);
+border-radius:16px;padding:14px;margin:10px 0}.card small{display:block;color:#7dd3fc;margin-top:4px}
+.empty{background:#0b1f33;border-radius:14px;padding:14px}label{display:block;color:#7dd3fc;font-size:13px;margin-top:8px}
+input,textarea{width:100%;background:#04121f;color:#e6fbff;border:1px solid rgba(34,211,238,.45);
+border-radius:12px;padding:11px;font-size:16px;margin-top:3px}textarea{min-height:82px}
+.btn{display:inline-block;text-align:center;background:#0e7490;color:#fff;border:0;border-radius:999px;
+padding:10px 15px;font-size:14px;font-weight:700;text-decoration:none;cursor:pointer;margin:4px 6px 4px 0}
+.btn.alt{background:#164e63}.btn.danger{background:#7f1d1d}.btn.big{width:100%;padding:14px}.row{display:flex;flex-wrap:wrap;gap:4px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;vertical-align:middle;box-shadow:0 0 8px currentColor}
+.wfname{font-size:17px}.state{color:#fde68a;font-size:13px;margin-left:4px}
+#msg{color:#fde68a;margin-top:8px}a.back{display:inline-block;margin-top:10px;color:#22d3ee;text-decoration:none;font-weight:700}
+</style></head><body>
+<h1>Workflows</h1><p>Run several jobs from your phone or PC. Each active workflow gets a turn, round by round. They share your PC's Clicker worker, so big jobs take turns instead of running at the same instant. Clicker must be on with internet. Workflows can work on a GitHub repo or a project folder.</p>
+<div class="card"><h2>New workflow</h2>
+<label>Name (optional)<input id="wfName" placeholder="Fix my game website" maxlength="60"></label>
+<label>What should Clicker do?<textarea id="wfGoal" placeholder="Update my repo owner/my-game: fix the mobile menu, check it works and push the change." maxlength="1200"></textarea></label>
+<label>GitHub repo (optional)<input id="wfRepo" placeholder="owner/my-game or a GitHub link" maxlength="180"></label>
+<label>Project folder on the PC (optional)<input id="wfFolder" placeholder="C:\\Users\\You\\Documents\\ClickerGames\\MyGame" maxlength="400"></label>
+<button class="btn big" id="wfAdd" type="button">Create workflow</button>
+<div id="msg"></div></div>
+<p><small>Several workflows can be active at once. Clicker works them in turns, one round each. Pause or stop any workflow any time. A workflow that needs a login or a decision shows a red dot and tells you what it needs.</small></p>
+<h2>My workflows</h2><div id="wfList"></div>
+<a class="back" href="/?code=__CODE__">Back to Clicker</a>
+<script>
+var code = "__CODE__";
+var initial = __ITEMS__;
+var running = "__RUNNING__";
+function post(path, body){
+  return fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({code: code}, body || {}))}).then(function(r){ return r.json(); });
+}
+var msg = document.getElementById('msg');
+function make(tag, cls, text){ var el = document.createElement(tag); if(cls) el.className = cls; if(text) el.textContent = text; return el; }
+function render(items, runId){
+  var box = document.getElementById('wfList'); box.innerHTML = '';
+  if(!items || !items.length){ box.appendChild(make('p','empty','No workflows yet. Create one above and Clicker starts it on your PC.')); return; }
+  items.slice().reverse().forEach(function(w){
+    var card = make('div','card');
+    var title = make('div');
+    var dot = make('span','dot'); var st = String(w.status || 'paused');
+    var color = st === 'active' ? (w.color || '#22d3ee') : (st === 'done' ? '#34d399' : (st === 'paused' ? '#fbbf24' : (st === 'blocked' ? '#fb7185' : '#94a3b8')));
+    dot.style.background = color; dot.style.color = color;
+    var stateText = st === 'active' ? (w.id === runId || w.running ? 'active - running this round' : 'active - in the queue') : (st === 'blocked' ? 'needs you' : st);
+    title.appendChild(dot); title.appendChild(make('span','wfname', w.name || 'Workflow')); title.appendChild(make('span','state', stateText));
+    card.appendChild(title);
+    card.appendChild(make('small', '', 'Round ' + (w.round || 0) + (w.repo ? '  |  repo ' + w.repo : '') + (w.folder ? '  |  folder ' + w.folder : '')));
+    card.appendChild(make('p', '', w.goal || ''));
+    if(w.last_result) card.appendChild(make('small', '', 'Last result: ' + String(w.last_result).slice(0, 240)));
+    var row = make('div','row');
+    function btn(label, action, cls){ var b = make('button','btn' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.addEventListener('click', async function(){ if(action === 'delete' && !confirm('Delete this workflow?')) return; b.disabled = true; try{ var d = await post('/api/workflows/control', {id: w.id, action: action}); if(!d.ok) throw new Error(d.error || 'Problem'); msg.textContent = d.message || 'Done.'; await refresh(); }catch(e){ msg.textContent = 'Problem: ' + e.message; b.disabled = false; } }); return b; }
+    if(st === 'active'){ row.appendChild(btn('Pause','pause','alt')); row.appendChild(btn('Stop','stop','alt')); }
+    else { row.appendChild(btn(st === 'paused' ? 'Resume' : 'Run again','run')); }
+    row.appendChild(btn('Delete','delete','danger'));
+    card.appendChild(row); box.appendChild(card);
+  });
+}
+async function refresh(){
+  try{
+    var r = await fetch('/api/workflows?code=' + encodeURIComponent(code));
+    var d = await r.json(); if(!d.ok) throw new Error(d.error || 'Could not load workflows');
+    running = d.running || ''; render(d.workflows || [], running);
+  }catch(e){ msg.textContent = 'Workflows: ' + e.message; }
+}
+document.getElementById('wfAdd').addEventListener('click', async function(){
+  var goal = document.getElementById('wfGoal').value.trim();
+  if(!goal){ msg.textContent = 'Tell Clicker what the workflow should do first.'; return; }
+  this.disabled = true; msg.textContent = 'Creating workflow...';
+  try{
+    var d = await post('/api/workflows/add', {goal: goal, name: document.getElementById('wfName').value.trim(), repo: document.getElementById('wfRepo').value.trim(), folder: document.getElementById('wfFolder').value.trim()});
+    if(!d.ok) throw new Error(d.error || 'Could not create workflow');
+    msg.textContent = 'Created workflow "' + d.workflow.name + '". It is active and takes its turn soon.';
+    document.getElementById('wfGoal').value = ''; document.getElementById('wfName').value = ''; document.getElementById('wfRepo').value = ''; document.getElementById('wfFolder').value = '';
+    await refresh();
+  }catch(e){ msg.textContent = 'Problem: ' + e.message; }
+  this.disabled = false;
+});
+render(initial, running);
+setInterval(function(){ refresh(); }, 4500);
+</script></body></html>"""
+    return (page.replace("__ITEMS__", initial)
+            .replace("__RUNNING__", str(running_id or "").replace('"', ""))
+            .replace("__CODE__", quote(code, safe="")))
+
+
 def _task_json(entry):
     return {
         "id": entry.get("id", ""), "text": entry.get("text", ""),
@@ -858,6 +950,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <button data-say="Help me plan my day. Ask me what I need to do, then make a simple plan and set reminders for the important things.">Plan my day</button>
 <button data-say="Help me organize my week and schedule my tasks: ask me what matters, make a simple plan, then add the reminders and scheduled tasks for me.">Organize my week</button>
 <button data-say="What is on my schedule and reminders today?">My schedule</button>
+<button data-say="Show me my workflows and what each one is doing. Use the workflow tool to list them, then tell me the next step for the ones that need me.">My workflows</button>
 <button data-say="Help me plan my stream schedule for this week and set reminders before each stream.">Stream schedule</button>
 <button data-say="Where did I leave off on my projects? Check what you remember and tell me the next step.">Where did I leave off?</button>
 <button data-say="Brainstorm 3 game ideas with me: ask me two quick questions, then pitch 3 fun concepts and help me pick one.">Brainstorm a game</button>
@@ -873,6 +966,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <button id="phoneControlBtn">Phone control</button>
 <button id="organizeBtn">Organize phone</button>
 <button id="scheduleBtn">Schedule tasks</button>
+<button id="workflowsBtn">Workflows</button>
 <button id="stopBtn">Stop</button>
 </div>
 <div id="phoneCtl" hidden style="position:fixed;inset:0;z-index:60;background:rgba(2,10,20,.96);padding:18px;overflow:auto;color:#e6fbff">
@@ -1141,6 +1235,10 @@ $('makeGameBtn').addEventListener('click', ()=>{
 $('scheduleBtn').addEventListener('click', ()=>{
   if(!code) askCode();
   location.href = '/schedule?code=' + encodeURIComponent(code);
+});
+$('workflowsBtn').addEventListener('click', ()=>{
+  if(!code) askCode();
+  location.href = '/workflows?code=' + encodeURIComponent(code);
 });
 const pcPanelDefs = [['wifi','Wi-Fi'],['bluetooth','Bluetooth'],['data','Mobile data'],['storage','Storage'],['battery','Battery'],['apps','Apps'],['sound','Sound'],['display','Display'],['notifications','Notifications'],['location','Location'],['security','Security'],['accessibility','Accessibility'],['settings','All settings']];
 let pcAppsCache = [];
@@ -1727,6 +1825,17 @@ class PhoneServer:
                     page = games_page_html(list_games(), code)
                     self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
                     return
+                if url.path in ("/workflows", "/workflows/"):
+                    from . import workflows as workflows_mod
+                    code = (parse_qs(url.query).get("code") or [""])[0].strip().upper()
+                    if code != self.server.clicker_code:
+                        self._json(403, {"ok": False, "error": "Bad code"})
+                        return
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    running_id = getattr(app_obj, "_workflow_id", "") if app_obj is not None else ""
+                    page = workflows_page_html(workflows_mod.list_workflows(), code, running_id)
+                    self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                    return
                 if url.path in ("/schedule", "/schedule/"):
                     code = (parse_qs(url.query).get("code") or [""])[0].strip().upper()
                     if code != self.server.clicker_code:
@@ -1864,6 +1973,17 @@ class PhoneServer:
                                 cmd = {"id": pending["id"], "action": pending["action"], "params": pending["params"]}
                     self._json(200, {"ok": True, "command": cmd})
                     return
+                if url.path == "/api/workflows":
+                    from . import workflows as workflows_mod
+                    app_obj = getattr(self.server, "clicker_app", None)
+                    running_id = getattr(app_obj, "_workflow_id", "") if app_obj is not None else ""
+                    items = []
+                    for item in workflows_mod.list_workflows():
+                        row = dict(item)
+                        row["running"] = bool(running_id and item.get("id") == running_id)
+                        items.append(row)
+                    self._json(200, {"ok": True, "workflows": items, "running": running_id})
+                    return
                 if url.path == "/api/tasks":
                     store = getattr(self.server.clicker_app, "store", None)
                     tasks = [r for r in store.list_reminders() if r.get("kind") == "routine"] if store is not None else []
@@ -1912,6 +2032,59 @@ class PhoneServer:
                         self._json(500, {"ok": False, "error": str(exc)[:200]})
                         return
                     self._json(200, {"ok": True, "reply": reply})
+                    return
+                if url.path == "/api/workflows/add":
+                    from . import workflows as workflows_mod
+                    goal = str(body.get("goal", "")).strip()
+                    if not goal:
+                        self._json(400, {"ok": False, "error": "Tell Clicker what the workflow should do first."})
+                        return
+                    try:
+                        entry = workflows_mod.create(goal, name=body.get("name", ""), repo=body.get("repo", ""),
+                                                     folder=body.get("folder", ""))
+                    except ValueError as exc:
+                        self._json(400, {"ok": False, "error": str(exc)})
+                        return
+                    hook_app = getattr(self.server, "clicker_app", None)
+                    if hook_app is not None and hasattr(hook_app, "post") and hasattr(hook_app, "begin_workflow"):
+                        hook_app.post(lambda w=entry["id"]: hook_app.begin_workflow(w))
+                    self._json(200, {"ok": True, "workflow": entry})
+                    return
+                if url.path == "/api/workflows/control":
+                    from . import workflows as workflows_mod
+                    wid = str(body.get("id", "")).strip()
+                    action = str(body.get("action", "")).strip().lower()
+                    entry = workflows_mod.get(wid)
+                    if not entry:
+                        self._json(404, {"ok": False, "error": "No workflow has that id."})
+                        return
+                    hook_app = getattr(self.server, "clicker_app", None)
+                    has_post = hook_app is not None and hasattr(hook_app, "post")
+                    if action in ("run", "resume", "start"):
+                        workflows_mod.update(wid, status="active", errors=0)
+                        if has_post and hasattr(hook_app, "begin_workflow"):
+                            hook_app.post(lambda w=wid: hook_app.begin_workflow(w))
+                        message = "Workflow is active. It runs in turns with other active workflows."
+                    elif action in ("pause", "hold"):
+                        workflows_mod.set_status(wid, "paused", "Paused from phone.")
+                        if has_post and hasattr(hook_app, "pause_workflow"):
+                            hook_app.post(lambda w=wid: hook_app.pause_workflow(w))
+                        message = "Workflow paused."
+                    elif action in ("stop", "cancel"):
+                        workflows_mod.set_status(wid, "stopped", "Stopped from phone.")
+                        if has_post and hasattr(hook_app, "stop_workflow"):
+                            hook_app.post(lambda w=wid: hook_app.stop_workflow(w))
+                        message = "Workflow stopped."
+                    elif action in ("delete", "remove"):
+                        workflows_mod.delete(wid)
+                        if has_post and hasattr(hook_app, "delete_workflow"):
+                            hook_app.post(lambda w=wid: hook_app.delete_workflow(w))
+                        self._json(200, {"ok": True, "message": "Workflow deleted.", "deleted": True})
+                        return
+                    else:
+                        self._json(400, {"ok": False, "error": "Use run, pause, stop or delete."})
+                        return
+                    self._json(200, {"ok": True, "message": message, "workflow": workflows_mod.get(wid)})
                     return
                 if url.path == "/api/tasks/add":
                     from . import memory as memory_mod

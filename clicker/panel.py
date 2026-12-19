@@ -4,7 +4,7 @@ import os
 import tkinter as tk
 from tkinter import messagebox
 
-from . import memory, streamer
+from . import memory, streamer, workflows
 
 BG = "#04121f"
 PANEL = "#0b1f33"
@@ -38,6 +38,7 @@ class PanelWindow:
     def __init__(self, app):
         self.app = app
         self.reminders = []
+        self.workflows = []
         self.facts = []
         self.skills = []
         self.win = tk.Toplevel(app.root)
@@ -61,7 +62,7 @@ class PanelWindow:
         tabs = tk.Frame(self.win, bg=BG)
         tabs.pack(fill="x", padx=14, pady=(8, 0))
         self.tab_buttons = {}
-        for name in ("Home", "Reminders", "Memory", "Skills", "Create", "Stream"):
+        for name in ("Home", "Reminders", "Workflows", "Memory", "Skills", "Create", "Stream"):
             button = tk.Button(
                 tabs, text=name, command=lambda n=name: self.show_tab(n), bg=PANEL, fg=TEXT,
                 activebackground="#22d3ee", activeforeground="#ffffff", relief="flat", bd=0,
@@ -94,6 +95,23 @@ class PanelWindow:
         self._btn(row, "Result", self.show_reminder_result).pack(side="right", padx=2)
         self._btn(row, "Run now", self.run_reminder).pack(side="right", padx=2)
         self._btn(row, "New task", self.new_reminder).pack(side="right", padx=2)
+
+        # Workflows page
+        self.wf_page = tk.Frame(self.content, bg=BG)
+        self.wf_list = tk.Listbox(self.wf_page, bg=PANEL, fg=TEXT, relief="flat",
+                                  font=("Segoe UI", -11), selectbackground="#22d3ee",
+                                  highlightthickness=0, activestyle="none")
+        self.wf_list.pack(fill="both", expand=True)
+        wrow = tk.Frame(self.wf_page, bg=BG)
+        wrow.pack(fill="x", pady=(8, 0))
+        tk.Label(wrow, text="Several workflows can be active at once. They take turns, one round each.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=280, justify="left").pack(side="left")
+        self._btn(wrow, "Delete", self.delete_workflow).pack(side="right", padx=2)
+        self._btn(wrow, "Result", self.show_workflow_result).pack(side="right", padx=2)
+        self._btn(wrow, "Stop", self.stop_workflow).pack(side="right", padx=2)
+        self._btn(wrow, "Pause", self.pause_workflow).pack(side="right", padx=2)
+        self._btn(wrow, "Run / Resume", self.run_workflow).pack(side="right", padx=2)
+        self._btn(wrow, "New workflow", self.new_workflow).pack(side="right", padx=2)
 
         # Memory page
         self.mem_page = tk.Frame(self.content, bg=BG)
@@ -274,10 +292,12 @@ class PanelWindow:
                          highlightthickness=0)
 
     def show_tab(self, name):
-        for page in (self.home_page, self.rem_page, self.mem_page, self.skills_page, self.create_page, self.stream_page):
+        for page in (self.home_page, self.rem_page, self.wf_page, self.mem_page, self.skills_page,
+                     self.create_page, self.stream_page):
             page.pack_forget()
-        pages = {"Home": self.home_page, "Reminders": self.rem_page, "Memory": self.mem_page,
-                 "Skills": self.skills_page, "Create": self.create_page, "Stream": self.stream_page}
+        pages = {"Home": self.home_page, "Reminders": self.rem_page, "Workflows": self.wf_page,
+                 "Memory": self.mem_page, "Skills": self.skills_page, "Create": self.create_page,
+                 "Stream": self.stream_page}
         pages.get(name, self.home_page).pack(fill="both", expand=True)
         for key, button in self.tab_buttons.items():
             button.config(bg=BLUE if key == name else PANEL)
@@ -324,6 +344,28 @@ class PanelWindow:
             self.rem_list.insert("end", "%s  [%s] %s%s" % (due, kind, r.get("text", ""), extra))
         if not self.reminders:
             self.rem_list.insert("end", "No reminders or scheduled tasks yet.")
+
+        self.workflows = workflows.list_workflows()
+        running_wid = getattr(self.app, "_workflow_id", "") or ""
+        self.wf_list.delete(0, "end")
+        for w in self.workflows:
+            status = str(w.get("status") or "paused").lower()
+            label = workflows.STATUS_LABELS.get(status, status)
+            if status == "active":
+                label = "running now" if w.get("id") == running_wid else "active - in queue"
+            extra = []
+            if w.get("repo"):
+                extra.append("repo " + str(w.get("repo")))
+            if w.get("folder"):
+                extra.append("folder " + str(w.get("folder")))
+            last = " ".join(str(w.get("last_result") or "").split())[:60]
+            line = "\u25cf %s  [%s]  round %d  %s" % (
+                w.get("name") or "Workflow", label, int(w.get("round", 0) or 0), "  ".join(extra))
+            if last:
+                line += "  |  " + last
+            self.wf_list.insert("end", line)
+        if not self.workflows:
+            self.wf_list.insert("end", "No workflows yet. Tap New workflow or ask Clicker to start a workflow.")
 
         self.facts = list(snap.get("facts", []))
         self.mem_list.delete(0, "end")
@@ -436,6 +478,123 @@ class PanelWindow:
             return
         memory.get_store().delete_reminder(self.reminders[selection[0]]["id"])
         self.refresh()
+
+    def _selected_workflow(self):
+        selection = self.wf_list.curselection()
+        if not selection or selection[0] >= len(self.workflows):
+            messagebox.showinfo("Clicker workflow", "Pick a workflow in the list first.", parent=self.win)
+            return None
+        return self.workflows[selection[0]]
+
+    def new_workflow(self):
+        top = tk.Toplevel(self.win)
+        top.title("New workflow")
+        top.configure(bg=BG)
+        top.geometry("480x540")
+        tk.Label(top, text="New workflow", bg=BG, fg=ACCENT, font=("Segoe UI", -15, "bold")).pack(anchor="w", padx=14, pady=(12, 4))
+        tk.Label(top, text="Several workflows can be active at once. Clicker works them in turns, one round each, from the PC or your phone.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=440, justify="left").pack(anchor="w", padx=14, pady=(0, 8))
+        tk.Label(top, text="Name (optional)", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        name_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=name_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="What should Clicker do?", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        goal_box = tk.Text(top, height=6, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", wrap="word", font=("Segoe UI", -11))
+        goal_box.pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="GitHub repo (optional, owner/name or link)", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        repo_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=repo_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="Project folder on this PC (optional)", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        folder_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=folder_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="A workflow that needs a login or a decision stops with a red dot and tells you what it needs. It still follows Clicker's safety rules.",
+                 bg=BG, fg="#7dd3fc", font=("Segoe UI", -9), wraplength=440, justify="left").pack(anchor="w", padx=14, pady=(0, 8))
+        row_btn = tk.Frame(top, bg=BG)
+        row_btn.pack(fill="x", padx=14, pady=(2, 8))
+
+        def save_workflow():
+            goal = goal_box.get("1.0", "end").strip()
+            if not goal:
+                messagebox.showerror("Clicker workflow", "Tell Clicker what the workflow should do.", parent=top)
+                return
+            try:
+                entry = workflows.create(goal, name=name_var.get(), repo=repo_var.get(), folder=folder_var.get())
+            except Exception as exc:
+                messagebox.showerror("Clicker workflow", str(exc), parent=top)
+                return
+            top.destroy()
+            try:
+                self.app.post(lambda w=entry["id"]: self.app.begin_workflow(w))
+            except Exception:
+                pass
+            self.refresh()
+
+        self._btn(row_btn, "Create workflow", save_workflow).pack(side="right", padx=2)
+        self._btn(row_btn, "Cancel", top.destroy).pack(side="right", padx=2)
+
+    def run_workflow(self):
+        item = self._selected_workflow()
+        if not item:
+            return
+        wid = item.get("id")
+        workflows.update(wid, status="active", errors=0)
+        try:
+            if hasattr(self.app, "begin_workflow"):
+                self.app.post(lambda w=wid: self.app.begin_workflow(w))
+        except Exception:
+            pass
+        self.refresh()
+
+    def pause_workflow(self):
+        item = self._selected_workflow()
+        if not item:
+            return
+        wid = item.get("id")
+        workflows.set_status(wid, "paused", "Paused by the user.")
+        try:
+            if hasattr(self.app, "pause_workflow"):
+                self.app.post(lambda w=wid: self.app.pause_workflow(w))
+        except Exception:
+            pass
+        self.refresh()
+
+    def stop_workflow(self):
+        item = self._selected_workflow()
+        if not item:
+            return
+        wid = item.get("id")
+        workflows.set_status(wid, "stopped", "Stopped by the user.")
+        try:
+            if hasattr(self.app, "stop_workflow"):
+                self.app.post(lambda w=wid: self.app.stop_workflow(w))
+        except Exception:
+            pass
+        self.refresh()
+
+    def delete_workflow(self):
+        item = self._selected_workflow()
+        if not item:
+            return
+        if not messagebox.askyesno("Clicker workflow", "Delete workflow \"%s\"?" % item.get("name", "Workflow"), parent=self.win):
+            return
+        wid = item.get("id")
+        workflows.delete(wid)
+        try:
+            if hasattr(self.app, "delete_workflow"):
+                self.app.post(lambda w=wid: self.app.delete_workflow(w))
+        except Exception:
+            pass
+        self.refresh()
+
+    def show_workflow_result(self):
+        item = self._selected_workflow()
+        if not item:
+            return
+        status = workflows.STATUS_LABELS.get(item.get("status"), item.get("status"))
+        body = ("%s\nStatus: %s\nRound: %d\nRepo: %s\nFolder: %s\n\nGoal: %s\n\nLast result: %s"
+                % (item.get("name", "Workflow"), status, int(item.get("round", 0) or 0),
+                   item.get("repo") or "none", item.get("folder") or "none", item.get("goal", ""),
+                   item.get("last_result") or "No result yet."))
+        messagebox.showinfo("Clicker workflow", body[:4000], parent=self.win)
 
     def forget_fact(self):
         selection = self.mem_list.curselection()

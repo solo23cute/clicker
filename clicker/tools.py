@@ -198,6 +198,8 @@ def tool_schemas():
          _obj({"id": _STR}, ["id"])),
         ("mission", "Start or manage a self-running mission: a big goal Clicker works on by itself, round after round, with all its tools, until it finishes, needs the user, or is stopped. action 'start' with goal saves it and starts it after this answer; 'list' shows missions; 'status' shows one (optional id); 'pause' pauses the active mission; 'resume' resumes a paused mission (optional id); 'stop' stops one. Missions are saved across restarts and still use normal safety checks and provider limits.",
          _obj({"action": {"type": "string", "enum": ["start", "list", "status", "pause", "resume", "stop"]}, "goal": _STR, "id": _STR}, ["action"])),
+        ("workflow", "Start and manage multiple saved workflows: separate jobs that stay active together and work in turns from the PC or the phone. action 'start' with goal saves a new workflow and starts it (optional name, repo like owner/name or a GitHub link, folder path for the project); 'list' shows all workflows with status dots and rounds; 'status' shows one (optional id); 'pause' pauses the current or named workflow; 'resume' (or 'run') continues a paused or stopped workflow; 'stop' stops one; 'delete' removes one by id. Several workflows can be active at once: Clicker works them in turns, one round each, because it has one worker. Unlike a one-time mission, workflows are saved for later and can each work on their own GitHub repo or folder. They still use normal safety checks and provider limits. Pair this with GitHub tools to work on different repos from your phone or computer.",
+         _obj({"action": {"type": "string", "enum": ["start", "list", "status", "pause", "resume", "stop", "delete"]}, "goal": _STR, "name": _STR, "repo": _STR, "folder": _STR, "id": _STR}, ["action"])),
         ("get_task_result", "Read the full saved result of a scheduled task's last run. Give its id from list_reminders.",
          _obj({"id": _STR}, ["id"])),
         ("complete_reminder", "Mark a reminder or task as done. Give its id from list_reminders.",
@@ -1213,6 +1215,91 @@ def execute_tool(name, args, cfg, hooks=None):
                                      args.get("width"), args.get("height"), args.get("x", 0), args.get("y", 0),
                                      args.get("crop_w"), args.get("crop_h"), args.get("angle", 0),
                                      args.get("radius", 24), args.get("text", ""), args.get("blur_radius", 6))
+        if name == "workflow":
+            from . import workflows
+            action = str(args.get("action", "list")).strip().lower()
+            wid = str(args.get("id", "")).strip()
+            hook_app = getattr(hooks, "app", None) if hooks is not None else None
+            current_wid = getattr(hook_app, "_workflow_id", "") if hook_app is not None else ""
+
+            def workflow_entry(require_all=False):
+                if wid:
+                    return workflows.get(wid)
+                if current_wid:
+                    return workflows.get(current_wid)
+                active_now = workflows.active_workflows()
+                if active_now:
+                    return active_now[-1]
+                if require_all:
+                    items = workflows.list_workflows()
+                    return items[-1] if items else None
+                return None
+
+            if action in ("start", "new", "add"):
+                goal = str(args.get("goal", "")).strip()
+                if not goal:
+                    return "Tell me what the workflow should do first."
+                try:
+                    entry = workflows.create(goal, name=args.get("name", ""), repo=args.get("repo", ""),
+                                             folder=args.get("folder", ""))
+                except ValueError as exc:
+                    return str(exc)
+                if hook_app is not None and hasattr(hook_app, "post") and hasattr(hook_app, "begin_workflow"):
+                    hook_app.post(lambda w=entry["id"]: hook_app.begin_workflow(w))
+                    return ("Started workflow %s (%s). It is active and runs in turns with other active workflows, "
+                            "round by round. Manage it on the PC Workflows tab or the phone Workflows page."
+                            % (entry["id"], entry["name"]))
+                return ("Saved workflow %s (%s). Ask Clicker to resume it to start it."
+                        % (entry["id"], entry["name"]))
+            if action in ("list", "all"):
+                return workflows.describe_workflows()
+            if action in ("status", "show"):
+                entry = workflow_entry()
+                if not entry:
+                    return workflows.describe_workflows() if not wid else "No workflow has that id."
+                return ("Workflow %s: %s\nName: %s\nStatus: %s\nRound: %d\nGoal: %s\nRepo: %s\nFolder: %s\nLast result: %s"
+                        % (entry.get("id"), entry.get("name"), entry.get("name"), entry.get("status"),
+                           int(entry.get("round", 0) or 0), entry.get("goal", ""), entry.get("repo") or "none",
+                           entry.get("folder") or "none", entry.get("last_result") or "none yet"))
+            if action in ("pause", "hold"):
+                entry = workflow_entry()
+                if not entry:
+                    return "No active workflow to pause."
+                if hook_app is not None and hasattr(hook_app, "post") and hasattr(hook_app, "pause_workflow"):
+                    hook_app.post(lambda w=entry["id"]: hook_app.pause_workflow(w))
+                else:
+                    workflows.set_status(entry["id"], "paused", "Paused by the user.")
+                return "Paused workflow %s (%s)." % (entry["id"], entry.get("name"))
+            if action in ("resume", "continue", "run"):
+                entry = workflow_entry(require_all=True)
+                if not entry:
+                    return "No workflow to resume. Start one with workflow action start and a goal."
+                workflows.update(entry["id"], status="active", errors=0)
+                if hook_app is not None and hasattr(hook_app, "post") and hasattr(hook_app, "begin_workflow"):
+                    hook_app.post(lambda w=entry["id"]: hook_app.begin_workflow(w))
+                return "Workflow %s (%s) is active. It runs in turns with other active workflows." % (
+                    entry["id"], entry.get("name"))
+            if action in ("stop", "cancel"):
+                entry = workflow_entry()
+                if not entry:
+                    return "No active workflow to stop."
+                if hook_app is not None and hasattr(hook_app, "post") and hasattr(hook_app, "stop_workflow"):
+                    hook_app.post(lambda w=entry["id"]: hook_app.stop_workflow(w))
+                else:
+                    workflows.set_status(entry["id"], "stopped", "Stopped by the user.")
+                return "Stopped workflow %s (%s)." % (entry["id"], entry.get("name"))
+            if action in ("delete", "remove"):
+                if not wid:
+                    return "Give the workflow id from workflow list to delete it."
+                entry = workflows.get(wid)
+                if not entry:
+                    return "No workflow has that id."
+                if hook_app is not None and hasattr(hook_app, "post") and hasattr(hook_app, "delete_workflow"):
+                    hook_app.post(lambda w=entry["id"]: hook_app.delete_workflow(w))
+                else:
+                    workflows.delete(entry["id"])
+                return "Deleted workflow %s (%s)." % (entry["id"], entry.get("name"))
+            return ("Unknown workflow action '%s'. Use start, list, status, pause, resume, stop or delete." % action)
         if name == "mission":
             from . import autonomy
             action = str(args.get("action", "list")).strip().lower()

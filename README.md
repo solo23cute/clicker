@@ -61,6 +61,18 @@ Google Gemini key for vision and voice input. Web search, weather, images,
   after Clicker restarts. Ask Clicker to list, pause, resume or stop missions.
   Missions still follow Clicker's safety checks, hard limits and your AI
   provider's limits.
+- **Multiple workflows with status dots.** Keep several workflows going at once,
+  each with its own goal, GitHub repo and project folder. Start them from the
+  PC **Workflows** tab or the phone page **Workflows** button. Each workflow has
+  a colored dot: cyan for active, yellow for paused, green for done, red for
+  needs you, and gray for stopped. Active workflows take turns, one round each,
+  because Clicker has one worker; they do not run at the exact same instant.
+  Use buttons on the PC or phone to run or resume, pause, stop, delete or read
+  the last result. You can also say "Start a workflow to fix owner/my-game" or
+  "Show my workflows". Each workflow uses GitHub tools for its own repo and does
+  not undo other projects' work. Workflows are saved across restarts and still
+  follow Clicker's safety checks, confirmations, hard limits and provider
+  limits.
 - **Takes over the PC.** Say what you need and Clicker opens and runs any program
   on your computer, clicks, types, presses keys, reads the screen, checks its
   work and keeps going step by step. It can watch the screen and work in the

@@ -41,6 +41,7 @@ def main():
         "--hidden-import", "clicker.phoneinstall",
         "--hidden-import", "clicker.bt_audio",
         "--hidden-import", "clicker.github_tools",
+        "--hidden-import", "clicker.workflows",
         "--collect-all", "sounddevice",
         "--collect-all", "edge_tts",
         "--distpath", os.path.join(BASE, "dist"),
