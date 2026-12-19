@@ -815,7 +815,7 @@ class PhoneLinkWindow:
         self.win.title("Clicker on your phone")
         self.win.configure(bg=BG)
         self.win.attributes("-topmost", True)
-        self.win.geometry("1040x480")
+        self.win.geometry("1040x600")
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.status_var = tk.StringVar(value="")
         tk.Label(self.win, text="Use Clicker on your phone", bg=BG, fg=TEXT,
@@ -825,6 +825,7 @@ class PhoneLinkWindow:
                      bg=BG, fg=ERROR, font=("Segoe UI", -11), wraplength=620, justify="left").pack(anchor="w", padx=18, pady=8)
         else:
             tk.Label(self.win, text="Open this link on your phone on the same Wi-Fi. The code is already inside the link. "
+                                    "For mobile data anywhere, tap Start anywhere link below and open that link on your phone. "
                                     "If Chrome warns about the certificate, tap Advanced, then Continue. "
                                     "On iPhone or iPad, scan the phone QR code with the camera, open the link in Safari, "
                                     "then tap Share > Add to Home Screen. On Android, scan the Android app QR code to "
@@ -836,6 +837,23 @@ class PhoneLinkWindow:
             tk.Button(self.win, text="Copy link", command=self.copy_link, bg=ACCENT_DARK, fg="#ffffff",
                       activebackground=ACCENT, activeforeground=BG, relief="flat", padx=12, pady=4,
                       font=("Segoe UI", -10, "bold"), cursor="hand2").pack(anchor="w", padx=18)
+            self.anywhere_var = tk.StringVar(value="")
+            self.anywhere_status = tk.StringVar(value="")
+            aw = tk.Frame(self.win, bg=BG)
+            aw.pack(anchor="w", fill="x", padx=18, pady=(10, 0))
+            tk.Label(aw, text="Anywhere link (works on mobile data, not only Wi-Fi)", bg=BG, fg=TEXT,
+                     font=("Segoe UI", -10, "bold")).pack(anchor="w")
+            tk.Label(aw, textvariable=self.anywhere_var, bg=PANEL, fg=TEXT, font=("Consolas", -9),
+                     wraplength=620, justify="left", anchor="w", padx=6, pady=4).pack(anchor="w", fill="x", pady=(2, 4))
+            aw_btns = tk.Frame(aw, bg=BG)
+            aw_btns.pack(anchor="w")
+            for text, command in (("Start anywhere link", self.start_anywhere), ("Copy anywhere link", self.copy_anywhere),
+                                  ("Stop anywhere link", self.stop_anywhere)):
+                tk.Button(aw_btns, text=text, command=command, bg=PANEL, fg=TEXT, activebackground=ACCENT_DARK,
+                          activeforeground="#ffffff", relief="flat", padx=8, pady=3,
+                          font=("Segoe UI", -9, "bold"), cursor="hand2").pack(side="left", padx=(0, 6))
+            tk.Label(aw, textvariable=self.anywhere_status, bg=BG, fg=GOLD, font=("Segoe UI", -9),
+                     wraplength=620, justify="left").pack(anchor="w", pady=(3, 0))
             tk.Label(self.win, text="Code", bg=BG, fg=TEXT, font=("Segoe UI", -10, "bold")).pack(anchor="w", padx=18, pady=(12, 0))
             tk.Label(self.win, text=self.info["code"] or "(none)", bg=BG, fg=ACCENT,
                      font=("Consolas", -28, "bold")).pack(anchor="w", padx=18)
@@ -876,8 +894,70 @@ class PhoneLinkWindow:
                      font=("Segoe UI", -10)).pack(anchor="w", padx=18, pady=(10, 0))
             tk.Label(self.win, text="You can open this window again any time from the Clicker tray icon: Show phone link and code.",
                      bg=BG, fg=MUTED, font=("Segoe UI", -9), wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(10, 0))
+        if self.info["on"]:
+            self.refresh_anywhere()
+            try:
+                from . import anywhere as anywhere_mod
+                if anywhere_mod.get_status().get("status") == "starting":
+                    self.win.after(1000, self._poll_anywhere)
+            except Exception:
+                pass
         if copy and self.info["on"]:
             self.copy_all()
+
+    def refresh_anywhere(self):
+        """Show the current anywhere link in the phone window."""
+        try:
+            from . import anywhere as anywhere_mod
+            st = anywhere_mod.get_status()
+            url = anywhere_mod.public_url(self.info.get("code", ""))
+            self.anywhere_var.set(url or "")
+            if st.get("status") == "running" and url:
+                self.anywhere_status.set("Ready. Open this link on your phone from anywhere, even on mobile data. It can take a few seconds to start working.")
+            elif st.get("status") == "starting":
+                self.anywhere_status.set(st.get("detail") or "Starting the anywhere link...")
+            elif st.get("status") == "error":
+                self.anywhere_status.set("Problem: %s" % (st.get("error") or "Could not start the anywhere link."))
+            else:
+                self.anywhere_status.set("Tap Start anywhere link. First time gets a free helper (about 60 MB).")
+        except Exception as exc:
+            self.anywhere_status.set("Problem: %s" % str(exc)[:120])
+
+    def _poll_anywhere(self):
+        self.refresh_anywhere()
+        try:
+            from . import anywhere as anywhere_mod
+            if anywhere_mod.get_status().get("status") == "starting":
+                self.win.after(1000, self._poll_anywhere)
+        except Exception:
+            pass
+
+    def start_anywhere(self):
+        phone = getattr(self.app, "phone", None)
+        port = getattr(phone, "port", 0) if phone is not None else 0
+        try:
+            from . import anywhere as anywhere_mod
+            anywhere_mod.start_tunnel(port)
+            self.anywhere_status.set("Starting the anywhere link... First time gets a free helper (about 60 MB).")
+            self.win.after(1000, self._poll_anywhere)
+        except Exception as exc:
+            self.anywhere_status.set("Problem: %s" % str(exc)[:120])
+
+    def copy_anywhere(self):
+        text = self.anywhere_var.get().strip()
+        if not text:
+            self.anywhere_status.set("Start the anywhere link first.")
+            return
+        self._copy(text)
+        self.anywhere_status.set("Anywhere link copied. Open it on your phone from anywhere.")
+
+    def stop_anywhere(self):
+        try:
+            from . import anywhere as anywhere_mod
+            anywhere_mod.stop_tunnel()
+        except Exception:
+            pass
+        self.refresh_anywhere()
 
     def _copy(self, text):
         try:
@@ -1123,6 +1203,13 @@ class ClickerApp:
                 phone_https = 8766
             self.phone = PhoneServer(self, port=phone_port, code=code, https_port=phone_https)
             self.phone.start()
+            if self.cfg.get("anywhere", True):
+                try:
+                    from . import anywhere as anywhere_mod
+                    if anywhere_mod.find_cloudflared():
+                        anywhere_mod.start_tunnel(self.phone.port)
+                except Exception:
+                    pass
         self.tray_icon = start_tray(self)
         self.root.after(1000, self.scheduler_tick)
         self._phone_intro_pending = not bool(self.cfg.get("phone_link_shown"))

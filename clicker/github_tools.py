@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -492,7 +493,166 @@ def github_update(folder, repo="", message="", confirm=None):
             "Open the repo on GitHub to check." % (owner, name, branch, (local[:8] or "none"), (remote[:8] or "none")))
 
 
-def github_tool(action="status", folder="", repo="", visibility="private", message="", description="", branch="main", confirm=None):
+def _published_file():
+    from . import config as config_mod
+    folder = os.path.dirname(os.path.abspath(config_mod.config_path()))
+    return os.path.join(folder, "published.json")
+
+
+def list_published():
+    """Projects published to GitHub Pages from Clicker, newest first."""
+    try:
+        with open(_published_file(), encoding="utf-8") as f:
+            items = json.load(f)
+        return [x for x in items if isinstance(x, dict)][:30] if isinstance(items, list) else []
+    except Exception:
+        return []
+
+
+def remember_published(entry):
+    """Save one published project link for the phone page."""
+    items = list_published()
+    key = (str(entry.get("repo") or "").lower(), str(entry.get("folder") or "").lower())
+    items = [x for x in items if (str(x.get("repo") or "").lower(), str(x.get("folder") or "").lower()) != key]
+    items.insert(0, dict(entry))
+    try:
+        path = _published_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(items[:30], f, indent=2)
+    except OSError:
+        pass
+    return items[:30]
+
+
+def publish_phone_project(folder, repo="", title="", message="", confirm=None):
+    """Publish a web project to GitHub with GitHub Pages so it can be installed on a phone from anywhere.
+
+    Returns a dict with ok, url, repo, title and message. Raises GitHubProblem for setup problems.
+    """
+    from .phoneinstall import prepare_phone_install
+    if not _git_available():
+        raise GitHubProblem("Git is not installed on this PC. Install Git from https://git-scm.com/download/win first.")
+    path = str(_precheck_folder(folder))
+    try:
+        install = prepare_phone_install(path, title)
+    except ValueError as exc:
+        raise GitHubProblem(str(exc))
+    auth = check_login()
+    if not auth["ok"]:
+        return {"ok": False, "message": "I cannot publish yet. %s" % auth["error"]}
+    login, token = auth["login"], auth["token"]
+    is_repo = _is_repo(path)
+    origin = _origin_url(path) if is_repo else ""
+    if repo:
+        owner, name = parse_repo_ref(repo, login)
+    elif origin:
+        owner, name = parse_repo_ref(origin)
+    else:
+        owner = login
+        owner, name = parse_repo_ref(os.path.basename(path.rstrip("\\/")), login)
+    if not owner:
+        owner = login
+    if not name:
+        return {"ok": False, "message": "Give a repo name, like my-game or yourname/my-game."}
+    if not re.match(r"^[A-Za-z0-9._-]+$", name):
+        return {"ok": False, "message": "That repo name is not allowed. Use letters, numbers, dots, dashes or underscores."}
+    if is_repo and origin:
+        old_owner, old_name = parse_repo_ref(origin)
+        if repo and (old_owner.lower(), old_name.lower()) != (owner.lower(), name.lower()):
+            return {"ok": False, "message": "This folder already pushes to %s, not %s/%s. Change its origin remote first." % (origin, owner, name)}
+    code, repobody = api_request("GET", "/repos/%s/%s" % (owner, name), token)
+    if code not in (200, 404):
+        return {"ok": False, "message": "I cannot check %s/%s. %s" % (owner, name, _api_error_text(code, repobody, "checking the repo"))}
+    exists = code == 200
+    if exists and repobody.get("private"):
+        return {"ok": False, "message": "%s/%s is private. GitHub Pages on a free account needs a public repo. Make it public on GitHub, or publish to a new public repo name." % (owner, name)}
+    branch = (_current_branch(path) if is_repo else "") or "main"
+    commit_message = str(message or "").strip() or ("Publish %s from Clicker" % install["title"])
+    summary = (
+        "Publish this project to GitHub Pages so you can install it on your phone from anywhere?\n\n"
+        "Project: %s\nFolder: %s\nRepo: %s/%s (%s)\nAccount: %s\nBranch: %s\n"
+        "Clicker adds phone install files (manifest, service worker, icons, Install button) when missing, "
+        "commits and pushes the folder, and turns on GitHub Pages. It will not force push.\n"
+        "Phone link after GitHub finishes (about a minute): https://%s.github.io/%s/"
+        % (install["title"], path, owner, name, "existing public repo" if exists else "new public repo",
+           login, branch, owner.lower(), name.lower())
+    )
+    if confirm is None or not confirm(summary):
+        return {"ok": False, "message": "The user did not confirm publishing the project, so nothing was changed."}
+    if not exists:
+        payload = {"name": name, "private": False, "description": ("%s - made with Clicker" % install["title"])[:300]}
+        apath = "/user/repos" if owner.lower() == login.lower() else "/orgs/%s/repos" % urllib.parse.quote(owner)
+        code, body = api_request("POST", apath, token, payload)
+        if code not in (200, 201):
+            return {"ok": False, "message": "Could not create the public repo %s/%s. %s" % (owner, name, _api_error_text(code, body, "creating the repo"))}
+    if not is_repo:
+        init = _git(["init", "-b", branch], path)
+        if init.returncode != 0:
+            init = _git(["init"], path)
+            if init.returncode == 0:
+                _git(["checkout", "-b", branch], path)
+        if init.returncode != 0:
+            return {"ok": False, "message": "Could not set up git in that folder: %s" % _git_error(init, "init")}
+    elif not branch:
+        branch = "main"
+    if not _origin_url(path):
+        add = _git(["remote", "add", "origin", "https://github.com/%s/%s.git" % (owner, name)], path)
+        if add.returncode != 0:
+            return {"ok": False, "message": "Could not add the GitHub remote: %s" % _git_error(add, "remote")}
+    try:
+        changed, note = _commit_changes(path, commit_message, login)
+    except GitHubProblem as exc:
+        return {"ok": False, "message": str(exc)}
+    push = _git(["push", "-u", "origin", branch], path, timeout=240)
+    if push.returncode != 0:
+        return {"ok": False, "message": _git_error(push, "push")}
+    local = _local_head(path)
+    try:
+        remote = _remote_sha(path, branch)
+    except GitHubProblem as exc:
+        return {"ok": False, "message": "Pushed the project, but could not check GitHub: %s" % exc}
+    if not (local and remote and local.lower() == remote.lower()):
+        return {"ok": False, "message": "Push finished, but the check did not match (local %s, GitHub %s). Open the repo to check." % (local[:8] or "none", remote[:8] or "none")}
+    code, pbody = api_request("POST", "/repos/%s/%s/pages" % (owner, name), token,
+                             {"source": {"branch": branch, "path": "/"}})
+    if code == 409:
+        code, pbody = api_request("GET", "/repos/%s/%s/pages" % (owner, name), token)
+    pages_url = str((pbody or {}).get("html_url") or "").strip() if isinstance(pbody, dict) else ""
+    if not pages_url:
+        special = name.lower() == (owner.lower() + ".github.io")
+        pages_url = "https://%s.github.io/" % owner.lower() if special else "https://%s.github.io/%s/" % (owner.lower(), name.lower())
+    repo_url = "https://github.com/%s/%s" % (owner, name)
+    if code not in (200, 201, 204):
+        msg = _api_error_text(code, pbody, "turning on GitHub Pages")
+        return {"ok": False, "url": pages_url, "repo": "%s/%s" % (owner, name),
+                "message": "Pushed the project to %s, but GitHub Pages did not turn on yet: %s Open the repo on GitHub, then Settings > Pages, pick branch %s and folder /root." % (repo_url, msg, branch)}
+    entry = {"title": install["title"], "folder": path, "repo": "%s/%s" % (owner, name),
+             "url": pages_url, "updated": time.strftime("%Y-%m-%d %H:%M")}
+    remember_published(entry)
+    message = (
+        "Published %s to %s with GitHub Pages. Phone install link: %s\n"
+        "GitHub takes about a minute to put it online the first time. "
+        "On Android Chrome tap Install app or Add to Home screen; on iPhone Safari tap Share > Add to Home screen. "
+        "The link works from anywhere, even on mobile data. %s"
+        % (install["title"], repo_url, pages_url, note)
+    )
+    return {"ok": True, "url": pages_url, "repo": "%s/%s" % (owner, name), "title": install["title"],
+            "changed": changed, "message": message}
+
+
+def github_publish_phone(folder, repo="", title="", message="", confirm=None):
+    """Tool helper: publish a web project to GitHub Pages and return a clear message."""
+    try:
+        result = publish_phone_project(folder, repo=repo, title=title, message=message, confirm=confirm)
+        return result.get("message") or str(result)
+    except GitHubProblem as exc:
+        return str(exc)
+    except Exception as exc:
+        return "Publish problem: %s" % str(exc)[:200]
+
+
+def github_tool(action="status", folder="", repo="", visibility="private", message="", description="", branch="main", confirm=None, title=""):
     """Tool entry point used by Clicker."""
     action = str(action or "status").strip().lower()
     try:
@@ -503,7 +663,9 @@ def github_tool(action="status", folder="", repo="", visibility="private", messa
                                  branch=branch, confirm=confirm)
         if action in ("update", "push"):
             return github_update(folder, repo=repo, message=message, confirm=confirm)
-        return "Unknown GitHub action '%s'. Use status, create or update." % action
+        if action in ("publish", "phone", "pages", "publish_phone"):
+            return github_publish_phone(folder, repo=repo, title=title, message=message, confirm=confirm)
+        return "Unknown GitHub action '%s'. Use status, create, update or publish." % action
     except GitHubProblem as exc:
         return str(exc)
     except Exception as exc:

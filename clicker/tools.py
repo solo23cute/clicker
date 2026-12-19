@@ -243,8 +243,8 @@ def tool_schemas():
          _obj({}, [])),
         ("click_number", "Click the control with a number from the last show_numbers list.",
          _obj({"number": _INT}, ["number"])),
-        ("github_repo", "Work with GitHub directly using git on this PC. action 'status' shows the GitHub login, git name, and a folder's branch, remote and changed files (no changes). action 'create' creates a new GitHub repo (repo is a name like my-game or owner/my-game; visibility private or public, default private) and pushes the folder. action 'update' commits local changes and pushes the current branch to an existing repo (repo link, owner/name, or leave empty to use origin). It asks the user to confirm first, blocks private files like .env, never force pushes, checks the pushed commit, and says plainly when login or permission is needed.",
-         _obj({"action": {"type": "string", "enum": ["status", "create", "update"]}, "folder": _STR, "repo": _STR, "visibility": {"type": "string", "enum": ["private", "public"]}, "message": _STR, "description": _STR, "branch": _STR}, ["action"])),
+        ("github_repo", "Work with GitHub directly using git on this PC. action 'status' shows the GitHub login, git name, and a folder's branch, remote and changed files (no changes). action 'create' creates a new GitHub repo (repo is a name like my-game or owner/my-game; visibility private or public, default private) and pushes the folder. action 'update' commits local changes and pushes the current branch to an existing repo (repo link, owner/name, or leave empty to use origin). action 'publish' publishes a web project folder to a public GitHub repo with GitHub Pages, adds phone install files (manifest, service worker, icons, Install button) when missing, and gives a link to install the project on a phone from anywhere. It asks the user to confirm first, blocks private files like .env, never force pushes, checks the pushed commit, and says plainly when login or permission is needed.",
+         _obj({"action": {"type": "string", "enum": ["status", "create", "update", "publish"]}, "folder": _STR, "repo": _STR, "visibility": {"type": "string", "enum": ["private", "public"]}, "message": _STR, "description": _STR, "branch": _STR, "title": _STR}, ["action"])),
         ("get_repo", "Download a public GitHub repo by link into Documents/ClickerProjects so you can read, re-engineer and improve it. Optional folder and branch.",
          _obj({"url": _STR, "folder": _STR, "branch": _STR}, ["url"])),
         ("export_game", "Package a game folder for a target: web (zip for any browser), mobile (manifest, icon, phone readme and zip), pc (Play on PC.bat and zip) or console (PORTING_GUIDE.md with steps for consoles and retro machines).",
@@ -1275,7 +1275,7 @@ def execute_tool(name, args, cfg, hooks=None):
                 args.get("action", "status"), folder=args.get("folder", ""), repo=args.get("repo", ""),
                 visibility=args.get("visibility", "private"), message=args.get("message", ""),
                 description=args.get("description", ""), branch=args.get("branch", "main"),
-                confirm=ask_github,
+                confirm=ask_github, title=args.get("title", ""),
             )
         if name == "get_repo":
             return coding.get_repo(args.get("url", ""), args.get("folder"), args.get("branch"))

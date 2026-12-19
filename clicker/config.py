@@ -84,6 +84,7 @@ def default_config(provider="free"):
         "phone_https_port": 8766,
         "phone_code": "",
         "phone_link_shown": False,
+        "anywhere": True,
         "speak": True,
         "wake_word": False,
         "uncensored": False,

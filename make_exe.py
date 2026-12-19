@@ -37,6 +37,8 @@ def main():
         "--name", "Clicker",
         "--icon", ico,
         "--hidden-import", "pystray._win32",
+        "--hidden-import", "clicker.anywhere",
+        "--hidden-import", "clicker.phoneinstall",
         "--collect-all", "sounddevice",
         "--collect-all", "edge_tts",
         "--distpath", os.path.join(BASE, "dist"),

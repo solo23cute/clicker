@@ -1253,6 +1253,7 @@ def _run_checks():
     test_game_remake()
     test_projects_and_more()
     test_free_colors_voices()
+    test_anywhere_and_projects()
     test_downloads_and_mac()
     print("\nAll %d checks passed." % len(PASSED))
 
@@ -3226,6 +3227,204 @@ def test_free_colors_voices():
         else:
             os.environ["CLICKER_CONFIG"] = old_cfg
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_anywhere_and_projects():
+    import shutil
+    import urllib.error
+    from types import SimpleNamespace
+    from clicker import anywhere, config as config_mod, github_tools as gh, phone as phone_mod, phoneinstall, prompt, tools
+
+    check("anywhere parses the free tunnel link",
+          anywhere.parse_tunnel_url("INF |  https://quick-test.trycloudflare.com  |  ") == "https://quick-test.trycloudflare.com"
+          and anywhere.parse_tunnel_url("no link here") == ""
+          and config_mod.default_config().get("anywhere") is True)
+    anywhere._state.update({"status": "running", "url": "https://quick-test.trycloudflare.com", "port": 8765})
+    check("anywhere public link includes the phone code",
+          anywhere.public_url("ab12") == "https://quick-test.trycloudflare.com/?code=AB12")
+    anywhere.stop_tunnel()
+
+    folder = tempfile.mkdtemp(prefix="clicker_pub_")
+    old_cfg = os.environ.get("CLICKER_CONFIG")
+    os.environ["CLICKER_CONFIG"] = os.path.join(folder, "config.json")
+    project = os.path.join(folder, "star-quest")
+    os.makedirs(project)
+    with open(os.path.join(project, "index.html"), "w", encoding="utf-8") as f:
+        f.write("<html><head><title>Star Quest</title></head><body><h1>Play</h1></body></html>")
+    try:
+        made = phoneinstall.prepare_phone_install(project)
+        index_text = open(os.path.join(project, "index.html"), encoding="utf-8").read()
+        manifest_doc = json.load(open(os.path.join(project, "manifest.webmanifest"), encoding="utf-8"))
+        again = phoneinstall.prepare_phone_install(project)
+        check("phone install files are added to a web project",
+              made["changed"] and not again["changed"] and manifest_doc.get("name") == "Star Quest"
+              and manifest_doc.get("display") == "standalone" and os.path.isfile(os.path.join(project, "sw.js"))
+              and os.path.isfile(os.path.join(project, "icon-192.png")) and os.path.isfile(os.path.join(project, "icon-512.png"))
+              and "manifest.webmanifest" in index_text and "sw.js" in index_text
+              and "clicker-install" in index_text and index_text.count('rel="manifest"') == 1, index_text[:120])
+
+        calls = []
+        def fake_api(method, path, token, payload=None, timeout=30):
+            calls.append((method, path, payload))
+            if method == "GET" and path == "/repos/testuser/star-quest":
+                return 404, {"message": "Not Found"}
+            if method == "POST" and path == "/user/repos":
+                return 201, {"html_url": "https://github.com/testuser/star-quest"}
+            if method == "POST" and path == "/repos/testuser/star-quest/pages":
+                return 201, {"html_url": "https://testuser.github.io/star-quest/"}
+            return 404, {"message": "Not Found"}
+        git_calls = []
+        def fake_git(args, cwd=None, timeout=90, input_text=None):
+            git_calls.append(list(args))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        saved = (gh._git_available, gh.check_login, gh._is_repo, gh._origin_url, gh._current_branch, gh._git,
+                 gh._commit_changes, gh._local_head, gh._remote_sha, gh.api_request)
+        gh._git_available = lambda: True
+        gh.check_login = lambda: {"ok": True, "login": "testuser", "token": "test-token", "error": ""}
+        gh._is_repo = lambda path: False
+        gh._origin_url = lambda path: ""
+        gh._current_branch = lambda path: ""
+        gh._git = fake_git
+        gh._commit_changes = lambda path, msg, login: (["index.html"], "Committed 1 changed file(s).")
+        gh._local_head = lambda path: "abc123456789"
+        gh._remote_sha = lambda path, branch: "abc123456789"
+        gh.api_request = fake_api
+        try:
+            confirmed = []
+            res = gh.publish_phone_project(project, confirm=lambda m: confirmed.append(m) or True)
+            check("publish creates a public repo, pushes, turns on Pages and returns an install link",
+                  res.get("ok") is True and res.get("url") == "https://testuser.github.io/star-quest/"
+                  and res.get("repo") == "testuser/star-quest" and "Install" in res.get("message", "")
+                  and "public repo" in confirmed[0] and "GitHub Pages" in confirmed[0]
+                  and any(c[0] == "POST" and c[1] == "/user/repos" and c[2].get("private") is False for c in calls)
+                  and any(c[0] == "POST" and c[1] == "/repos/testuser/star-quest/pages"
+                          and c[2] == {"source": {"branch": "main", "path": "/"}} for c in calls)
+                  and any(c[:2] == ["remote", "add"] for c in git_calls)
+                  and any(c[:2] == ["push", "-u"] for c in git_calls), str((res, calls, git_calls))[:400])
+            check("published link is saved for the phone page",
+                  any(x.get("url") == "https://testuser.github.io/star-quest/" for x in gh.list_published()))
+            refused = gh.publish_phone_project(project, confirm=lambda m: False)
+            check("publish asks before changing GitHub", refused.get("ok") is False and "did not confirm" in refused.get("message", ""))
+        finally:
+            (gh._git_available, gh.check_login, gh._is_repo, gh._origin_url, gh._current_branch, gh._git,
+             gh._commit_changes, gh._local_head, gh._remote_sha, gh.api_request) = saved
+
+        games_dir = os.path.join(folder, "games")
+        projects_dir = os.path.join(folder, "projects")
+        os.makedirs(os.path.join(games_dir, "star-quest"))
+        os.makedirs(os.path.join(projects_dir, "notes-app"))
+        with open(os.path.join(games_dir, "star-quest", "index.html"), "w", encoding="utf-8") as f:
+            f.write("<title>Star Quest</title><body>game</body>")
+        with open(os.path.join(projects_dir, "notes-app", "index.html"), "w", encoding="utf-8") as f:
+            f.write("<title>Notes App</title><body>notes</body>")
+        env_old = {k: os.environ.get(k) for k in ("CLICKER_GAMES_DIR", "CLICKER_PROJECTS_DIR")}
+        os.environ["CLICKER_GAMES_DIR"] = games_dir
+        os.environ["CLICKER_PROJECTS_DIR"] = projects_dir
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        pport = sock.getsockname()[1]
+        sock.close()
+
+        class AnywhereStub:
+            def __init__(self):
+                self.cfg = {"persona": "jarvis", "voice": "auto", "accent": "clicker", "allow_commands": True}
+                self.busy = False
+
+            def remote_ask(self, text, speaker=None):
+                return "Reply: " + text
+
+        tunnel_state = {"status": "stopped", "url": "", "error": "", "port": 0, "detail": ""}
+        saved_moves = (anywhere.get_status, anywhere.public_url, anywhere.start_tunnel, anywhere.stop_tunnel,
+                       anywhere.find_cloudflared, gh.publish_phone_project)
+        anywhere.get_status = lambda: dict(tunnel_state)
+        anywhere.public_url = lambda c="": ((tunnel_state["url"].rstrip("/") + "/?code=" + str(c).upper()) if tunnel_state.get("url") else "")
+
+        def fake_start(port, allow_download=True):
+            tunnel_state.update({"status": "running", "url": "https://quick-test.trycloudflare.com", "port": port})
+            return dict(tunnel_state)
+        anywhere.start_tunnel = fake_start
+        anywhere.stop_tunnel = lambda: (tunnel_state.update({"status": "stopped", "url": ""}) or dict(tunnel_state))
+        anywhere.find_cloudflared = lambda: "/tmp/cloudflared"
+
+        def fake_publish(path, repo="", title="", message="", confirm=None):
+            url = "https://testuser.github.io/notes-app/"
+            out = {"ok": True, "url": url, "repo": "testuser/notes-app", "title": title or "Notes App",
+                   "message": "Published Notes App. Phone install link: " + url}
+            gh.remember_published({"title": title or "Notes App", "folder": path, "repo": "testuser/notes-app",
+                                   "url": url, "updated": "2026-12-19 12:00"})
+            return out
+        gh.publish_phone_project = fake_publish
+        robin = AnywhereStub()
+        ph = phone_mod.PhoneServer(robin, port=pport, code="GO1", bind="127.0.0.1", https_port=0)
+
+        def post_json(path, payload):
+            data = dict(payload)
+            data["code"] = "GO1"
+            req = urllib.request.Request("http://127.0.0.1:%d%s" % (pport, path), data=json.dumps(data).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            return urllib.request.urlopen(req, timeout=8)
+
+        ph.start()
+        try:
+            base = "http://127.0.0.1:%d" % pport
+            page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+            check("phone page has Anywhere and My projects panels",
+                  'id="anywhereBtn"' in page and 'id="anywherePanel"' in page and 'id="anywhereStart"' in page
+                  and 'id="projectsBtn"' in page and 'id="projectsPanel"' in page
+                  and "Publish to GitHub and install" in page and "Open a finished GitHub Pages link" in page, page[:80])
+            st = json.loads(urllib.request.urlopen(base + "/api/anywhere?code=GO1", timeout=5).read().decode())
+            check("anywhere status starts stopped", st.get("ok") is True and st.get("status") == "stopped" and st.get("url") == "", str(st))
+            started = json.loads(post_json("/api/anywhere/start", {}).read().decode())
+            st2 = json.loads(urllib.request.urlopen(base + "/api/anywhere?code=GO1", timeout=5).read().decode())
+            check("phone starts the anywhere link and gets an HTTPS url with code",
+                  started.get("ok") and started.get("status") == "running"
+                  and st2.get("url") == "https://quick-test.trycloudflare.com/?code=GO1", str((started, st2)))
+            post_json("/api/anywhere/stop", {}).read()
+            st3 = json.loads(urllib.request.urlopen(base + "/api/anywhere?code=GO1", timeout=5).read().decode())
+            check("phone stops the anywhere link", st3.get("status") == "stopped" and st3.get("url") == "")
+            proj = json.loads(urllib.request.urlopen(base + "/api/projects?code=GO1", timeout=5).read().decode())
+            local_kinds = {p.get("title"): p.get("kind") for p in proj.get("local", [])}
+            check("phone lists web games and projects", proj.get("ok") and local_kinds.get("Star Quest") == "game"
+                  and local_kinds.get("Notes App") == "project", str(proj)[:200])
+            pub = json.loads(post_json("/api/projects/publish", {"folder": os.path.join(projects_dir, "notes-app"),
+                                                                "title": "Notes App"}).read().decode())
+            proj2 = json.loads(urllib.request.urlopen(base + "/api/projects?code=GO1", timeout=5).read().decode())
+            check("phone publishes a project and shows the phone install link",
+                  pub.get("ok") and pub.get("url") == "https://testuser.github.io/notes-app/"
+                  and any(x.get("url") == pub.get("url") for x in proj2.get("published", [])), str((pub, proj2))[:240])
+            outside = False
+            try:
+                post_json("/api/projects/publish", {"folder": folder})
+            except urllib.error.HTTPError as exc:
+                outside = exc.code == 400
+            check("phone refuses to publish folders outside Clicker", outside)
+        finally:
+            ph.stop()
+            (anywhere.get_status, anywhere.public_url, anywhere.start_tunnel, anywhere.stop_tunnel,
+             anywhere.find_cloudflared, gh.publish_phone_project) = saved_moves
+            for k, v in env_old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    finally:
+        if old_cfg is None:
+            os.environ.pop("CLICKER_CONFIG", None)
+        else:
+            os.environ["CLICKER_CONFIG"] = old_cfg
+        shutil.rmtree(folder, ignore_errors=True)
+
+    readme = open("README.md", encoding="utf-8").read()
+    names = [t["function"]["name"] for t in tools.tool_schemas()]
+    schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "github_repo"), {})
+    actions = schema.get("function", {}).get("parameters", {}).get("properties", {}).get("action", {}).get("enum", [])
+    check("anywhere and publish are explained to the AI and in README",
+          "40. Anywhere link and installing projects from GitHub" in prompt.SYSTEM_PROMPT
+          and "action publish" in prompt.SYSTEM_PROMPT and "publish" in actions
+          and "Anywhere link" in readme and "Publish to GitHub and install" in readme
+          and "Start anywhere link" in open("clicker/app.py", encoding="utf-8").read()
+          and "https://github.com/cloudflare/cloudflared" in open("clicker/anywhere.py", encoding="utf-8").read())
 
 
 def test_downloads_and_mac():

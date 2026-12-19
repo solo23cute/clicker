@@ -214,10 +214,36 @@ Google Gemini key for vision and voice input. Web search, weather, images,
   progress bar, answer cards, ask bar, panel and phone page all use it.
 - **Jarvis on your phone: press and talk.** On the phone page tap the big
   **Jarvis — tap and talk** button (or **Call Jarvis**). It opens a voice call
-  with Jarvis: Jarvis greets you, listens to what you say, answers out loud
-  with the chosen voice, and keeps listening until you hang up. It works over
-  your Wi-Fi from your PC while Clicker is running. On Android or iPhone web
-  speech is used for listening and the server voice is used for speaking.
+     with Jarvis: Jarvis greets you, listens to what you say, answers out loud
+   with the chosen voice, and keeps listening until you hang up. It works over
+   your Wi-Fi from your PC while Clicker is running. For mobile data anywhere,
+   use the **Anywhere** link below. On Android or iPhone web speech is used for
+   listening and the server voice is used for speaking.
+- **Call and work from anywhere (Anywhere link).** On the PC open tray > **Show
+  phone link and code** and tap **Start anywhere link** (or on the phone page tap
+  **Anywhere** > **Start anywhere link**). Clicker opens a free HTTPS link with
+  Cloudflare's quick tunnel, so the phone page, Jarvis calls, chat and project
+  work also work on mobile data away from home. It needs internet and the PC on
+  with Clicker open. The first time it downloads a free Cloudflare helper (about
+  60 MB, one time, saved in `%APPDATA%\Clicker\cloudflared.exe`). The link can
+  take a few seconds to start working. It is random, changes each time it
+  starts, and is not a permanent web host. Your phone code still protects it. Tap **Stop anywhere
+  link** when done. After the helper is installed, Clicker starts the tunnel at
+  launch when `anywhere` is true (the default). Set `anywhere` to `false` in
+  `config.json` to turn automatic start off.
+- **Work on projects and install them on your phone from GitHub.** Ask Jarvis
+  on the phone to work on your project, or open **My projects** on the phone
+  page. Pick a game or web project and tap **Publish to GitHub and install**.
+  Clicker adds phone install files (manifest, service worker, icons and an
+  **Install app** button) when missing, pushes the folder to your public GitHub
+  repo, turns on GitHub Pages and gives you a link like
+  `https://yourname.github.io/your-project/`. Open that link on any phone and
+  install it from anywhere. On the PC say "publish my game to GitHub and give
+  me an install link" or use `github_repo` with action `publish`. It needs git
+  and a signed-in GitHub account on the PC, and a public repo (Clicker will not
+  make a private repo public without your OK). GitHub Pages can take about a
+  minute the first time. On Android Chrome tap **Install app** or **Add to Home
+  screen**; on iPhone Safari tap **Share** > **Add to Home screen**.
 - **Say it as you dream it.** Describe any game, art or design in your own
   words, like "a game about a cat astronaut who collects stars on the moon".
   Clicker picks the best kind or builds a custom one, picks the title, colors,
@@ -468,6 +494,11 @@ has phone control; Chrome on the phone does not.
    The `press_key` tool can hold a key down for up to 5 seconds for movement,
    and Clicker looks at screenshots while it plays. Fast action games still
    need the user to play when timing is tight.
+9. My projects: tap **My projects** on the phone page to see your web games
+   and projects on the PC. Tap **Publish to GitHub and install** to put one on
+   your own GitHub with GitHub Pages, then open the HTTPS link on any phone and
+   install it. Paste a finished `owner/repo` in **Open a finished GitHub Pages
+   link** to open its install page.
 
 **Waking your PC from your phone**: Clicker must be running to answer, and a
 fully shut-down PC cannot run it. To wake a sleeping PC:
@@ -480,11 +511,13 @@ fully shut-down PC cannot run it. To wake a sleeping PC:
 - Add Clicker to Windows Startup: press `Win+R`, type `shell:startup`, and put a
   shortcut to `run.bat` in that folder. Clicker starts again when the PC wakes.
 
-**Outside your home**: the phone page works on the same Wi-Fi only. To reach it
-from anywhere, install a free tunnel tool such as Cloudflare Tunnel
-(`cloudflared tunnel --url http://10.0.0.243:8765`) or ngrok on the PC and open
-the public link on your phone. Anyone with the link could reach the page, so
-keep the code private and stop the tunnel when you are done.
+**Outside your home (from anywhere)**: tap **Start anywhere link** in the
+phone window on the PC, or **Anywhere** on the phone page. Clicker uses
+Cloudflare's free quick tunnel and gives you an HTTPS link that works on mobile
+data. The code is already inside the link. Clicker needs the PC on with internet,
+and the link changes each time it starts. Anyone with the link and code could
+reach the page, so keep the code private and tap **Stop anywhere link** when you
+are done. Cloudflare's free quick tunnel is not a guaranteed or permanent host.
 
 Set `phone_port` to `0` in the settings file to turn the phone page off. Change
 `phone_code` to pick your own code.
@@ -539,11 +572,14 @@ real windows.
 - Storing website passwords or logging in for you. Clicker can drive your
   browser where you are already signed in, and type what you tell it, but it
   never keeps your passwords.
-- Making iPhone (IPA) apps or publishing a public website. Clicker shares the game
-  on your Wi-Fi and zips it, and the Android app installs from the QR code in the
-  Clicker window; a public host or iPhone build needs your account and tools.
-- Phone remote from outside your home without a tunnel you set up, and waking a
-  fully shut-down PC without Wake-on-LAN routing.
+- Native iPhone (IPA) apps. Clicker publishes web projects to GitHub Pages so
+  they install from Safari's Add to Home Screen; an App Store IPA still needs a
+  Mac and an Apple Developer account. The Android app installs from the QR code
+  in the Clicker window.
+- Phone remote from outside your home without internet on the PC or with the PC
+  off. The built-in anywhere link needs Clicker open, internet, and Cloudflare's
+  free quick tunnel (not guaranteed permanent hosting). Waking a fully shut-down
+  PC still needs Wake-on-LAN routing.
 - Unlimited AI use with no limits at all. Clicker has no subscription, no paid
   features and no daily cap made by the app. The AI runs on your own provider
   key, and free keys have rate limits. When a free limit is reached, wait a few

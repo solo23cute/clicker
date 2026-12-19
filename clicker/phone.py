@@ -117,6 +117,48 @@ def games_root():
     return os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Documents", "ClickerGames")
 
 
+def projects_root():
+    """Folder where Clicker keeps built projects (Documents/ClickerProjects on Windows)."""
+    override = (os.environ.get("CLICKER_PROJECTS_DIR") or "").strip()
+    if override:
+        return override
+    return os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Documents", "ClickerProjects")
+
+
+def list_web_projects():
+    """List web games and projects on the PC that can be installed on a phone."""
+    items = []
+    seen = set()
+    for game in list_games():
+        folder = os.path.join(games_root(), game["name"])
+        real = os.path.realpath(folder)
+        seen.add(real.lower())
+        items.append({"title": game["title"], "name": game["name"], "folder": folder, "kind": "game"})
+    root = projects_root()
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for name in names:
+        folder = os.path.join(root, name)
+        if not os.path.isdir(folder) or not os.path.isfile(os.path.join(folder, "index.html")):
+            continue
+        real = os.path.realpath(folder)
+        if real.lower() in seen:
+            continue
+        title = name
+        try:
+            with open(os.path.join(folder, "index.html"), encoding="utf-8", errors="replace") as f:
+                head = f.read(4000)
+            found = re.search(r"<title>(.*?)</title>", head, re.IGNORECASE | re.DOTALL)
+            if found and found.group(1).strip():
+                title = html.unescape(found.group(1).strip())[:80]
+        except OSError:
+            pass
+        items.append({"title": title, "name": name, "folder": folder, "kind": "project"})
+    return items
+
+
 def list_games(root=None):
     """List the game folders on the PC that have an index.html."""
     root = root or games_root()
@@ -798,7 +840,12 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 .panel button.alt{background:#0b1f33;color:#e6fbff;border:1px solid rgba(34,211,238,.45)}
 .swatches{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .swatch{border:1px solid #a5f3fc !important;border-radius:10px !important;padding:9px 11px !important;font-size:12px !important;font-weight:800;cursor:pointer;text-shadow:0 1px 2px rgba(0,0,0,.55)}
-#voiceMsg,#colorMsg{color:#fde68a;font-size:13px;min-height:18px;margin-top:6px}
+#voiceMsg,#colorMsg,#anywhereStatus,#projectsMsg{color:#fde68a;font-size:13px;min-height:18px;margin-top:6px}
+.pcard{background:#0b1f33;border:1px solid rgba(34,211,238,.32);border-radius:14px;padding:12px;margin:8px 0}
+.pcard b{display:block;color:#e6fbff;font-size:15px}.pcard small{display:block;color:#7dd3fc;font-size:12px;margin-top:2px;word-break:break-all}
+.prow{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.panel a.pbtn{display:inline-block;background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f;border-radius:999px;padding:9px 14px;font-size:13px;font-weight:800;text-decoration:none;margin:4px 6px 4px 0}
+#anywhereLink{word-break:break-all;background:#0b1f33;border:1px solid rgba(34,211,238,.4);border-radius:12px;padding:11px;margin:8px 0;color:#e6fbff;font-size:14px}
 </style>
 </head>
 <body>
@@ -806,7 +853,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <div class="jarvisbar"><button id="jarvisBtn" type="button"><span class="jorb"></span>Jarvis <small>tap and talk</small></button></div>
 <div id="wave" class="wave" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 <div id="log"></div>
-<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
+<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button id="callBtn" type="button">Call Jarvis</button><button id="voiceBtn" type="button" class="miniBtn">Voices</button><button id="colorBtn" type="button" class="miniBtn">Colors</button><button id="anywhereBtn" type="button" class="miniBtn">Anywhere</button><label><input type="checkbox" id="speak" checked> Speak</label></span></div>
 <div id="chips">
 <button data-say="Help me plan my day. Ask me what I need to do, then make a simple plan and set reminders for the important things.">Plan my day</button>
 <button data-say="What is on my schedule and reminders today?">My schedule</button>
@@ -820,6 +867,7 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
 <button id="wake">Wake PC help</button>
 <button id="installApp">Install Android app</button>
 <button id="gamesBtn">My games</button>
+<button id="projectsBtn">My projects</button>
 <button id="makeGameBtn">Make a game</button>
 <button id="phoneControlBtn">Phone control</button>
 <button id="scheduleBtn">Schedule tasks</button>
@@ -860,6 +908,27 @@ form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;fon
   <input id="customColor" placeholder="#ff8800" maxlength="7">
   <div><button id="applyColor" type="button">Use my color</button><button id="colorClose" type="button" class="alt">Close</button></div>
   <div id="colorMsg"></div>
+</div>
+<div id="anywherePanel" class="panel" hidden>
+  <h2>Call from anywhere</h2>
+  <p>Open a private HTTPS link to this PC so Jarvis works on mobile data, not only on your home Wi-Fi. Your PC must stay on with Clicker open and internet. The link changes each time you start it. Your code still protects it.</p>
+  <div id="anywhereStatus">Checking...</div>
+  <div id="anywhereLink"></div>
+  <div><button id="anywhereStart" type="button">Start anywhere link</button><button id="anywhereCopy" type="button" class="alt">Copy link</button><button id="anywhereStop" type="button" class="alt">Stop</button><button id="anywhereClose" type="button" class="alt">Close</button></div>
+  <p>First time: Clicker gets a free tunnel helper (about 60 MB, one time). Then open the anywhere link on your phone, even on mobile data. On iPhone use Safari Share > Add to Home Screen to install it. Tap Jarvis to call from anywhere. Tap Stop to close the public link.</p>
+</div>
+<div id="projectsPanel" class="panel" hidden>
+  <h2>My projects and GitHub install</h2>
+  <p>Ask Jarvis to work on your project from anywhere. Pick a web project or game below and publish it to your own GitHub with GitHub Pages, so you can install it on your phone from anywhere. It needs a public GitHub repo and GitHub login on the PC.</p>
+  <label>Repo name (optional, empty uses the project name)</label>
+  <input id="pubRepo" placeholder="yourname/my-game or my-game" maxlength="100">
+  <div id="projectsMsg"></div>
+  <div id="projectsList"></div>
+  <h3>Open a finished GitHub Pages link</h3>
+  <label>Repo (owner/name or GitHub link)</label>
+  <input id="repoName" placeholder="yourname/my-game" maxlength="200">
+  <div><button id="repoOpen" type="button">Open install link</button><button id="projectsClose" type="button" class="alt">Close</button></div>
+  <p>A public repo with GitHub Pages turned on opens at https://yourname.github.io/repo/ . On Android Chrome tap Install app or Add to Home screen; on iPhone Safari tap Share > Add to Home screen.</p>
 </div>
 <div id="callOverlay" hidden>
   <div id="callOrb"></div>
@@ -1208,6 +1277,116 @@ $('applyColor').addEventListener('click', function(){
   if(c && c[0] !== '#') c = '#' + c;
   applyAccent(c);
 });
+function escHtml(s){ return String(s || '').replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+let anywhereTimer = null;
+function showAnywhere(d){
+  const st = $('anywhereStatus'), link = $('anywhereLink');
+  if(d.url){ st.textContent = 'Running. Open this link on your phone from anywhere, even on mobile data. It can take a few seconds to start working.'; link.textContent = d.url; }
+  else if(d.status === 'starting'){ st.textContent = d.detail || 'Starting the anywhere link...'; link.textContent = ''; }
+  else if(d.status === 'error'){ st.textContent = 'Problem: ' + (d.error || 'Could not start the anywhere link.'); link.textContent = ''; }
+  else { st.textContent = 'Not running. Tap Start anywhere link.'; link.textContent = ''; }
+}
+async function anywhereRefresh(){
+  if(!code) return;
+  try{
+    const r = await fetch('/api/anywhere?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if(d.ok) showAnywhere(d); else $('anywhereStatus').textContent = d.error || 'Could not check the anywhere link.';
+  }catch(e){ $('anywhereStatus').textContent = 'Offline. Check your connection.'; }
+}
+$('anywhereBtn').addEventListener('click', function(){
+  $('anywherePanel').hidden = false;
+  if(!code) askCode();
+  anywhereRefresh();
+  if(anywhereTimer) clearInterval(anywhereTimer);
+  anywhereTimer = setInterval(anywhereRefresh, 3000);
+});
+$('anywhereClose').addEventListener('click', function(){
+  $('anywherePanel').hidden = true;
+  if(anywhereTimer){ clearInterval(anywhereTimer); anywhereTimer = null; }
+});
+$('anywhereStart').addEventListener('click', async function(){
+  if(!code) askCode();
+  $('anywhereStatus').textContent = 'Starting... The first time gets a free helper (about 60 MB).';
+  try{ await api('/api/anywhere/start', {}); anywhereRefresh(); }
+  catch(e){ $('anywhereStatus').textContent = 'Problem: ' + e.message; }
+});
+$('anywhereCopy').addEventListener('click', function(){
+  const text = $('anywhereLink').textContent;
+  if(!text){ $('anywhereStatus').textContent = 'Start the anywhere link first.'; return; }
+  if(navigator.clipboard){ navigator.clipboard.writeText(text).then(function(){ $('anywhereStatus').textContent = 'Link copied. Open it on your phone from anywhere.'; }, function(){ $('anywhereStatus').textContent = text; }); }
+  else { $('anywhereStatus').textContent = text; }
+});
+$('anywhereStop').addEventListener('click', async function(){
+  try{ await api('/api/anywhere/stop', {}); }catch(e){}
+  anywhereRefresh();
+});
+function projectCard(title, sub, links){ return '<div class="pcard"><b>' + escHtml(title) + '</b><small>' + escHtml(sub) + '</small><div class="prow">' + links + '</div></div>'; }
+function renderProjects(d){
+  const list = $('projectsList');
+  let out = '';
+  const pub = d.published || [];
+  if(pub.length){
+    out += '<h3>Ready on GitHub (install from anywhere)</h3>';
+    pub.forEach(function(p){
+      const url = String(p.url || '');
+      out += projectCard(p.title || p.repo, p.repo + '  ' + (p.updated || ''), '<a class="pbtn" href="' + escHtml(url) + '" target="_blank" rel="noopener">Open / Install on phone</a>');
+    });
+  }
+  out += '<h3>Your web projects and games on the PC</h3>';
+  const local = d.local || [];
+  if(!local.length){ out += '<p>No web projects or games yet. Make a game or ask Jarvis to build a project first.</p>'; }
+  local.forEach(function(p){
+    out += projectCard(p.title || p.name, (p.kind === 'game' ? 'Game - ' : 'Project - ') + p.folder, '<button type="button" data-publish="' + escHtml(p.folder) + '" data-title="' + escHtml(p.title || p.name) + '">Publish to GitHub and install</button>');
+  });
+  list.innerHTML = out;
+  list.querySelectorAll('[data-publish]').forEach(function(b){
+    b.addEventListener('click', async function(){
+      const folder = b.getAttribute('data-publish');
+      const title = b.getAttribute('data-title') || '';
+      const repoArg = $('pubRepo').value.trim();
+      b.disabled = true;
+      $('projectsMsg').textContent = 'Publishing to GitHub Pages... This can take a moment.';
+      try{
+        const res = await api('/api/projects/publish', {folder: folder, title: title, repo: repoArg});
+        if(!res.ok) throw new Error(res.message || res.error || 'Could not publish');
+        $('projectsMsg').textContent = res.message || 'Published.';
+        await loadProjects();
+      }catch(e){ $('projectsMsg').textContent = 'Problem: ' + e.message; b.disabled = false; }
+    });
+  });
+}
+async function loadProjects(){
+  if(!code){ try{ code = localStorage.getItem('clickerCode') || ''; }catch(e){} }
+  if(!code) return;
+  try{
+    const r = await fetch('/api/projects?code=' + encodeURIComponent(code));
+    const d = await r.json();
+    if(!d.ok) throw new Error(d.error || 'Could not load projects');
+    renderProjects(d);
+  }catch(e){ $('projectsMsg').textContent = 'Projects: ' + e.message; }
+}
+$('projectsBtn').addEventListener('click', function(){
+  $('projectsPanel').hidden = false;
+  $('projectsMsg').textContent = '';
+  if(!code) askCode();
+  loadProjects();
+});
+$('projectsClose').addEventListener('click', function(){ $('projectsPanel').hidden = true; });
+$('repoOpen').addEventListener('click', function(){
+  let v = $('repoName').value.trim();
+  if(!v){ $('projectsMsg').textContent = 'Type a GitHub repo first, like yourname/my-game.'; return; }
+  let url = '';
+  if(/^https:\/\//i.test(v)){
+    if(v.indexOf('github.io') >= 0){ url = v; }
+    else { const m = v.match(/github\.com\/([^\/]+)\/([^\/#?]+)/i); if(m) url = 'https://' + m[1].toLowerCase() + '.github.io/' + m[2].replace(/\.git$/i, '').toLowerCase() + '/'; }
+  } else {
+    const parts = v.replace(/\.git$/i, '').split('/').filter(Boolean);
+    if(parts.length >= 2) url = 'https://' + parts[0].toLowerCase() + '.github.io/' + parts[1].toLowerCase() + '/';
+  }
+  if(!url){ $('projectsMsg').textContent = 'Use owner/name or a GitHub link.'; return; }
+  window.open(url, '_blank', 'noopener');
+});
 if(Android){
   const b = document.createElement('button');
   b.textContent = 'Change PC';
@@ -1454,6 +1633,18 @@ class PhoneServer:
                         "custom": personas_mod.custom_voices(cfg_now),
                     })
                     return
+                if url.path == "/api/anywhere":
+                    from . import anywhere as anywhere_mod
+                    st = anywhere_mod.get_status()
+                    st.update({"ok": True, "url": anywhere_mod.public_url(self.server.clicker_code),
+                               "has_helper": bool(anywhere_mod.find_cloudflared())})
+                    self._json(200, st)
+                    return
+                if url.path == "/api/projects":
+                    from . import github_tools
+                    self._json(200, {"ok": True, "local": list_web_projects(),
+                                      "published": github_tools.list_published()})
+                    return
                 if url.path == "/api/tasks":
                     store = getattr(self.server.clicker_app, "store", None)
                     tasks = [r for r in store.list_reminders() if r.get("kind") == "routine"] if store is not None else []
@@ -1663,6 +1854,39 @@ class PhoneServer:
                     pal = theme_mod.palette(cfg_now)
                     self._json(200, {"ok": True, "accent": key, "palette": pal})
                     return
+                if url.path == "/api/anywhere/start":
+                    from . import anywhere as anywhere_mod
+                    port = getattr(self.server, "clicker_port", 0) or self.server.server_address[1]
+                    st = anywhere_mod.start_tunnel(port)
+                    st.update({"ok": True, "url": anywhere_mod.public_url(self.server.clicker_code)})
+                    self._json(200, st)
+                    return
+                if url.path == "/api/anywhere/stop":
+                    from . import anywhere as anywhere_mod
+                    anywhere_mod.stop_tunnel()
+                    self._json(200, {"ok": True, "status": "stopped", "url": ""})
+                    return
+                if url.path == "/api/projects/publish":
+                    from . import github_tools
+                    cfg_now = getattr(getattr(self.server, "clicker_app", None), "cfg", None) or {}
+                    if not cfg_now.get("allow_commands", True):
+                        self._json(403, {"ok": False, "message": "Running commands is turned off in Clicker settings. Turn it on to use GitHub."})
+                        return
+                    raw_folder = str(body.get("folder") or "").strip()
+                    real = os.path.realpath(raw_folder) if raw_folder else ""
+                    allowed = [os.path.realpath(games_root()), os.path.realpath(projects_root())]
+                    if not real or not any(real == r or real.startswith(r + os.sep) for r in allowed) or not os.path.isdir(real):
+                        self._json(400, {"ok": False, "message": "Pick one of your projects or games from the list."})
+                        return
+                    try:
+                        result = github_tools.publish_phone_project(
+                            real, repo=str(body.get("repo") or "").strip(),
+                            title=str(body.get("title") or "").strip()[:60], confirm=lambda _m: True)
+                    except Exception as exc:
+                        self._json(500, {"ok": False, "message": "Publish problem: %s" % str(exc)[:200]})
+                        return
+                    self._json(200 if result.get("ok") else 400, result)
+                    return
                 if url.path == "/api/stop":
                     app.post(app.cancel_running)
                     self._json(200, {"ok": True})
@@ -1736,6 +1960,13 @@ class PhoneServer:
             print("Phone secure link (voice and app install, Android Chrome): %s" % self.secure_url)
 
     def stop(self):
+        try:
+            from . import anywhere as anywhere_mod
+            st = anywhere_mod.get_status()
+            if st.get("port") == self.port and st.get("status") in ("starting", "running"):
+                anywhere_mod.stop_tunnel()
+        except Exception:
+            pass
         for attr in ("https_server", "server"):
             server = getattr(self, attr, None)
             setattr(self, attr, None)
