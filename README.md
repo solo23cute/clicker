@@ -1,0 +1,544 @@
+# Clicker
+
+A free AI buddy for Windows. It sees your screen, talks with you, drives your PC,
+searches the web, helps you code, makes pictures and 3D models, builds whole
+games with levels, remembers what matters, and runs tasks on a schedule. It is
+built like a small Jarvis, with a desktop pet beside your mouse and Skydive-style
+live progress and annotations on screen.
+
+Clicker brings together the common features of open-source Clicky replacements
+(OpenClicky, Clacky, clicky-desktop), open-source Jarvis assistants and OpenAI
+Skydive's ideas. It uses your own free Google Gemini key for the brain. Web
+search, weather, images, 3D and games need no key. No subscription is needed.
+
+## Download, QR codes and GitHub
+
+- **GitHub repository:** <https://github.com/solo23cute/clicker> (its own public repo).
+- **Download page with QR codes:** <https://solo23cute.github.io/clicker/>
+- **Android APK (direct download):** <https://github.com/solo23cute/clicker/raw/main/downloads/Clicker.apk>
+  Scan `qr_android_apk.png` (also `docs/qr-android.png` and `dist/qr_android_apk.png`)
+  with an Android phone camera to download it directly.
+- **iPhone and iPad:** Scan `qr_ios_install.png` (`docs/qr-ios.png`) with an iPhone
+  or iPad camera. It opens the Clicker iPhone page in Safari: tap **Share** >
+  **Add to Home Screen**, then paste your PC phone link once. There is no App
+  Store download because unsigned native iPhone apps cannot be installed without
+  an Apple Developer account. In the Clicker desktop window, **Show phone link
+  and code** now shows two QR codes: one for iPhone/iPad/Android web app and one
+  for the Android APK.
+- **Mac:** Download the source from GitHub and run `run_mac.command` (see
+  [MAC.md](MAC.md)). The Mac launcher chats with AI, serves the phone page, and
+  makes games and projects. Mouse and keyboard control of the computer is
+  Windows only.
+- **Printable local QR page:** `dist/clicker_download_qr.html` shows the Android
+  and iPhone QR codes to scan from the PC screen. Rebuild the QR pages with
+  `python make_downloads.py`.
+
+## What Clicker can do
+
+- **Talk with you.** Press `Ctrl + Alt + Space`. The bar opens next to the mouse.
+  Type, or click **Talk** and speak. Follow-up questions keep the last 10 turns.
+- **Welcome chat on first run.** Clicker talks with you like a friendly helper:
+  it asks who you are and what your plans or projects are, saves the answers in
+  memory, and uses your name and plans in later chats. It keeps voice replies on
+  and turns on background listening when a Gemini key is set. Run it again any
+  time with **Welcome tutorial** in Settings.
+- **Background listening.** With the wake word on, say **Hey Clicker** or
+  **Hey Jarvis**. Add the task in the same breath ("Hey Clicker, help me with my
+  game") or just say the wake words and talk. Clicker pauses listening while it
+  works, speaks or records, then listens again. It needs a Gemini key because
+  speech is turned into text by Google. Hands-free mode keeps talking without
+  the wake words.
+- **Self-running missions.** Give Clicker a big goal, like "build a game and share
+  it" or "organize my project folder and fix the errors". Clicker saves it as a
+  mission and works on it round after round by itself, with all its tools. It
+  keeps going until the goal is done, needs you (login, permission, payment), or
+  you pause or stop it. Missions are saved, so an active mission starts again
+  after Clicker restarts. Ask Clicker to list, pause, resume or stop missions.
+  Missions still follow Clicker's safety checks, hard limits and your AI
+  provider's limits.
+- **Takes over the PC.** Say what you need and Clicker opens and runs any program
+  on your computer, clicks, types, presses keys, reads the screen, checks its
+  work and keeps going step by step. It can watch the screen and work in the
+  background while you do other things, and you can pause or stop it at any time.
+- **Uncensored AI, free and local.** Turn on **Uncensored mode** in Settings
+  for direct adult answers with fewer extra refusals, lectures and warnings,
+  including mature themes, dark fiction, crude humor and strong language. Then
+  pick **Ollama abliterated uncensored on this PC (free, with PC tools)**. It
+  uses `abliterant/qwen3.5-rana:9b`, an abliterated Qwen 3.5 9B model with
+  vision, thinking and tool calling. It is free, runs offline on your own PC,
+  and needs Ollama 0.40.5 or newer and about 6.5 GB of disk. Run this once:
+  `ollama pull abliterant/qwen3.5-rana:9b`. If your PC has 8 GB RAM, use the
+  smaller `huihui_ai/qwen3-abliterated:8b` instead (about 5 GB). Google Gemini
+  still has Google's own filters, and no model is truly without any filter. The
+  app still refuses sexual content about minors, serious harm to real people,
+  malware and real private data.
+- **Dictate anywhere.** Press `Ctrl + Alt + D`, speak, press it again. Your words
+  are typed into the app that had the focus. `Ctrl + Alt + V` talks to Clicker.
+- **Drive the PC like Skydive.** Clicker looks at the screen, then moves the
+  mouse, clicks, types, presses keys, scrolls, opens apps, switches windows and
+  checks the screen again. A small progress bar at the top of the screen shows
+  what it is doing right now, and it says it out loud.
+- **Pause, stop or redirect.** While Clicker works, press `Ctrl + Alt + P` to
+  pause and continue, or `Ctrl + Alt + Space` to stop. Then ask again to change
+  direction.
+- **Annotate the screen.** Clicker can draw circles, boxes, arrows, lines and
+  short notes over any app while it explains or teaches. These marks stay
+  click-through, so you can keep working.
+- **Windows, clipboard and media.** List open windows, focus or close one, read
+  or set the clipboard, save screenshots, lock the screen, read PC info, and
+  press volume and music keys.
+- **All-in-one coding partner.** Works inside any editor, IDE or language. It
+  maps the project (`project_overview`), reads files, searches the code text
+  (`search_in_files`), makes safe small edits (`replace_in_file`), writes new
+  files, runs PowerShell builds (with your OK), and checks the project for you
+  with `test_project`: Python syntax, JavaScript and HTML script syntax, JSON,
+  and it runs your tests when test files exist. It can give you numbered steps
+  and mark the spot on screen, or do the work for you and report the result.
+- **Web search for anything.** Ask for docs, an error message, library
+  versions, examples, tool tips or how-to steps. Clicker searches the web,
+  reads the best page and tells you the source link.
+- **Game design and development help.** Give an idea and Clicker writes a
+  `GAME_DESIGN.md` plan (`game_design_doc`): dream, loop, controls, levels, art
+  plan, build checklist and playtest questions. Then it builds the game, makes
+  art, checks it with `test_project`, opens it and shares it.
+- **Make pictures and art.** Free text-to-image with no key, then open the file.
+  Pick a style: anime, pixel art, cartoon, 3D render, watercolor, oil painting,
+  cyberpunk, fantasy, sketch, logo, voxel, sticker or minimal. Keep one style
+  across a game's art. There is no fixed daily limit on Clicker's side; the
+  free image service may ask you to retry when it is busy.
+- **Unlimited offline game art (`make_game_art`).** Clicker draws a ready game
+  art set with code, with no internet and no limit: `background.png`,
+  seamless `tile.png`, pixel `sprite_1.png` and more, `item_coin.png`,
+  `item_gem.png`, `item_star.png`, `coin.png` and `icon.png`. Pick theme words
+  like space, forest, neon, ocean, candy, lava, ice, gold, robot or desert,
+  a style and an accent color. It also writes HTML or SVG designs.
+- **Make 3D models.** Ask for a robot, house, tree, sword, coin, cube, sphere,
+  cylinder, cone, pyramid, torus or capsule. Clicker writes an OBJ model with
+  colors, an MTL material file, and a 3D preview web page you can turn and zoom.
+- **Project folders from any idea (`create_project`).** Ask Clicker to start a
+  project, app, website, AI project, script, automation or writing project.
+  Clicker makes the folder in `Documents\ClickerProjects\<name>` with starter
+  code, `README.md`, `PLAN.md`, `TASKS.md` and `AGENTS.md` for AI helpers. AI
+  projects get a working `app.py` chat starter, `prompts.py`,
+  `config.example.json` and `.env.example` that use a local Ollama model, with
+  no key written into the files. Then ask Clicker to add features, run tests and
+  fix problems until the job is done.
+- **Folders and files.** Clicker can make folders, rename, copy and move files
+  and folders, search them, read and write files, and run commands.
+- **Mouse drag and drop (`drag_mouse`).** Clicker can move, click, double
+  click, scroll and now drag with the left, right or middle mouse button, for
+  example to move a file or use a slider. Big tasks can run in a mission.
+- **Remake any game as your own.** On the phone games page, tap **Remake as
+  my own** on any game or use the **Remake a game as your own** form. On the PC,
+  ask Clicker: "Remake Rocket Quest as my own game called Star Hopper with
+  faster jumps". Clicker builds a new game in `Documents\ClickerGames\<new
+  name>` with the same game kind, fresh code, extra levels, your new title and
+  your own images copied over. Every game you make, from any idea, is yours to
+  keep, edit, share or install on your phone. Remakes are original games from
+  your idea; Clicker does not copy logos, music, characters or files from
+  commercial games.
+- **Make whole games with levels.** `make_game` writes a complete game folder
+  with `index.html`, `levels.js` (3 levels) and `README.txt`. Eight kinds: 2D
+  platformer, 2D space shooter, 3D coin game (Three.js), brick breaker, runner,
+  memory card match, retro pixel arcade and top-down road racer. Games have
+  glowing colors, sounds, particles, keyboard controls and touch controls for
+  phones. Ask Clicker to add art with `create_image`, change or add levels in
+  `levels.js`, or add 3D models to the game folder. If no kind fits, Clicker
+  writes your own custom HTML5 game.
+- **All game targets.** `export_game` packages a game for `web` (zip for any
+  browser), `mobile` (app manifest, icon, phone readme and zip), `pc`
+  (`Play on PC.bat` and zip) or `console` (a real `PORTING_GUIDE.md` for modern
+  consoles and old retro machines). Phone and PC builds work today. Real console
+  builds need official maker tools and dev kits, which Clicker cannot install,
+  and it says so plainly.
+- **GitHub projects, directly.** Send a GitHub link. `get_repo` downloads the
+  project into `Documents\ClickerProjects`, then Clicker maps it, reads the code,
+  re-engineers and improves it, adds features, checks it with `test_project`,
+  and zips or shares the result. For your own GitHub repos, ask Clicker to
+  check, create or update them with the `github_repo` tool. It checks your git
+  login and git name first. Creating a repo makes it private by default. It
+  asks you to confirm before it commits or pushes, blocks private files like
+  `.env` and very large files, never force pushes, and checks that the pushed
+  commit matches GitHub. If git is not signed in, it tells you to run
+  `git credential-manager github login` and sign in. If your account cannot
+  write to the repo, it says plainly that permission is needed and who to ask.
+- **One-click makeover.** The **Improve it** button in the Create tab takes your
+  last game or art folder and raises the quality: stronger levels, better art
+  style, tests, a fresh export and share link. You can also just type what to
+  improve.
+- **OpenSky-style quick control.** Simple commands run fast with no AI call:
+  `open notepad`, `scroll down 3`, `press ctrl+s`, `type: hello`, `screenshot`,
+  `what time is it`, `lock the screen`. Say `show numbers` to number every
+  clickable button on the active window, then say `click 2`. That is the
+  OpenSky idea, built in.
+- **Jarvis, Friday and friendly anime characters.** In Settings pick your
+  assistant style: **Clicker** (friendly buddy), **Jarvis** (male butler),
+  **Friday** (female Jarvis), or anime-style buddies **Sakura** (cheerful),
+  **Yuki** (cool), **Mika** (playful) and **Kenji** (hero). Each one changes the
+  words and the default voice.
+- **Many voices, British and more.** Under **Voice** in Settings pick from 50
+  free neural voices: British men (**Ryan**, **Thomas**, **Oliver**) and women
+  (**Sonia**, **Libby**, **Maisie**, **Hollie**); **Australian** (**Natasha**,
+  **William**); plus New Zealand, Irish, Canadian, South African, Indian and
+  Singapore English voices. More voices from around the world: **Kenyan**
+  (Asilia, Chilemba), **Nigerian** (Ezinne, Abeo), **Filipino** (Rosa, James),
+  **Hong Kong** (Yan, Sam) and **Tanzanian** (Imani, Elimu). More American
+  voices have different moods: **Christopher** (deep, steady), **Eric** (calm),
+  **Roger** (lively), **Steffan** (clear narrator), **Ava**, **Emma**,
+  **Andrew** and **Brian** (expressive and multilingual). There are also
+  anime-style voices (lively, youthful and Japanese-accented choices: **Ava**,
+  **Ana**, **Michelle**, **Aria**, **Emma**, **Jenny**, **Guy**, **Andrew**,
+  **Brian**, **Nanami**, **Keita**). These are free Microsoft voices, not copies
+  of real film actors. They need internet and use the free `edge-tts` package. When offline,
+  Clicker falls back to the Windows voice, preferring any matching voice on the
+  PC. Choose **Windows built-in voices only** for offline talking.
+- **Your Jarvis color.** Under **Color** in Settings pick cyan, blue, green,
+  purple, pink, red, orange, gold, teal or ice white. The orb, progress bar,
+  answer cards, ask bar, panel and phone page all use it.
+- **Say it as you dream it.** Describe any game, art or design in your own
+  words, like "a game about a cat astronaut who collects stars on the moon".
+  Clicker picks the best kind or builds a custom one, picks the title, colors,
+  levels, art and rules to match, opens it, zips it and shares it.
+- **Game Studio and Art Studio in the panel.** Open the panel, click **Create**,
+  pick a kind, type a title and optionally your idea, then click **Make my game**.
+  Clicker drives the PC and builds it for you inside the app. The Art and Design
+  Studio makes posters, cards, one-page websites and SVG logos with
+  `make_design`.
+- **Share to any PC or phone.** `share_folder` starts a web link for the folder
+  on your Wi-Fi so a phone can play it in the browser. It saves a QR code image
+  and adds a "download as zip" link. `zip_folder` makes a zip file you can send
+  anywhere. `stop_share` stops the link.
+- **Call Clicker from your phone.** Clicker serves a phone chat page on your
+  Wi-Fi with a short code. Open the link, talk or type, and have a real
+  conversation from your phone: ask it to code, vibe code a game, brainstorm
+  ideas, take a screenshot, improve your last game, or check your stream.
+- **Streamer coach.** Clicker remembers who you are as a streamer (name,
+  platform, games, followers, average viewers, schedule, setup, goals) and gives
+  you the honest truth about your size plus a 7-day growth plan, OBS and audio
+  quality tips, overlay ideas and content ideas. The panel has a **Stream** tab
+  with **Coach me**, **Quality tips** and **Ideas** buttons.
+- **Vibe coding and brainstorming.** Say "vibe code" and Clicker builds the
+  idea end to end, tests it and tells you how to run it. Ask to brainstorm and
+  it pitches 3 game ideas, then builds the one you pick.
+- **Search and read the web.** Free web search, page reading and today's weather
+  for any city.
+- **Remember, remind and schedule.** Facts, reminders on repeat, and scheduled
+  tasks that Clicker does by itself. Skills let it learn a workflow and reuse it.
+- **Bluetooth headphones.** Pair any headphones once in Windows Settings >
+  Bluetooth & devices > Add device. Then ask Clicker to list, connect or
+  disconnect your Bluetooth headphones, for example "Connect my V60044BT
+  headphones" or "What Bluetooth headphones do I have?". Clicker asks Windows
+  to connect them the same way the Connect button does. The headphones must be
+  on and near the PC; a brand-new set needs pairing in Windows once. Clicker
+  talks and listens through the Windows default speaker and microphone, so
+  choose your headphones as the default sound device in Windows to hear
+  Clicker in them. A headset that only uses a special LE Audio mode may not
+  show a normal Bluetooth audio connection; Windows Settings can connect it.
+- **Daily tasks that run by themselves.** Set a task name, time and repeat
+  (every day, weekdays, weekly or once) in one place:
+  - On the phone page, tap **Schedule tasks**. Fill in what Clicker should do,
+    the time and **Every day**, then tap **Save scheduled task**. Each task has
+    **Run now** and **Delete** buttons and shows its next run and last result.
+  - On the PC panel, open **Reminders** and tap **New task**. **Run now**,
+    **Result**, **Done** and **Delete** work there too.
+  - Or just tell Clicker: "Every day at 9 AM, check my schedule and give me a
+    plan." Clicker saves it with `add_routine`.
+  Clicker must be open on your PC to run a task. If the PC is off at that time,
+  the task runs when Clicker opens next. Results show and speak on the PC and
+  are saved so you can read them later.
+- **Custom rules.** Standing rules in Settings, like your project folder or
+  answer style.
+- **Stable start.** Clicker keeps one copy running. If you open Clicker again,
+  it tells you it is already running instead of opening extra blinking windows.
+  If a task closes Clicker by mistake, the details go to `crash.log` in
+  `%APPDATA%\Clicker\`. Press Esc or Stop on the welcome chat to skip it; skipped
+  chats do not come back on the next start.
+- **Desktop pet, panel and tray icon.** The pet shows listening, thinking,
+  working and speaking. The panel has Home (activity), Reminders, Memory and
+  Skills. The tray icon has Ask Clicker, Open Clicker Panel, Settings, Stop and
+  Quit.
+- **Local control bridge.** Other trusted tools on this PC can ask Clicker at
+  `http://127.0.0.1:32123` (`/health`, `/ask`, `/stop`, `/panel`).
+
+## Setup
+
+### Run it as a PC program (no Python needed)
+
+1. Take **`dist/Clicker.exe`** from this folder. That one file is the whole
+   program. Copy it anywhere you like, for example `Documents\Clicker`, or
+   send it to another Windows PC.
+2. Double-click `Clicker.exe` to start Clicker. You can right-click it and pick
+   **Send to > Desktop (create shortcut)** to keep an icon on your desktop.
+3. Windows may show a blue SmartScreen warning, because the program is new and
+   not signed. Click **More info**, then **Run anyway**.
+4. The Settings window opens. Paste your free Gemini key and click **Save**.
+5. Press `Ctrl + Alt + Space` and say or type what you want.
+
+Clicker keeps your settings, memory and phone code in
+`%APPDATA%\Clicker`, so updates and restarts keep everything. The program has no
+console window, so to see the phone link open the tray icon and click **Copy
+phone link** (it is copied to your clipboard and shown at the top of the screen),
+or look at the top of the **Home** tab in the panel. The phone secure link needs
+`openssl` on the PC: if it is missing, install Git for Windows, or use the plain
+`http` link for typing.
+
+### Run from the code (for editing Clicker)
+
+1. Install Python 3.10 or newer from <https://www.python.org/downloads/>.
+   In the installer, tick **Add python.exe to PATH**.
+2. Get a free Gemini API key at <https://aistudio.google.com/apikey>.
+   No card is needed.
+3. Double-click `run.bat` in this folder. The first start installs a few free
+   Python packages.
+4. The Settings window opens. Paste your key and click **Save**.
+5. Press `Ctrl + Alt + Space` and say or type what you want.
+
+### Make Clicker.exe again after changes
+
+Run `python -m pip install pyinstaller` once, then `python make_exe.py`. The
+new program is written to `dist/Clicker.exe` and gets its icon from the same
+arc-reactor icon the phone page uses.
+
+## Use
+
+| Action | How |
+| --- | --- |
+| Open or close the ask bar | `Ctrl + Alt + Space` |
+| Stop the task or close the card | Press `Ctrl + Alt + Space`, click **Stop**, or press `Esc` |
+| Pause a running task | `Ctrl + Alt + P` (press again to continue) |
+| Start or stop voice input | Click **Talk** / **Stop**, or press `Ctrl + Alt + V` |
+| Dictate into the app in front | `Ctrl + Alt + D` to start and to stop |
+| Copy the answer | Click **Copy** |
+| Open the panel | Tray icon, or ask "Open your panel" |
+| Change settings | Click **Settings** |
+
+Example requests:
+
+- "Make a platformer game called Star Run in Documents\\Games\\StarRun, then share it so I can play it on my phone."
+- "Make a 3D robot model, save it in Documents and show me the preview."
+- "Make a 3D coin collecting game with a dragon theme, draw a dragon logo image for it, and give me a zip file."
+- "Open Notepad, type a short poem about rain, and save it on my Desktop as rain.txt."
+- "Look at this screen and draw a circle around the Export button, then explain the steps to export an MP4."
+- "Search the web for the latest Python release and read the official page."
+- "What is the weather in London today?"
+- "Summarize what I copied and put the short version back on my clipboard."
+- "Help me with my project in Documents\\site: find the bug, fix it and run the tests."
+- "Remind me at 3 PM to send Alex the draft. Every weekday at 8, sum up the tech news."
+- "Remember how to do this: open Notepad, type a note, and save it on the Desktop."
+
+## Free options and safety
+
+- **Providers.** Gemini is the default and handles voice input. OpenRouter has
+  free vision models. Ollama runs free and offline (voice needs Gemini). Images
+  use free Pollinations. Web search, page reading, weather, 3D, games and zip
+  files need no key.
+- **Switches.** In **Settings** you can turn off mouse and keyboard control,
+  file access, commands, the pet, or voice replies. "Ask me before Clicker runs
+  a command" is on by default, and deleting a file always asks first.
+- **Blocked actions.** Disk format, deleting system folders, shutting down, and
+  deleting system folders or drive roots are blocked.
+- **Sharing is local.** `share_folder` serves only on your own network. A phone
+  must be on the same Wi-Fi. Windows may ask to let Python through the firewall
+  for private networks the first time.
+- **Data.** Screenshots go to your AI provider only when you ask. Facts,
+  reminders, skills and activity stay in `%APPDATA%\Clicker\`.
+- **Games and 3D previews** load Three.js from a free CDN, so the 3D game and
+  the 3D preview need internet the first time. The two 2D games work offline.
+
+## Phone remote (Android and any phone) and waking your PC
+
+### Clicker APK for Android
+
+- Scan the Android QR code on the download page or run
+  `python make_downloads.py` and open `dist/clicker_download_qr.html`, or use
+  `qr_android_apk.png`. The QR opens the GitHub APK download directly. You can
+  also use **`dist/Clicker.apk`** from the build folder. Tap the APK to install.
+  Allow "Install unknown apps" when Android asks. It needs Android 8 or newer.
+- On iPhone and iPad, scan `qr_ios_install.png` or the phone QR in the Clicker
+  window, open the link in Safari, tap Share > Add to Home Screen, then paste
+  your phone link. The iPhone page uses Safari's Home Screen web app mode.
+- Open **Clicker**, paste your PC phone link (tray icon -> **Copy phone link**,
+  like `https://10.0.0.243:8766/?code=AFVV9V`), then tap **Connect**.
+- The APK is a small shell around the same page your PC serves. It shares one
+  memory, chat history, reminders, personas, voices and colors with the PC
+  program, so Clicker knows you on both devices.
+- It adds Android speech input and speech output. Tap **Call Clicker** for a
+  free voice call over Wi-Fi: talk back and forth like a phone call, with a
+  timer and Hang up. This is an in-app call, not a real phone number. Real
+  phone numbers and mobile calls need a paid calling service.
+- New chips: **Plan my day**, **My schedule**, **Stream schedule**, **Where
+did I leave off?** and **Phone control**. **Change PC** lets you point the app
+  at another PC link.
+- Rebuild after code changes with `python make_apk.py` (uses Android Studio's
+  tools on this PC).
+
+### Phone control: open and play apps from your phone
+
+Clicker can open any app installed on your phone, including games from Google
+Play, when you use the Clicker Android app and turn on two Android permissions:
+
+1. Open the Clicker Android app and tap **Phone control**.
+2. Tap **1. Turn on phone control**. In Android Settings, open **Accessibility**
+   (on some phones: Installed apps > Installed services), tap **Clicker phone
+   control**, and turn it on.
+3. Tap **2. Allow floating bubble**. Turn on **Display over other apps** (or
+   **Appear on top**) for Clicker.
+4. Tap **3. Show floating bubble**. A small **Clicker** bubble stays on top of
+   other apps.
+5. Open any app or game (use **Open <app name>** on the Phone control panel, or
+   your home screen). Tap the **Clicker** bubble to open its panel. Tap **Read**
+   to read the screen. Tap an item like **Tap: Play** to tap that button in the
+   app. Use **Back**, **Home**, and **Apps** too.
+
+Android blocks one app from controlling another app unless the user turns on
+Accessibility. That is why the first step is needed. Clicker cannot bypass
+logins, payments or anti-cheat, and it cannot earn rewards in games. Games that
+draw only pictures (no readable buttons) may not give Clicker anything to tap,
+and fast action games usually need a human player. Only the Clicker Android app
+has phone control; Chrome on the phone does not.
+
+1. Start Clicker on your PC. The console prints two lines, for example
+   `Phone remote: http://10.0.0.243:8765/?code=ABCDEF` and
+   `Phone secure link: https://10.0.0.243:8766/?code=ABCDEF`.
+2. Connect your phone to the same Wi-Fi and open the **secure link** in Chrome on
+   Android. Chrome shows a warning first ("Your connection is not private"). Tap
+   **Advanced**, then **Proceed to 10.0.0.243**. That is safe here: the page comes
+   from your own PC and the certificate is self-signed. The secure link unlocks
+   the microphone, voice replies and app install.
+3. Type, or tap **Talk** and speak. Allow the microphone when Chrome asks. Your
+   messages share history with the desktop Clicker, and the reply comes back to
+   the phone and is read out loud when **Speak replies** is on.
+4. Install it like an app: Chrome menu (three dots) > **Add to Home screen** or
+   **Install app**. It opens full screen with the Clicker icon. On iPhone, use
+   Safari's Share > Add to Home Screen; typing works everywhere, and voice
+   support depends on the phone browser.
+5. The plain `http` link also works for typing on any phone. It shows a green
+   banner with the secure link when HTTPS is on. If `openssl` is not found on the
+   PC, HTTPS is skipped and the banner is hidden.
+6. Android quick actions for your phone: **Wake PC help** lists your PC IP, MAC
+   and steps, plus the name of a free Wake-on-LAN app for Android.
+7. Make and play games from your phone in one flow:
+   - On the phone page tap **Make a game** (or **My games**).
+   - Type a title (optional) and your game idea, then tap **Make my game on PC**.
+     Clicker builds the game on your PC and saves it in
+     `Documents\ClickerGames\<game name>`. The game stays on your PC.
+   - Tap **Open on this phone** to play it right away, or **Install on phone** to
+     add it to your home screen. Inside the game, tap **Install game**. On
+     Android Chrome use menu > **Add to Home screen** or **Install app**. On
+     iPhone Safari use Share > **Add to Home Screen**. One-tap install works best
+     on the secure `https` link.
+   - Every game on the page also has **Remake as my own**. Tap it, type your own
+     new title and your idea for the remake, then tap **Make my remake on PC**.
+     Clicker saves your own new version in `Documents\ClickerGames` with fresh
+     code, extra levels and your own images. Open or install it the same way.
+     On the PC, ask Clicker "Remake Rocket Quest as my own game called Star
+     Hopper" and it does the same thing.
+   - Every game on the page has **Open on this phone** and **Install on phone**
+     buttons. To use the Clicker Android app instead, tap **Get Android app** on
+     the games page, open `Clicker.apk`, allow install, then open Clicker and
+     paste your phone link (tap **Copy phone link**).
+   - The page needs the phone code, like the rest of the remote.
+8. PC games: Clicker can open a game on the PC and use the mouse and keyboard.
+   The `press_key` tool can hold a key down for up to 5 seconds for movement,
+   and Clicker looks at screenshots while it plays. Fast action games still
+   need the user to play when timing is tight.
+
+**Waking your PC from your phone**: Clicker must be running to answer, and a
+fully shut-down PC cannot run it. To wake a sleeping PC:
+
+- Turn on Wake-on-LAN in the PC BIOS and in the network adapter settings
+  (Device Manager > Network adapters > Power Management > Allow this device to
+  wake the computer).
+- Tap **Wake PC help** on the phone page to see your PC's IP and MAC address.
+  Put them into a free Wake-on-LAN phone app.
+- Add Clicker to Windows Startup: press `Win+R`, type `shell:startup`, and put a
+  shortcut to `run.bat` in that folder. Clicker starts again when the PC wakes.
+
+**Outside your home**: the phone page works on the same Wi-Fi only. To reach it
+from anywhere, install a free tunnel tool such as Cloudflare Tunnel
+(`cloudflared tunnel --url http://10.0.0.243:8765`) or ngrok on the PC and open
+the public link on your phone. Anyone with the link could reach the page, so
+keep the code private and stop the tunnel when you are done.
+
+Set `phone_port` to `0` in the settings file to turn the phone page off. Change
+`phone_code` to pick your own code.
+
+## Settings file
+
+`%APPDATA%\Clicker\config.json` holds settings. `%APPDATA%\Clicker\memory.json`
+holds facts, reminders, skills and activity. Keep them private.
+
+| Field | Meaning |
+| --- | --- |
+| `provider` | `gemini`, `openrouter`, `ollama` or `custom` |
+| `persona` | `clicker`, `jarvis` or `friday` |
+| `api_key` | Your API key |
+| `base_url`, `model` | API address and model name |
+| `hotkey` | Ask bar hotkey, like `ctrl+alt+space` |
+| `voice_hotkey`, `dictate_hotkey`, `pause_hotkey` | Other hotkeys (empty turns one off) |
+| `custom_instructions` | Your standing rules for Clicker |
+| `bridge_port` | Local control bridge port, `0` turns it off |
+| `phone_port`, `phone_https_port`, `phone_code` | Phone chat page ports (plain and secure) and code; `phone_port` `0` turns it off, `phone_https_port` `0` turns off the secure link |
+| `speak`, `speech_rate` | Spoken replies and speed |
+| `voice` | `auto`, a voice key from Settings (British, Australian, anime and more), or `windows` (built-in only) |
+| `accent` | Jarvis color: `cyan`, `blue`, `green`, `purple`, `pink`, `red`, `orange`, `gold`, `teal` or `ice` |
+| `allow_control` | Mouse, keyboard, apps, windows, clipboard, annotations, lock |
+| `allow_files` | Files, images, 3D models, games, zip, sharing, screenshots |
+| `allow_commands`, `ask_commands` | Run PowerShell, and ask first |
+| `show_pet` | Desktop pet on or off |
+| `max_steps` | Most tool rounds for one task |
+| `max_image_width`, `max_tokens` | Picture size sent to the AI, and answer limit |
+
+## Check the code
+
+```
+python selfcheck.py
+```
+
+This checks the parser, key parsing, screenshot and monitors, memory, reminders,
+skills, the AI client and tool loop against a fake server, the file, command,
+image, web and 3D tools, game creation and levels, zip, the phone share server
+and game download, the local bridge, the Skydive annotations and progress bar,
+settings, the overlay and the pet. It does not click, type, lock or change your
+real windows.
+
+## What is not included
+
+- Live video streaming to the AI like Skydive. Clicker sends a fresh screenshot
+  after each step, so it is slower than OpenAI's streaming computer use.
+- Wake word listening without the internet or a Gemini key. "Hey Clicker" uses your Gemini key to check each short phrase, and the wake check sends that phrase to Google.
+- Copies of real anime characters or their voice actors. The anime buddies are
+  original styles with free Microsoft voices, not the real characters.
+- Storing website passwords or logging in for you. Clicker can drive your
+  browser where you are already signed in, and type what you tell it, but it
+  never keeps your passwords.
+- Making iPhone (IPA) apps or publishing a public website. Clicker shares the game
+  on your Wi-Fi and zips it, and the Android app installs from the QR code in the
+  Clicker window; a public host or iPhone build needs your account and tools.
+- Phone remote from outside your home without a tunnel you set up, and waking a
+  fully shut-down PC without Wake-on-LAN routing.
+- Unlimited AI use with no limits at all. Clicker has no subscription, no paid
+  features and no daily cap made by the app. The AI runs on your own provider
+  key, and free keys have rate limits. When a free limit is reached, wait a few
+  minutes, pick another provider in Settings, or use Ollama on the PC for free
+  offline chat. Clicker cannot remove or bypass your provider's limits.
+- A model that never refuses anything. An abliterated model refuses much less
+  than a normal one, but no AI is guaranteed 100% unfiltered. Google Gemini and
+  other hosted providers still apply their own filters. The free local
+  abliterated model needs Ollama and a download, and voice input still needs a
+  Gemini key. The app's hard limits on serious harm stay in place.
+- Tapping or controlling other apps on the phone (games from the Play Store,
+  reward or earning apps, banking apps and so on), installing apps from Google
+  Play, or earning money or rewards in phone apps. The phone page is a browser
+  remote for Clicker itself and the games Clicker built. It has no permission to
+  touch other phone apps, and many reward apps forbid automation. Clicker says
+  plainly that it cannot do this.
+- Email, calendar, smart home and cloud sync.
+- Office files (PDF, DOCX, XLSX). Clicker writes HTML, SVG, text, code, OBJ, zip
+  and images instead.
+
+## Notes
+
+- Clicker is not made by or connected to HeyClicky, OpenClicky, Clacky, Roamies,
+  OpenAI Skydive or any Jarvis project. It is an independent free tool.
+- Clicker can control your PC. Watch it while it works.

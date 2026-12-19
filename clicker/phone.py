@@ -1,0 +1,1503 @@
+"""Phone remote: a web chat page for Android and other phones on the same Wi-Fi, with a secure link for voice."""
+
+import html
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from . import config as config_mod
+from .share import get_lan_ip
+
+DEFAULT_PORT = 8765
+DEFAULT_HTTPS_PORT = 8766
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_ICON_CACHE = {}
+
+SW_JS = r"""const CACHE = 'clicker-remote-v1';
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon-192.png', '/icon.svg']).catch(() => {})));
+});
+self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  if (new URL(e.request.url).pathname.indexOf('/api/') === 0) return;
+  e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request)));
+});
+"""
+
+ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">\n'
+    '<defs><radialGradient id="g" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#22d3ee" stop-opacity="0.55"/>'
+    '<stop offset="1" stop-color="#0e7490" stop-opacity="0"/></radialGradient></defs>\n'
+    '<rect width="128" height="128" rx="30" fill="#04121f"/>\n'
+    '<circle cx="64" cy="64" r="56" fill="url(#g)"/>\n'
+    '<circle cx="64" cy="64" r="52" fill="none" stroke="#22d3ee" stroke-width="2"/>\n'
+    '<circle cx="64" cy="64" r="43" fill="none" stroke="#a5f3fc" stroke-width="6" stroke-dasharray="15 7" stroke-dashoffset="4"/>\n'
+    '<circle cx="64" cy="64" r="31" fill="none" stroke="#a5f3fc" stroke-width="3"/>\n'
+    '<circle cx="64" cy="64" r="20" fill="#0e7490"/>\n'
+    '<circle cx="64" cy="64" r="18" fill="#22d3ee"/>\n'
+    '<circle cx="64" cy="64" r="12" fill="#a5f3fc"/>\n'
+    '<circle cx="64" cy="64" r="7" fill="#ffffff"/>\n'
+    '<path d="M54 62 L58 80 L68 62" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>\n'
+    '<path d="M49 60 L36 12 L42 12 L46 28 L50 22 L56 25 L52 36 L62 36 Z" '
+    'transform="translate(0 0) scale(0.62) " fill="#f0fdff" stroke="#02101e" stroke-width="5" stroke-linejoin="round"/>\n'
+    '</svg>\n'
+)
+
+
+def make_code():
+    return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+
+
+def apk_path():
+    """Find Clicker.apk for the phone app download. Return "" when it is not built."""
+    override = (os.environ.get("CLICKER_APK") or "").strip()
+    if override and os.path.isfile(override):
+        return override
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(os.path.join(os.path.dirname(sys.executable), "Clicker.apk"))
+    candidates.append(os.path.join(os.path.dirname(here), "dist", "Clicker.apk"))
+    candidates.append(os.path.join(here, "Clicker.apk"))
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return ""
+
+
+def install_link(link, code):
+    """Return the app download link for the same host and port as the phone link."""
+    try:
+        parts = urlparse(link or "")
+    except Exception:
+        return ""
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return "%s://%s/app.apk?code=%s" % (parts.scheme, parts.netloc, quote(str(code or "")))
+
+
+def qr_png(data, box_size=5, border=2):
+    """Make a black and white QR code image as PNG bytes. Return b"" when qrcode is missing."""
+    try:
+        import qrcode
+    except Exception:
+        return b""
+    try:
+        qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M,
+                           box_size=int(box_size), border=int(border))
+        qr.add_data(str(data))
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return b""
+
+
+def games_root():
+    """Folder with the games Clicker builds (Documents/ClickerGames on Windows)."""
+    override = (os.environ.get("CLICKER_GAMES_DIR") or "").strip()
+    if override:
+        return override
+    return os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Documents", "ClickerGames")
+
+
+def list_games(root=None):
+    """List the game folders on the PC that have an index.html."""
+    root = root or games_root()
+    games = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return games
+    for name in names:
+        folder = os.path.join(root, name)
+        if not os.path.isdir(folder) or not os.path.isfile(os.path.join(folder, "index.html")):
+            continue
+        title = name
+        try:
+            with open(os.path.join(folder, "index.html"), encoding="utf-8", errors="replace") as f:
+                head = f.read(4000)
+            found = re.search(r"<title>(.*?)</title>", head, re.IGNORECASE | re.DOTALL)
+            if found and found.group(1).strip():
+                title = html.unescape(found.group(1).strip())[:80]
+        except OSError:
+            pass
+        games.append({"name": name, "title": title})
+    return games
+
+
+def game_folder_slug(title="", idea=""):
+    """Make a safe folder name for a game built from the phone."""
+    text = str(title or "").strip() or str(idea or "").strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:32].strip("-")
+    return slug or "clicker-game"
+
+
+def make_game_from_phone(idea, title="", root=None):
+    """Build a game on the PC from a phone form. Return its details."""
+    idea = " ".join(str(idea or "").split())
+    title = " ".join(str(title or "").split())[:60]
+    if not idea:
+        raise ValueError("Tell Clicker your game idea first.")
+    idea = idea[:600]
+    root = root or games_root()
+    os.makedirs(root, exist_ok=True)
+    slug = game_folder_slug(title, idea)
+    folder = os.path.join(root, slug)
+    n = 2
+    while os.path.exists(folder):
+        folder = os.path.join(root, "%s-%d" % (slug, n))
+        n += 1
+    game_title = title or " ".join(idea.split()[:5]).title()[:40] or "Clicker Game"
+    from . import gamekit
+    try:
+        gamekit.create_game_from_idea(idea, folder, title=game_title)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return {"name": os.path.basename(folder), "title": game_title, "folder": folder, "idea": idea}
+
+
+def remake_game_from_phone(source, title="", idea="", root=None):
+    """Remake one of the user's saved games as their own new game from the phone."""
+    source = " ".join(str(source or "").split())
+    if not source:
+        raise ValueError("Pick a game to remake first.")
+    from . import gamekit
+    try:
+        info = gamekit.remake_game_from_library(source, title=title, idea=idea, root=root or games_root())
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Could not remake that game: %s" % str(exc))
+    return info
+
+
+def game_manifest(code, slug, title):
+    """Web app manifest so a game can be installed on the phone home screen."""
+    base = "/games/%s/%s/" % (quote(code, safe=""), quote(slug, safe=""))
+    data = {
+        "name": title or slug,
+        "short_name": (title or slug)[:12],
+        "start_url": base + "index.html",
+        "scope": base,
+        "display": "standalone",
+        "orientation": "landscape",
+        "background_color": "#04121f",
+        "theme_color": "#04121f",
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+        ],
+    }
+    return data
+
+
+GAME_SW_JS = r"""const CACHE = 'clicker-game-v1';
+self.addEventListener('install', (e) => { self.skipWaiting(); });
+self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+});
+"""
+
+GAME_PWA_JS = r"""(function(){
+var base = "__BASE__";
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register(base + 'sw.js').catch(function(){}); } catch(e){} }
+var promptEvent = null;
+var bar = document.createElement('div');
+bar.id = 'clicker-install-bar';
+bar.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:99999;display:flex;gap:8px;align-items:center;font-family:Segoe UI,Arial,sans-serif';
+var btn = document.createElement('button');
+btn.id = 'clicker-install';
+btn.type = 'button';
+btn.textContent = 'Install game';
+btn.style.cssText = 'background:#0e7490;color:#fff;border:1px solid #22d3ee;border-radius:999px;padding:10px 14px;font-size:14px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.35)';
+bar.appendChild(btn);
+document.body.appendChild(bar);
+function help(){
+  alert('Add this game to your phone home screen:\n\nAndroid Chrome: tap the three dots, then Add to Home screen or Install app.\niPhone Safari: tap Share, then Add to Home Screen.\n\nTip: open the secure https Clicker link for one-tap install.');
+}
+btn.addEventListener('click', function(){
+  if (promptEvent) { promptEvent.prompt(); promptEvent = null; return; }
+  help();
+});
+window.addEventListener('beforeinstallprompt', function(e){
+  e.preventDefault();
+  promptEvent = e;
+  btn.textContent = 'Install game';
+  btn.style.background = '#16a34a';
+});
+window.addEventListener('appinstalled', function(){ btn.textContent = 'Installed'; bar.style.display = 'none'; });
+})();
+"""
+
+
+def inject_game_pwa(page, code, slug, title):
+    """Add manifest and install button to a served game page."""
+    base = "/games/%s/%s/" % (quote(code, safe=""), quote(slug, safe=""))
+    head = ('<link rel="manifest" href="%smanifest.webmanifest">'
+            '<meta name="theme-color" content="#04121f">'
+            '<meta name="mobile-web-app-capable" content="yes">' % base)
+    script = '<script>\n' + GAME_PWA_JS.replace("__BASE__", base) + '\n</script>\n'
+    if "</head>" in page.lower():
+        idx = page.lower().find("</head>")
+        page = page[:idx] + head + page[idx:]
+    else:
+        page = head + page
+    if "</body>" in page.lower():
+        idx = page.lower().rfind("</body>")
+        page = page[:idx] + script + page[idx:]
+    else:
+        page = page + script
+    return page
+
+
+def games_page_html(games, code):
+    """Phone page to make a game on the PC, open it, or install it on the phone."""
+    cards = []
+    for game in games:
+        link = "/games/%s/%s/index.html" % (quote(code, safe=""), quote(game["name"], safe=""))
+        cards.append(
+            '<div class="game"><b>%s</b><small>Saved on your PC: Documents\\ClickerGames\\%s</small>'
+            '<div class="row"><a class="btn" href="%s">Open on this phone</a>'
+            '<a class="btn alt" href="%s?install=1">Install on phone</a>'
+            '<button class="btn alt" type="button" data-remake="%s" data-rtitle="%s">Remake as my own</button></div></div>'
+            % (html.escape(game["title"]), html.escape(game["name"]), link, link,
+               html.escape(game["name"], quote=True), html.escape(game["title"], quote=True))
+        )
+    if not cards:
+        cards.append('<p class="empty">No games yet. Make your first game below.</p>')
+    options = []
+    for game in games:
+        options.append('<option value="%s">%s</option>'
+                       % (html.escape(game["name"], quote=True), html.escape(game["title"])))
+    if not options:
+        options.append('<option value="">Make a game first</option>')
+    game_options = "".join(options)
+    page = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#04121f"><title>Make and play games - Clicker</title><style>
+*{box-sizing:border-box}body{margin:0;padding:18px;font-family:'Segoe UI',system-ui,Arial,sans-serif;
+background:radial-gradient(circle at 50% -10%,#0e4a63 0,transparent 55%),#030a14;color:#e6fbff;min-height:100vh}
+h1{color:#22d3ee;font-size:22px;margin:6px 0 4px}h2{color:#22d3ee;font-size:18px;margin:0 0 8px}
+p,small{color:#a5f3fc;line-height:1.5}.card{background:#0b1f33;border:1px solid rgba(34,211,238,.35);
+border-radius:16px;padding:16px;margin:12px 0}.game{display:flex;flex-direction:column;gap:6px;
+background:#0b1f33;border:1px solid rgba(34,211,238,.35);border-radius:16px;padding:16px;margin:10px 0}
+.game small{color:#7dd3fc}.empty{background:#0b1f33;border-radius:14px;padding:14px}
+input,textarea,select{width:100%;background:#04121f;color:#e6fbff;border:1px solid rgba(34,211,238,.45);
+border-radius:12px;padding:12px;font-size:16px;margin:6px 0}textarea{min-height:92px}select{appearance:auto}
+.btn{display:inline-block;text-align:center;background:#0e7490;color:#fff;border:0;border-radius:999px;
+padding:12px 16px;font-size:15px;font-weight:700;text-decoration:none;cursor:pointer;margin:4px 6px 4px 0}
+.btn.alt{background:#164e63}.btn.big{width:100%;padding:14px}.row{display:flex;flex-wrap:wrap;gap:4px}
+#msg{color:#fde68a;margin-top:8px}:root{color-scheme:dark}
+a.back{display:inline-block;margin-top:10px;color:#22d3ee;text-decoration:none;font-weight:700}
+</style></head><body>
+<h1>Make and play games</h1><p>Make a game from your phone. Clicker builds it on your PC and saves it in Documents\\ClickerGames.</p>
+<div class="card"><h2>Make a game</h2>
+<input id="title" placeholder="Game title (optional)" maxlength="60">
+<textarea id="idea" placeholder="Describe your game idea, like: a neon cat that runs across rooftops" maxlength="600"></textarea>
+<button class="btn big" id="make">Make my game on PC</button>
+<div id="msg"></div>
+<div id="result" hidden></div></div>
+<div class="card" id="remakeCard"><h2>Remake a game as your own</h2>
+<p>Pick any game below. Tell Clicker your own title and idea. Clicker builds your own new version on your PC with new levels and fresh code. It uses your own images if the game has them and does not copy other companies' logos or art.</p>
+<select id="remakeSource">__OPTIONS__</select>
+<input id="remakeTitle" placeholder="Your new title (optional), like: Star Hopper" maxlength="60">
+<textarea id="remakeIdea" placeholder="Your idea for the remake (optional), like: a space version with faster jumps and a boss" maxlength="600"></textarea>
+<button class="btn big" id="remake" type="button">Make my remake on PC</button>
+<div id="remakeMsg"></div>
+<div id="remakeResult" hidden></div></div>
+<div id="games"><h2>My games</h2>__CARDS__</div>
+<div class="card"><h2>Clicker Android app (APK)</h2>
+<p>1. Tap <b>Get Android app</b>. 2. Open the downloaded Clicker.apk and allow install. 3. Open Clicker and paste your phone link.</p>
+<div class="row"><a class="btn" href="/app.apk?code=__CODE__">Get Android app</a><button class="btn alt" id="copyLink" type="button">Copy phone link</button></div>
+<small>On iPhone use Safari: Share, then Add to Home Screen.</small></div>
+<a class="back" href="/?code=__CODE__">Back to Clicker</a>
+<script>
+var code = "__CODE__";
+function esc(s){ return String(s).replace(/[&<>\"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[c]; }); }
+function gameCard(g){ return '<div class="game"><b>' + esc(g.title) + '</b><small>Saved on your PC: Documents\\ClickerGames\\' + esc(g.name) + '</small><div class="row"><a class="btn" href="' + g.open + '">Open on this phone</a><a class="btn alt" href="' + g.install + '">Install on phone</a><button class="btn alt" type="button" data-remake="' + esc(g.name) + '" data-rtitle="' + esc(g.title) + '">Remake as my own</button></div></div>'; }
+var makeBtn = document.getElementById('make');
+makeBtn.addEventListener('click', async function(){
+  var idea = document.getElementById('idea').value.trim();
+  var title = document.getElementById('title').value.trim();
+  var msg = document.getElementById('msg');
+  var box = document.getElementById('result');
+  if(!idea){ msg.textContent = 'Tell Clicker your game idea first.'; return; }
+  makeBtn.disabled = true; msg.textContent = 'Building your game on your PC...'; box.hidden = true;
+  try{
+    var res = await fetch('/api/make_game', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({code: code, idea: idea, title: title})});
+    var d = await res.json();
+    if(!d.ok) throw new Error(d.error || 'Could not make the game');
+    msg.textContent = 'Done! Your game is saved on your PC.';
+    box.hidden = false;
+    box.innerHTML = '<p><b>' + esc(d.game.title) + '</b> is ready. Saved on your PC at ' + esc(d.game.folder) + '.</p><div class="row"><a class="btn" href="' + d.open + '">Open game on this phone</a><a class="btn alt" href="' + d.install + '">Install on phone</a></div><small>Install adds the game to your home screen. In the game, tap Install game, or use Chrome menu > Add to Home screen.</small>';
+    var list = document.getElementById('games');
+    list.insertAdjacentHTML('afterbegin', gameCard(d.game));
+    document.getElementById('idea').value = ''; document.getElementById('title').value = '';
+  }catch(e){ msg.textContent = 'Problem: ' + e.message; }
+  finally{ makeBtn.disabled = false; }
+});
+document.addEventListener('click', function(ev){
+  var btn = ev.target.closest ? ev.target.closest('[data-remake]') : null;
+  if(!btn) return;
+  var sel = document.getElementById('remakeSource');
+  sel.value = btn.getAttribute('data-remake');
+  var rt = document.getElementById('remakeTitle');
+  if(!rt.value) rt.value = 'My ' + btn.getAttribute('data-rtitle');
+  var card = document.getElementById('remakeCard');
+  if(card.scrollIntoView) card.scrollIntoView({behavior:'smooth', block:'start'});
+  document.getElementById('remakeIdea').focus();
+});
+var remakeBtn = document.getElementById('remake');
+remakeBtn.addEventListener('click', async function(){
+  var source = document.getElementById('remakeSource').value;
+  var title = document.getElementById('remakeTitle').value.trim();
+  var idea = document.getElementById('remakeIdea').value.trim();
+  var msg = document.getElementById('remakeMsg');
+  var box = document.getElementById('remakeResult');
+  if(!source){ msg.textContent = 'Make a game first, then remake it.'; return; }
+  remakeBtn.disabled = true; msg.textContent = 'Remaking your game on your PC...'; box.hidden = true;
+  try{
+    var res = await fetch('/api/games/remake', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({code: code, source: source, title: title, idea: idea})});
+    var d = await res.json();
+    if(!d.ok) throw new Error(d.error || 'Could not remake the game');
+    msg.textContent = 'Done! Your own remake is saved on your PC.';
+    box.hidden = false;
+    box.innerHTML = '<p><b>' + esc(d.game.title) + '</b> is ready. Saved on your PC at ' + esc(d.game.folder) + '. It has ' + esc(d.game.levels) + ' levels.</p><div class="row"><a class="btn" href="' + d.open + '">Open game on this phone</a><a class="btn alt" href="' + d.install + '">Install on phone</a></div><small>Your remake is your own. Open index.html on the PC or install it on your phone.</small>';
+    var list = document.getElementById('games');
+    list.insertAdjacentHTML('afterbegin', gameCard(d.game));
+    var sel = document.getElementById('remakeSource');
+    var opt = document.createElement('option'); opt.value = d.game.name; opt.textContent = d.game.title; sel.insertBefore(opt, sel.firstChild);
+    document.getElementById('remakeIdea').value = ''; document.getElementById('remakeTitle').value = '';
+  }catch(e){ msg.textContent = 'Problem: ' + e.message; }
+  finally{ remakeBtn.disabled = false; }
+});
+document.getElementById('copyLink').addEventListener('click', async function(){
+  var link = location.origin + '/?code=' + encodeURIComponent(code);
+  try{ await navigator.clipboard.writeText(link); this.textContent = 'Copied'; }catch(e){ prompt('Copy your phone link:', link); }
+});
+if(new URLSearchParams(location.search).get('make')) document.getElementById('idea').focus();
+</script></body></html>"""
+    return (page.replace("__CARDS__", "".join(cards))
+            .replace("__OPTIONS__", game_options)
+            .replace("__CODE__", quote(code, safe="")))
+
+
+def schedule_page_html(tasks, code):
+    """Phone page to schedule daily tasks that Clicker runs by itself on the PC."""
+    cards = []
+    for task in tasks:
+        due = str(task.get("due", "")).replace("T", " ")[:16]
+        repeat = str(task.get("repeat", "none"))
+        kind = "Clicker task" if task.get("kind") == "routine" else "reminder"
+        last = ""
+        if task.get("last_result"):
+            last = '<small>Last result: %s</small>' % html.escape(str(task.get("last_result", ""))[:240])
+        run_btn = ("" if kind != "routine" else
+                   '<button class="btn alt" data-run="%s" type="button">Run now</button>' % html.escape(task.get("id", "")))
+        cards.append(
+            '<div class="card"><b>%s</b><small>%s  |  %s  |  next: %s</small>%s'
+            '<div class="row">%s<button class="btn danger" data-del="%s" type="button">Delete</button></div></div>'
+            % (html.escape(task.get("text", "Task")), html.escape(kind),
+               html.escape(repeat), html.escape(due), last, run_btn, html.escape(task.get("id", "")))
+        )
+    if not cards:
+        cards.append('<p class="empty">No scheduled tasks yet. Add one above and Clicker will do it for you.</p>')
+    page = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#04121f"><title>Scheduled tasks - Clicker</title><style>
+*{box-sizing:border-box}body{margin:0;padding:18px;font-family:'Segoe UI',system-ui,Arial,sans-serif;
+background:radial-gradient(circle at 50% -10%,#0e4a63 0,transparent 55%),#030a14;color:#e6fbff;min-height:100vh}
+h1{color:#22d3ee;font-size:22px;margin:6px 0 4px}h2{color:#22d3ee;font-size:18px;margin:0 0 8px}
+p,small{color:#a5f3fc;line-height:1.5}.card{background:#0b1f33;border:1px solid rgba(34,211,238,.35);
+border-radius:16px;padding:14px;margin:10px 0}.card small{display:block;color:#7dd3fc;margin-top:3px}
+.empty{background:#0b1f33;border-radius:14px;padding:14px}label{display:block;color:#7dd3fc;font-size:13px;margin-top:8px}
+input,textarea,select{width:100%;background:#04121f;color:#e6fbff;border:1px solid rgba(34,211,238,.45);
+border-radius:12px;padding:11px;font-size:16px;margin-top:3px}textarea{min-height:82px}
+.btn{display:inline-block;text-align:center;background:#0e7490;color:#fff;border:0;border-radius:999px;
+padding:11px 16px;font-size:15px;font-weight:700;text-decoration:none;cursor:pointer;margin:4px 6px 4px 0}
+.btn.alt{background:#164e63}.btn.danger{background:#7f1d1d}.btn.big{width:100%;padding:14px}.row{display:flex;flex-wrap:wrap;gap:4px}
+#msg{color:#fde68a;margin-top:8px}a.back{display:inline-block;margin-top:10px;color:#22d3ee;text-decoration:none;font-weight:700}
+</style></head><body>
+<h1>Scheduled tasks</h1><p>Set a task once. Clicker does it by itself at that time on your PC. Daily tasks repeat every day.</p>
+<div class="card"><h2>New task</h2>
+<label>Task name<input id="taskTitle" placeholder="Morning plan" maxlength="80"></label>
+<label>What should Clicker do?<textarea id="taskPrompt" placeholder="Check my schedule and reminders, then give me a short plan for today." maxlength="1200"></textarea></label>
+<label>Time (your PC clock)<input id="taskTime" type="time" value="09:00"></label>
+<label>Repeat<select id="taskRepeat"><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon to Fri)</option><option value="weekly">Every week</option><option value="none">Once</option></select></label>
+<label>Start date (optional)<input id="taskDate" type="date"></label>
+<button class="btn big" id="saveTask" type="button">Save scheduled task</button>
+<div id="msg"></div></div>
+<p><small>Clicker must be open on your PC to run a task. If the PC is off at that time, Clicker runs the task when it opens next. Each task has Run now and Delete buttons.</small></p>
+<h2>My tasks</h2>__CARDS__
+<a class="back" href="/?code=__CODE__">Back to Clicker</a>
+<script>
+var code = "__CODE__";
+function post(path, body){
+  return fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({code: code}, body || {}))}).then(function(r){ return r.json(); });
+}
+var msg = document.getElementById('msg');
+document.getElementById('saveTask').addEventListener('click', async function(){
+  var title = document.getElementById('taskTitle').value.trim();
+  var prompt = document.getElementById('taskPrompt').value.trim();
+  var time = document.getElementById('taskTime').value;
+  var repeat = document.getElementById('taskRepeat').value;
+  var date = document.getElementById('taskDate').value;
+  if(!prompt && !title){ msg.textContent = 'Tell Clicker what to do first.'; return; }
+  if(!time){ msg.textContent = 'Pick a time first.'; return; }
+  this.disabled = true; msg.textContent = 'Saving...';
+  try{
+    var d = await post('/api/tasks/add', {title: title, prompt: prompt || title, time: time, repeat: repeat, date: date});
+    if(!d.ok) throw new Error(d.error || 'Could not save the task');
+    msg.textContent = 'Saved. Next run: ' + d.task.due.replace('T', ' ').slice(0, 16) + '. Clicker will do it for you.';
+    setTimeout(function(){ location.reload(); }, 900);
+  }catch(e){ msg.textContent = 'Problem: ' + e.message; this.disabled = false; }
+});
+document.querySelectorAll('[data-del]').forEach(function(b){ b.addEventListener('click', async function(){
+  if(!confirm('Delete this scheduled task?')) return;
+  try{ var d = await post('/api/tasks/delete', {id: b.getAttribute('data-del')}); if(!d.ok) throw new Error(d.error || 'Problem'); location.reload(); }catch(e){ msg.textContent = 'Problem: ' + e.message; }
+}); });
+document.querySelectorAll('[data-run]').forEach(function(b){ b.addEventListener('click', async function(){
+  this.disabled = true;
+  try{ var d = await post('/api/tasks/run', {id: b.getAttribute('data-run')}); if(!d.ok) throw new Error(d.error || 'Problem'); msg.textContent = 'Clicker is starting that task now.'; }catch(e){ msg.textContent = 'Problem: ' + e.message; this.disabled = false; }
+}); });
+</script></body></html>"""
+    return (page.replace("__CARDS__", "".join(cards))
+            .replace("__CODE__", quote(code, safe="")))
+
+
+def _task_json(entry):
+    return {
+        "id": entry.get("id", ""), "text": entry.get("text", ""),
+        "prompt": entry.get("prompt", "") or entry.get("text", ""),
+        "due": entry.get("due", ""), "repeat": entry.get("repeat", "none"),
+        "kind": entry.get("kind", "reminder"), "runs": int(entry.get("runs", 0) or 0),
+        "last_run": entry.get("last_run", ""), "last_result": entry.get("last_result", ""),
+    }
+
+
+def get_mac():
+    try:
+        node = uuid.getnode()
+        if (node >> 40) % 2:
+            return ""
+        return ":".join("%02X" % ((node >> shift) & 0xFF) for shift in range(40, -8, -8))
+    except Exception:
+        return ""
+
+
+def find_openssl():
+    found = shutil.which("openssl")
+    if found:
+        return found
+    for candidate in (
+        r"C:\Program Files\Git\usr\bin\openssl.exe",
+        r"C:\Program Files\Git\mingw64\bin\openssl.exe",
+        r"C:\Program Files\Git\ucrt64\bin\openssl.exe",
+        r"C:\Program Files\OpenSSL-Win64\bin\openssl.exe",
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _short_path(path):
+    """Give Windows 8.3 short path so openssl works inside folders with spaces."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(600)
+        length = ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, 600)
+        if length:
+            return buf.value
+    except Exception:
+        pass
+    return str(path)
+
+
+def ensure_cert(ip, folder=None):
+    """Make (or reuse) a self-signed certificate for this IP. Returns (cert_pem, key_pem) or None."""
+    openssl = find_openssl()
+    if not openssl:
+        return None
+    folder = folder or os.path.join(config_mod.data_dir(), "phone_cert")
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        return None
+    cert = os.path.join(folder, "cert.pem")
+    key = os.path.join(folder, "key.pem")
+    info = os.path.join(folder, "info.json")
+    try:
+        with open(info, encoding="utf-8") as f:
+            saved = json.load(f)
+    except Exception:
+        saved = {}
+    if saved.get("ip") == ip and os.path.isfile(cert) and os.path.isfile(key):
+        return cert, key
+    san = "subjectAltName=IP:%s,IP:127.0.0.1,DNS:localhost" % ip
+    cmd = [openssl, "req", "-x509", "-newkey", "rsa:2048", "-keyout", "key.pem", "-out", "cert.pem",
+           "-days", "825", "-nodes", "-subj", "/CN=Clicker Remote", "-addext", san]
+    work = tempfile.mkdtemp(prefix="clicker_cert_")
+    try:
+        try:
+            res = subprocess.run(cmd, cwd=_short_path(work), capture_output=True, text=True, timeout=90,
+                                 creationflags=CREATE_NO_WINDOW)
+        except Exception:
+            return None
+        if res.returncode != 0:
+            return None
+        for name in ("cert.pem", "key.pem"):
+            src = os.path.join(work, name)
+            if not os.path.isfile(src):
+                return None
+            shutil.copyfile(src, os.path.join(folder, name))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    try:
+        with open(info, "w", encoding="utf-8") as f:
+            json.dump({"ip": ip}, f)
+    except OSError:
+        pass
+    if not (os.path.isfile(cert) and os.path.isfile(key)):
+        return None
+    return cert, key
+
+
+def icon_png(size=192):
+    """Draw the Clicker app icon: a Jarvis-style arc reactor with a mouse cursor clicking its core."""
+    import math
+
+    size = int(size)
+    if size in _ICON_CACHE:
+        return _ICON_CACHE[size]
+    try:
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    except Exception:
+        return b""
+    S = max(512, min(1024, size * 4))
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    grad = Image.new("RGBA", (S, S))
+    gd = ImageDraw.Draw(grad)
+    for y in range(S):
+        t = y / float(max(1, S - 1))
+        gd.line([(0, y), (S, y)], fill=(int(3 + 2 * t), int(12 + 26 * t), int(28 + 34 * t), 255))
+    round_mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(round_mask).rounded_rectangle([0, 0, S - 1, S - 1], radius=int(S * 0.23), fill=255)
+    img.paste(grad, (0, 0), round_mask)
+    cx = cy = S * 0.5
+    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    for r, a in ((0.43, 55), (0.34, 85), (0.25, 120), (0.16, 170)):
+        rr = r * S
+        gd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=(34, 211, 238, a))
+    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.055))
+    img.paste(glow, (0, 0), ImageChops.multiply(glow.split()[3], round_mask))
+    d = ImageDraw.Draw(img)
+    cyan = (34, 211, 238, 255)
+    bright = (165, 243, 252, 255)
+    deep = (14, 116, 144, 255)
+    white = (255, 255, 255, 255)
+
+    def ring(r, color, width):
+        rr = r * S
+        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=color, width=max(1, int(width * S)))
+
+    ring(0.405, (34, 211, 238, 210), 0.016)
+    rr = 0.335 * S
+    w = max(2, int(0.050 * S))
+    for i in range(12):
+        start = i * 30 - 84
+        d.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=start, end=start + 20,
+              fill=(bright if i % 2 == 0 else cyan), width=w)
+    ring(0.245, bright, 0.020)
+    w_sp = max(2, int(0.022 * S))
+    for i in range(8):
+        ang = math.radians(i * 45 + 22.5)
+        d.line([(cx + math.cos(ang) * 0.180 * S, cy + math.sin(ang) * 0.180 * S),
+                (cx + math.cos(ang) * 0.245 * S, cy + math.sin(ang) * 0.245 * S)], fill=cyan, width=w_sp)
+    for r, col in ((0.155, deep), (0.150, cyan), (0.105, bright), (0.060, white)):
+        rr = r * S
+        d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=col)
+    tx, ty = cx - 0.012 * S, cy - 0.018 * S
+    for ang in (188, 214, 240):
+        rad = math.radians(ang)
+        d.line([(tx + math.cos(rad) * 0.135 * S, ty + math.sin(rad) * 0.135 * S),
+                (tx + math.cos(rad) * 0.195 * S, ty + math.sin(rad) * 0.195 * S)], fill=white,
+               width=max(2, int(0.022 * S)))
+    rel = [(0, 0), (0, 0.30), (0.070, 0.235), (0.125, 0.345), (0.185, 0.320), (0.132, 0.212), (0.228, 0.212)]
+    pts = [(tx + px * S, ty + py * S) for px, py in rel]
+    shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).polygon([(x + 0.018 * S, y + 0.024 * S) for x, y in pts], fill=(0, 0, 0, 150))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(S * 0.012))
+    img.paste(shadow, (0, 0), ImageChops.multiply(shadow.split()[3], round_mask))
+    d = ImageDraw.Draw(img)
+    d.polygon(pts, fill=(240, 253, 255, 255))
+    d.line(pts + [pts[0]], fill=(2, 16, 30, 255), width=max(2, int(0.026 * S)), joint="curve")
+    out = img.resize((size, size), Image.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    data = buf.getvalue()
+    _ICON_CACHE[size] = data
+    return data
+
+
+def manifest(accent=None):
+    pal = accent or {}
+    icons = [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+    if icon_png(192):
+        icons = [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ] + icons
+    return {
+        "name": "Clicker Remote",
+        "short_name": "Clicker",
+        "description": "Talk to Clicker from your phone.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "portrait",
+        "background_color": pal.get("dark", "#030a14"),
+        "theme_color": pal.get("dark", "#04121f"),
+        "icons": icons,
+    }
+
+
+def themed_page(secure_url, accent=None):
+    """Phone page with the user's Jarvis color applied."""
+    page = PHONE_PAGE.replace("__SECURE_URL__", secure_url or "")
+    if accent:
+        page = (page
+                .replace("#22d3ee", accent.get("core", "#22d3ee"))
+                .replace("#a5f3fc", accent.get("bright", "#a5f3fc"))
+                .replace("#0e7490", accent.get("ring", "#0e7490"))
+                .replace("#04121f", accent.get("dark", "#04121f"))
+                .replace("#030a14", accent.get("dark", "#030a14"))
+                .replace("#081b2e", accent.get("panel", "#081b2e"))
+                .replace("#0b1f33", accent.get("panel", "#0b1f33"))
+                .replace("#0b1020", accent.get("dark", "#0b1020"))
+                .replace("#0e4a63", accent.get("ring", "#0e4a63"))
+                .replace("#0b3a4f", accent.get("edge", "#0b3a4f")))
+    return page
+
+
+PHONE_PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#04121f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Clicker">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>Clicker Remote</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:'Segoe UI',system-ui,Arial,sans-serif;background:radial-gradient(circle at 50% -10%,#0e4a63 0,transparent 55%),radial-gradient(circle at 100% 100%,#0b3a4f 0,transparent 45%),#030a14;color:#e6fbff}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.6)}100%{box-shadow:0 0 0 16px rgba(239,68,68,0)}}
+@keyframes glow{0%,100%{box-shadow:0 0 8px #22d3ee}50%{box-shadow:0 0 18px #22d3ee}}
+@keyframes bounce{0%,100%{height:5px}50%{height:20px}}
+body{display:flex;flex-direction:column;height:100dvh;overscroll-behavior:none}
+button,a,input{touch-action:manipulation}
+header{padding:14px 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(34,211,238,.22);padding-top:calc(14px + env(safe-area-inset-top))}
+.dot{width:12px;height:12px;border-radius:50%;background:#22d3ee;box-shadow:0 0 12px #22d3ee;flex:0 0 auto;animation:glow 2.4s ease-in-out infinite}
+header h1{font-size:18px;margin:0;font-weight:800;white-space:nowrap;letter-spacing:1px}
+header small{color:#7dd3fc;margin-left:auto}
+#secure{background:#14532d;color:#dcfce7;padding:9px 14px;font-size:13px;text-align:center}
+#secure a{color:#fef08a;font-weight:700;text-decoration:underline}
+#log{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:86%;padding:11px 14px;border-radius:18px;line-height:1.45;font-size:15px;white-space:pre-wrap;word-wrap:break-word;word-break:break-word}
+.me{align-self:flex-end;background:linear-gradient(135deg,#0e7490,#0891b2);border-bottom-right-radius:6px}
+.bot{align-self:flex-start;background:rgba(8,27,46,.94);border:1px solid rgba(34,211,238,.28);border-bottom-left-radius:6px}
+.work{align-self:flex-start;color:#7dd3fc;font-style:italic}
+#chips{display:flex;gap:8px;overflow-x:auto;padding:8px 12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#chips button{flex:0 0 auto;min-height:40px;background:rgba(11,31,51,.92);color:#d9f6fd;border:1px solid rgba(34,211,238,.24);border-radius:999px;padding:8px 14px;font-size:13px;cursor:pointer}
+#chips button:active{background:#0e7490}
+form{display:flex;gap:8px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));border-top:1px solid rgba(34,211,238,.18);background:rgba(3,10,20,.78)}
+#text{flex:1;min-width:0;background:#0b1f33;border:1px solid rgba(34,211,238,.3);color:#e6fbff;border-radius:999px;padding:12px 16px;font-size:16px;outline:none}
+form button{border:0;border-radius:50%;width:48px;height:48px;font-size:17px;font-weight:700;cursor:pointer;flex:0 0 auto}
+#send{background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f}
+#talk{background:radial-gradient(circle,#22d3ee 0,#0e7490 75%);color:#04121f;border:1px solid #a5f3fc;font-size:12px;font-weight:800;box-shadow:0 0 14px rgba(34,211,238,.55)}
+#talk.on{background:radial-gradient(circle,#fca5a5 0,#dc2626 80%);color:#fff;border-color:#fecaca;animation:pulse 1.2s infinite}
+.chiprow{display:flex;justify-content:space-between;align-items:center;padding:0 14px;color:#7dd3fc;font-size:12px}
+.chiprow label{display:flex;align-items:center;gap:6px;min-height:32px}
+.wave{display:flex;gap:4px;align-items:center;justify-content:center;height:26px;padding:2px 0;color:#22d3ee}
+.wave[hidden]{display:none}
+.wave i{display:block;width:3px;height:6px;background:linear-gradient(180deg,#a5f3fc,#22d3ee);border-radius:2px;animation:bounce .9s ease-in-out infinite}
+.wave i:nth-child(2){animation-delay:.1s}.wave i:nth-child(3){animation-delay:.2s}.wave i:nth-child(4){animation-delay:.3s}.wave i:nth-child(5){animation-delay:.4s}.wave i:nth-child(6){animation-delay:.5s}.wave i:nth-child(7){animation-delay:.25s}
+#callBtn{background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f;border:0;border-radius:999px;padding:6px 14px;font-size:12px;font-weight:800;min-height:32px;cursor:pointer}
+#callOverlay{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;background:radial-gradient(circle at 50% 30%,#0e4a63 0,transparent 60%),#030a14;color:#e6fbff;text-align:center}
+#callOverlay[hidden]{display:none}
+#callOrb{width:126px;height:126px;border-radius:50%;background:radial-gradient(circle,#a5f3fc 0,#22d3ee 30%,#0e7490 68%,#04121f 100%);box-shadow:0 0 30px rgba(34,211,238,.7);animation:glow 2s ease-in-out infinite}
+#callOrb.on{animation:glow .9s ease-in-out infinite}
+#callState{font-size:15px;letter-spacing:1px;color:#a5f3fc;min-height:20px}
+#callTime{font-size:26px;font-weight:800;letter-spacing:2px}
+#callText{max-width:520px;font-size:15px;line-height:1.45;min-height:48px}
+#hangBtn{background:radial-gradient(circle,#fca5a5,#dc2626);color:#fff;border:2px solid #fecaca;border-radius:999px;padding:12px 34px;font-size:16px;font-weight:800;cursor:pointer;animation:pulse 1.2s infinite}
+</style>
+</head>
+<body>
+<header><span class="dot" id="dot"></span><h1>Clicker Remote</h1><small id="who">connecting...</small></header>
+<div id="wave" class="wave" hidden><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div id="log"></div>
+<div class="chiprow"><span>Quick actions</span><span style="display:flex;gap:10px;align-items:center"><button id="callBtn" type="button">Call Clicker</button><label><input type="checkbox" id="speak" checked> Speak replies</label></span></div>
+<div id="chips">
+<button data-say="Help me plan my day. Ask me what I need to do, then make a simple plan and set reminders for the important things.">Plan my day</button>
+<button data-say="What is on my schedule and reminders today?">My schedule</button>
+<button data-say="Help me plan my stream schedule for this week and set reminders before each stream.">Stream schedule</button>
+<button data-say="Where did I leave off on my projects? Check what you remember and tell me the next step.">Where did I leave off?</button>
+<button data-say="Brainstorm 3 game ideas with me: ask me two quick questions, then pitch 3 fun concepts and help me pick one.">Brainstorm a game</button>
+<button data-say="Vibe code a fun little game from this idea: a neon cat that dashes across rooftops. Pick the best kind, build it, test it, share it, and tell me the link.">Vibe code</button>
+<button data-say="Stream check: tell me who I am as a streamer, be honest about my popularity, and give me a 7-day plan to grow.">Stream check</button>
+<button data-say="Take a screenshot and tell me what is on my PC screen.">Screenshot</button>
+<button data-say="Improve my latest game: make the levels better, polish the art, test it, and share it again.">Improve game</button>
+<button id="wake">Wake PC help</button>
+<button id="installApp">Install Android app</button>
+<button id="gamesBtn">My games</button>
+<button id="makeGameBtn">Make a game</button>
+<button id="phoneControlBtn">Phone control</button>
+<button id="scheduleBtn">Schedule tasks</button>
+<button id="stopBtn">Stop</button>
+</div>
+<div id="phoneCtl" hidden style="position:fixed;inset:0;z-index:60;background:rgba(2,10,20,.96);padding:18px;overflow:auto;color:#e6fbff">
+  <h2 style="color:#22d3ee;margin:4px 0 8px">Phone control</h2>
+  <p id="pcNote" style="color:#a5f3fc">Open any app on your phone, including games from Google Play, then read the screen and tap buttons from the Clicker bubble or here.</p>
+  <div id="pcStatus" style="color:#fde68a;margin:8px 0"></div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+    <button id="pcAccess" type="button">1. Turn on phone control</button>
+    <button id="pcOverlay" type="button">2. Allow floating bubble</button>
+    <button id="pcShow" type="button">3. Show floating bubble</button>
+    <button id="pcClose" type="button">Close</button>
+  </div>
+  <p style="color:#7dd3fc;font-size:13px">Only the Clicker Android app can control other apps. Chrome on the phone cannot. Android needs Accessibility and Display over other apps permissions. Some games block automation or need a human player; Clicker cannot make payments or earn rewards.</p>
+  <div id="pcApps"></div>
+</div>
+<div id="callOverlay" hidden>
+  <div id="callOrb"></div>
+  <div id="callState">Calling Clicker...</div>
+  <div id="callTime">00:00</div>
+  <div id="callText"></div>
+  <button id="hangBtn" type="button">Hang up</button>
+  <div style="font-size:12px;color:#7dd3fc">Free voice call over your Wi-Fi. Not a phone number.</div>
+</div>
+<form id="form">
+<input id="text" placeholder="Ask Clicker anything..." autocomplete="off" autocapitalize="sentences" enterkeyhint="send">
+<button type="button" id="talk" title="Talk">Talk</button>
+<button type="submit" id="send">Send</button>
+</form>
+<script>
+(function(){
+const $ = (id) => document.getElementById(id);
+const SECURE = "__SECURE_URL__";
+const log = $('log');
+const wave = $('wave');
+function waveOn(on){ wave.hidden = !on; }
+if (location.protocol === 'http:' && SECURE) {
+  const bar = document.createElement('div');
+  bar.id = 'secure';
+  bar.appendChild(document.createTextNode('Voice and app install need the secure link. '));
+  const a = document.createElement('a');
+  a.href = SECURE; a.textContent = 'Open secure link';
+  bar.appendChild(a);
+  document.body.insertBefore(bar, $('log'));
+}
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+}
+let code = new URLSearchParams(location.search).get('code') || localStorage.getItem('clickerCode') || '';
+function askCode(){
+  if(!code){ code = prompt('Enter the Clicker code shown on your PC:') || ''; }
+  code = code.trim().toUpperCase();
+  if(code) localStorage.setItem('clickerCode', code);
+  return code;
+}
+askCode();
+function add(cls, text){ const d=document.createElement('div'); d.className='msg '+cls; d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight; return d; }
+add('bot', 'Hi! I am Clicker. Type or tap Talk to chat with me from your phone. Ask me to code, build a game, brainstorm, or check your stream.');
+async function api(path, body){
+  const res = await fetch(path, {method: 'POST', headers: {'Content-Type':'application/json','X-Clicker-Code': code}, body: JSON.stringify(Object.assign({code: code}, body || {}))});
+  if(res.status === 403){ code=''; localStorage.removeItem('clickerCode'); askCode(); throw new Error('Wrong code. Check the Clicker window on your PC.'); }
+  const data = await res.json();
+  if(!data.ok) throw new Error(data.error || 'Something went wrong.');
+  return data;
+}
+const Android = window.ClickerAndroid || null;
+let heardCb = null, listenEndCb = null, listenErrCb = null, spokeCb = null, rec = null, speakGen = 0;
+window.clickerHeard = (t)=>{ const cb=heardCb; heardCb=null; listenEndCb=null; listenErrCb=null; if(cb) cb(t||''); };
+window.clickerListenStopped = ()=>{ heardCb=null; const cb=listenEndCb; listenEndCb=null; listenErrCb=null; if(cb) cb(); };
+window.clickerListenError = (m)=>{ heardCb=null; listenEndCb=null; const cb=listenErrCb; listenErrCb=null; if(cb) cb(m||'Mic problem'); };
+window.clickerSpokeDone = ()=>{ const cb=spokeCb; spokeCb=null; if(cb) cb(); };
+function canListen(){ return !!Android || !!(window.SpeechRecognition || window.webkitSpeechRecognition); }
+function speakNative(text, done){
+  const gen = ++speakGen;
+  const finish = ()=>{ if(gen === speakGen && done) done(); };
+  if(Android){ spokeCb = finish; try{ Android.speak(text); }catch(e){ spokeCb=null; finish(); } return; }
+  if(!('speechSynthesis' in window)){ finish(); return; }
+  try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.05; u.onend=finish; u.onerror=finish; speechSynthesis.speak(u); }catch(e){ finish(); }
+}
+function stopSpeaking(){ speakGen++; spokeCb=null; if(Android){ try{ Android.stopSpeak(); }catch(e){} } if('speechSynthesis' in window){ try{ speechSynthesis.cancel(); }catch(e){} } }
+function speak(text, done){
+  if(!$('speak').checked){ waveOn(false); if(done) done(); return; }
+  waveOn(true);
+  speakNative(text, ()=>{ waveOn(false); if(done) done(); });
+}
+function speakNow(text, done){ speakNative(text, ()=>{ if(done) done(); }); }
+function listenOnce(onText, onEnd, onError){
+  heardCb = onText ? (t)=>{ listenEndCb=null; onText(t); } : null;
+  listenEndCb = onEnd || null;
+  listenErrCb = onError || null;
+  if(Android){ try{ Android.listen(); }catch(e){ listenEndCb=null; if(onError) onError('Mic problem'); } return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ listenEndCb=null; if(onError) onError('Voice input is not available in this browser. Type your message instead. Chrome on Android supports Talk over the secure link.'); return; }
+  if(!window.isSecureContext){ listenEndCb=null; if(onError) onError('Voice needs the secure link. Tap "Open secure link" at the top, accept the warning once, then tap Talk again.'); return; }
+  rec = new SR(); rec.lang = 'en-GB'; rec.interimResults = false; rec.maxAlternatives = 1;
+  rec.onstart = ()=>{};
+  rec.onend = ()=>{ const cb=listenEndCb; listenEndCb=null; if(cb) cb(); };
+  rec.onerror = (e)=>{
+    if(e.error === 'not-allowed' || e.error === 'service-not-allowed'){ window.clickerListenError('Mic permission was blocked. Allow the microphone for this page in Chrome, then try again.'); }
+    else if(e.error === 'network'){ window.clickerListenError('The phone speech service could not be reached. Check internet, or type instead.'); }
+    else if(e.error !== 'aborted' && e.error !== 'no-speech'){ window.clickerListenError('Mic problem: ' + e.error); }
+  };
+  rec.onresult = (e)=>{ const t = e.results[0][0].transcript; const cb=heardCb; heardCb=null; if(cb) cb(t); };
+  try{ rec.start(); }catch(e){ window.clickerListenStopped(); }
+}
+function stopListening(){ heardCb=null; listenEndCb=null; if(Android){ try{ Android.stopListen(); }catch(e){} } if(rec){ try{ rec.stop(); }catch(e){} } }
+let sending=false;
+async function send(text){
+  text = (text || '').trim();
+  if(!text || sending) return;
+  add('me', text);
+  const work = add('work', 'Clicker is thinking...');
+  sending = true;
+  waveOn(true);
+  try{
+    if(!code) askCode();
+    const data = await api('/api/ask', {text: text});
+    work.remove();
+    add('bot', data.reply);
+    speak(data.reply);
+  }catch(err){
+    work.remove();
+    waveOn(false);
+    add('bot', 'Problem: ' + err.message);
+  }finally{ sending=false; }
+}
+$('form').addEventListener('submit', (e)=>{ e.preventDefault(); const t=$('text').value; $('text').value=''; send(t); });
+document.querySelectorAll('#chips button[data-say]').forEach(b=> b.addEventListener('click', ()=> send(b.getAttribute('data-say'))));
+$('stopBtn').addEventListener('click', async ()=>{ try{ await api('/api/stop', {}); add('bot','Stopped.'); }catch(e){ add('bot','Problem: '+e.message); } });
+$('installApp').addEventListener('click', ()=>{
+  if(!code) askCode();
+  location.href = '/app.apk?code=' + encodeURIComponent(code);
+});
+$('gamesBtn').addEventListener('click', ()=>{
+  if(!code) askCode();
+  location.href = '/games?code=' + encodeURIComponent(code);
+});
+$('makeGameBtn').addEventListener('click', ()=>{
+  if(!code) askCode();
+  location.href = '/games?code=' + encodeURIComponent(code) + '&make=1';
+});
+$('scheduleBtn').addEventListener('click', ()=>{
+  if(!code) askCode();
+  location.href = '/schedule?code=' + encodeURIComponent(code);
+});
+function pcRefresh(){
+  const status = $('pcStatus'), note = $('pcNote'), box = $('pcApps');
+  if(!Android || !Android.phoneControlInfo){
+    note.textContent = 'Phone control works inside the Clicker Android app. Tap Install Android app, open Clicker.apk, then paste your phone link.';
+    status.textContent = ''; box.innerHTML = '';
+    return;
+  }
+  let info = {};
+  try{ info = JSON.parse(Android.phoneControlInfo()); }catch(e){}
+  note.textContent = 'Open any app on your phone, including games from Google Play. Turn on phone control and the floating bubble, then open a game and tap the Clicker bubble to read the screen and tap its buttons.';
+  status.textContent = (info.enabled ? 'Phone control: ON. ' : 'Phone control: OFF. ') + (info.overlay ? 'Floating bubble: allowed.' : 'Floating bubble: not allowed yet.');
+  box.innerHTML = '';
+  if(!info.enabled){ return; }
+  let apps = [];
+  try{ apps = JSON.parse(Android.listApps()); }catch(e){}
+  apps.forEach(function(a){
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = 'Open ' + a.name;
+    b.style.cssText = 'margin:4px 6px 4px 0;padding:8px 12px;border-radius:12px;border:1px solid #22d3ee;background:#0b1f33;color:#e6fbff';
+    b.addEventListener('click', function(){ try{ Android.openApp(a.package); }catch(e){ add('bot', 'Could not open that app.'); } });
+    box.appendChild(b);
+  });
+}
+$('phoneControlBtn').addEventListener('click', ()=>{ $('phoneCtl').hidden = false; pcRefresh(); });
+$('pcClose').addEventListener('click', ()=>{ $('phoneCtl').hidden = true; });
+$('pcAccess').addEventListener('click', ()=>{ if(Android && Android.openPhoneControlSettings) Android.openPhoneControlSettings(); });
+$('pcOverlay').addEventListener('click', ()=>{ if(Android && Android.openOverlaySettings) Android.openOverlaySettings(); });
+$('pcShow').addEventListener('click', ()=>{
+  if(!Android || !Android.showPhoneBubble){ add('bot', 'Phone control needs the Clicker Android app. Tap Install Android app, open Clicker.apk, then paste your phone link.'); return; }
+  let r = 'shown';
+  try{ r = Android.showPhoneBubble(); }catch(e){}
+  if(r === 'overlay'){ add('bot', 'Allow Display over other apps for Clicker, then tap Show floating bubble again.'); }
+  pcRefresh();
+});
+document.addEventListener('visibilitychange', ()=>{ if(!$('phoneCtl').hidden) pcRefresh(); });
+$('wake').addEventListener('click', async ()=>{
+  try{
+    const res = await fetch('/api/wake?code=' + encodeURIComponent(code));
+    const d = await res.json();
+    if(!d.ok) throw new Error(d.error || 'No info');
+    add('bot', 'Wake my PC\nPC IP: ' + d.ip + '\nPC MAC: ' + (d.mac || 'see your network settings') + '\nClicker port: ' + d.port + '\n\n' + d.steps.map((s,i)=> (i+1) + '. ' + s).join('\n'));
+  }catch(e){   add('bot','Problem: ' + e.message); }
+});
+let listingTalk = false;
+const talk = $('talk');
+if(!canListen()){ talk.style.opacity = '0.45'; }
+function setTalkUi(on){ listingTalk = on; talk.classList.toggle('on', on); talk.textContent = on ? 'Stop' : 'Talk'; waveOn(on); }
+talk.addEventListener('click', ()=>{
+  if(listingTalk){ stopListening(); setTalkUi(false); return; }
+  if(!canListen()){ add('bot', 'Voice input is not available here. Type your message instead. Chrome on Android supports Talk over the secure link.'); return; }
+  if(!Android && !window.isSecureContext){ add('bot', 'Voice needs the secure link. Tap "Open secure link" at the top, accept the warning once, then tap Talk again.'); return; }
+  setTalkUi(true);
+  listenOnce(
+    (text)=>{ setTalkUi(false); send(text); },
+    ()=>{ if(listingTalk) setTalkUi(false); },
+    (err)=>{ if(listingTalk) setTalkUi(false); add('bot', 'Problem: ' + err); }
+  );
+});
+let inCall = false, callSecs = 0, callTimer = null;
+function callLabel(t){ $('callState').textContent = t; }
+function callTick(){ callSecs++; const m=String(Math.floor(callSecs/60)).padStart(2,'0'), s=String(callSecs%60).padStart(2,'0'); $('callTime').textContent = m + ':' + s; }
+function startCall(){
+  if(!canListen()){ add('bot', 'Voice calls need a microphone. Use Chrome on the secure link, or the Clicker app.'); return; }
+  if(!Android && !window.isSecureContext){ add('bot', 'Voice calls need the secure link. Tap "Open secure link" at the top, then try again.'); return; }
+  if(inCall) return;
+  if(listingTalk){ stopListening(); setTalkUi(false); }
+  stopSpeaking();
+  inCall = true; callSecs = 0; $('callTime').textContent = '00:00';
+  $('callOrb').classList.add('on'); $('callText').textContent = 'Connecting...'; callLabel('Calling Clicker...');
+  $('callOverlay').hidden = false;
+  if(callTimer) clearInterval(callTimer);
+  callTimer = setInterval(callTick, 1000);
+  setTimeout(async ()=>{
+    if(!inCall) return;
+    try{
+      if(!code) askCode();
+      const res = await fetch('/api/status?code=' + encodeURIComponent(code));
+      const d = await res.json();
+      if(!d.ok) throw new Error(d.error || 'Check the Clicker code.');
+    }catch(err){
+      callLabel('Not connected'); $('callText').textContent = 'Problem: ' + err.message;
+      setTimeout(()=>{ if(inCall) endCall(); }, 1800);
+      return;
+    }
+    if(!inCall) return;
+    callLabel('Connected'); waveOn(true);
+    const greet = 'Hello! It is Clicker. How is your day going?';
+    $('callText').textContent = 'Clicker: ' + greet; add('bot', greet);
+    speakNow(greet, ()=>{ setTimeout(()=>{ if(inCall) callHearYou(); }, 350); });
+  }, 500);
+}
+function callHearYou(){
+  if(!inCall) return;
+  callLabel('Listening...'); waveOn(true);
+  let got = false;
+  listenOnce(
+    (text)=>{
+      if(got || !inCall) return; got = true;
+      if(!String(text || '').trim()){ setTimeout(()=>{ if(inCall) callHearYou(); }, 350); return; }
+      $('callText').textContent = 'You: ' + text; add('me', text);
+      callAskBot(text);
+    },
+    ()=>{ if(got || !inCall) return; got = true; setTimeout(()=>{ if(inCall) callHearYou(); }, 350); },
+    (err)=>{ if(got || !inCall) return; got = true; callLabel('Mic problem'); add('bot', 'Problem: ' + err); setTimeout(()=>{ if(inCall) endCall(); }, 1500); }
+  );
+}
+async function callAskBot(text){
+  callLabel('Clicker is thinking...');
+  try{
+    if(!code) askCode();
+    const data = await api('/api/ask', {text: text});
+    if(!inCall) return;
+    $('callText').textContent = 'Clicker: ' + data.reply; add('bot', data.reply);
+    callLabel('Clicker is speaking...');
+    speakNow(data.reply, ()=>{ setTimeout(()=>{ if(inCall) callHearYou(); }, 350); });
+  }catch(err){
+    if(!inCall) return;
+    callLabel('Problem'); add('bot', 'Problem: ' + err.message);
+    setTimeout(()=>{ if(inCall) callHearYou(); }, 1800);
+  }
+}
+function endCall(){
+  if(!inCall) return;
+  inCall = false; clearInterval(callTimer); stopListening(); stopSpeaking(); waveOn(false);
+  $('callOrb').classList.remove('on'); $('callOverlay').hidden = true; callLabel(''); $('callText').textContent = '';
+  api('/api/stop', {}).catch(()=>{});
+  add('bot', 'Call ended.');
+}
+$('callBtn').addEventListener('click', startCall);
+$('hangBtn').addEventListener('click', endCall);
+if(Android){
+  const b = document.createElement('button');
+  b.textContent = 'Change PC';
+  b.addEventListener('click', ()=>Android.changeServer());
+  $('chips').prepend(b);
+}
+async function ping(){
+  try{
+    const res = await fetch('/api/status?code=' + encodeURIComponent(code));
+    const d = await res.json();
+    $('dot').style.background = d.ok ? (d.busy ? '#f5c15c' : '#22d3ee') : '#ef4444';
+    $('who').textContent = d.ok ? (d.busy ? 'working...' : 'online') : 'check code';
+  }catch(e){ $('dot').style.background = '#ef4444'; $('who').textContent = 'offline'; }
+}
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const keepVisible = () => { log.scrollTop = log.scrollHeight; };
+  vv.addEventListener('resize', keepVisible);
+}
+ping(); setInterval(ping, 5000);
+})();
+</script>
+</body>
+</html>
+"""
+
+
+class PhoneServer:
+    """Serve the phone chat page on the local Wi-Fi. Protected by a short code. Optional HTTPS for voice and install."""
+
+    def __init__(self, app, port=None, code=None, bind=None, https_port=None, cert_folder=None):
+        try:
+            port = int(port if port is not None else app.cfg.get("phone_port", DEFAULT_PORT))
+        except (TypeError, ValueError):
+            port = DEFAULT_PORT
+        if https_port is None:
+            try:
+                https_port = int(app.cfg.get("phone_https_port", DEFAULT_HTTPS_PORT))
+            except (TypeError, ValueError, AttributeError):
+                https_port = DEFAULT_HTTPS_PORT
+        self.app = app
+        self.port = port
+        self.https_port = int(https_port or 0)
+        self.cert_folder = cert_folder
+        self.code = str(code if code is not None else app.cfg.get("phone_code", "") or "").strip().upper()
+        self.bind = bind
+        self.server = None
+        self.https_server = None
+        self.thread = None
+        self.https_thread = None
+        self.url = ""
+        self.secure_url = ""
+
+    def start(self):
+        if self.port <= 0:
+            return
+        code = self.code or make_code()
+        self.code = code
+        app = self.app
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _raw(self, status, data, ctype, cache="no-store"):
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", cache)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _json(self, status, payload):
+                self._raw(status, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
+
+            def _token(self, query, body):
+                token = ""
+                if isinstance(body, dict):
+                    token = body.get("code", "")
+                if not token:
+                    token = (parse_qs(query).get("code") or [""])[0]
+                if not token:
+                    token = self.headers.get("X-Clicker-Code", "")
+                return str(token or "").strip().upper()
+
+            def _allowed(self, token):
+                return bool(token) and token == self.server.clicker_code
+
+            def _body(self):
+                try:
+                    length = int(self.headers.get("Content-Length", "0") or 0)
+                except ValueError:
+                    length = 0
+                raw = self.rfile.read(length) if length > 0 else b""
+                try:
+                    data = json.loads(raw.decode("utf-8") or "{}")
+                    return data if isinstance(data, dict) else {}
+                except ValueError:
+                    return {}
+
+            def do_GET(self):
+                url = urlparse(self.path)
+                try:
+                    from . import theme as theme_mod
+                    pal = theme_mod.palette(getattr(getattr(self.server, "clicker_app", None), "cfg", None) or {})
+                except Exception:
+                    pal = None
+                if url.path in ("/", "/index.html"):
+                    page = themed_page(getattr(self.server, "clicker_https_url", "") or "", pal)
+                    self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                    return
+                if url.path == "/manifest.webmanifest":
+                    self._raw(200, json.dumps(manifest(pal)).encode("utf-8"), "application/manifest+json; charset=utf-8")
+                    return
+                if url.path == "/sw.js":
+                    self._raw(200, SW_JS.encode("utf-8"), "application/javascript; charset=utf-8")
+                    return
+                if url.path == "/icon.svg":
+                    self._raw(200, ICON_SVG.encode("utf-8"), "image/svg+xml", cache="public, max-age=86400")
+                    return
+                if url.path in ("/icon-192.png", "/icon-512.png"):
+                    data = icon_png(192 if "192" in url.path else 512)
+                    if not data:
+                        self._json(404, {"ok": False, "error": "No icon"})
+                        return
+                    self._raw(200, data, "image/png", cache="public, max-age=86400")
+                    return
+                if url.path in ("/games", "/games/"):
+                    code = (parse_qs(url.query).get("code") or [""])[0].strip().upper()
+                    if code != self.server.clicker_code:
+                        self._json(403, {"ok": False, "error": "Bad code"})
+                        return
+                    page = games_page_html(list_games(), code)
+                    self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                    return
+                if url.path in ("/schedule", "/schedule/"):
+                    code = (parse_qs(url.query).get("code") or [""])[0].strip().upper()
+                    if code != self.server.clicker_code:
+                        self._json(403, {"ok": False, "error": "Bad code"})
+                        return
+                    tasks = []
+                    store = getattr(self.server.clicker_app, "store", None)
+                    if store is not None:
+                        tasks = [r for r in store.list_reminders() if r.get("kind") == "routine"]
+                    page = schedule_page_html(tasks, code)
+                    self._raw(200, page.encode("utf-8"), "text/html; charset=utf-8")
+                    return
+                if url.path.startswith("/games/"):
+                    parts = [unquote(p) for p in url.path.split("/") if p]
+                    if len(parts) < 3 or parts[0] != "games" or parts[1].strip().upper() != self.server.clicker_code:
+                        self._raw(403, b"Bad code", "text/plain; charset=utf-8")
+                        return
+                    root = games_root()
+                    slug = parts[2]
+                    available = {g["name"] for g in list_games(root)}
+                    if slug not in available:
+                        self._raw(404, b"Game not found", "text/plain; charset=utf-8")
+                        return
+                    folder = os.path.realpath(os.path.join(root, slug))
+                    rel = parts[3:] or ["index.html"]
+                    if rel == ["manifest.webmanifest"]:
+                        title = next((g["title"] for g in list_games(root) if g["name"] == slug), slug)
+                        data = json.dumps(game_manifest(parts[1].strip().upper(), slug, title))
+                        self._raw(200, data.encode("utf-8"), "application/manifest+json; charset=utf-8")
+                        return
+                    if rel == ["sw.js"]:
+                        self._raw(200, GAME_SW_JS.encode("utf-8"), "application/javascript; charset=utf-8")
+                        return
+                    target = os.path.realpath(os.path.join(folder, *rel))
+                    if target != folder and not target.startswith(folder + os.sep):
+                        self._raw(403, b"Not allowed", "text/plain; charset=utf-8")
+                        return
+                    if os.path.isdir(target):
+                        target = os.path.join(target, "index.html")
+                    if not os.path.isfile(target):
+                        self._raw(404, b"File not found", "text/plain; charset=utf-8")
+                        return
+                    ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
+                    if target.lower().endswith(".js"):
+                        ctype = "application/javascript; charset=utf-8"
+                    elif ctype.startswith("text/") and "charset" not in ctype:
+                        ctype += "; charset=utf-8"
+                    try:
+                        with open(target, "rb") as f:
+                            data = f.read()
+                    except OSError:
+                        self._raw(404, b"File not found", "text/plain; charset=utf-8")
+                        return
+                    if target.lower().endswith((".html", ".htm")):
+                        title = next((g["title"] for g in list_games(root) if g["name"] == slug), slug)
+                        text = inject_game_pwa(data.decode("utf-8", "replace"), parts[1].strip().upper(), slug, title)
+                        data = text.encode("utf-8")
+                        ctype = "text/html; charset=utf-8"
+                        self._raw(200, data, ctype, cache="no-store")
+                        return
+                    self._raw(200, data, ctype)
+                    return
+                if url.path in ("/app.apk", "/clicker.apk"):
+                    if not self._allowed(self._token(url.query, {})):
+                        self._json(403, {"ok": False, "error": "Bad code"})
+                        return
+                    path = self.server.clicker_apk_path
+                    if not path:
+                        self._raw(404, b"Clicker.apk is not built yet. On the PC run: python make_apk.py",
+                                  "text/plain; charset=utf-8")
+                        return
+                    try:
+                        with open(path, "rb") as f:
+                            data = f.read()
+                    except OSError as exc:
+                        self._json(404, {"ok": False, "error": "Could not read the app file: %s" % exc})
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/vnd.android.package-archive")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Content-Disposition", 'attachment; filename="Clicker.apk"')
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                if not self._allowed(self._token(url.query, {})):
+                    self._json(403, {"ok": False, "error": "Bad code"})
+                    return
+                if url.path == "/api/status":
+                    self._json(200, {"ok": True, "busy": bool(getattr(self.server.clicker_app, "busy", False)), "name": "Clicker"})
+                    return
+                if url.path == "/api/tasks":
+                    store = getattr(self.server.clicker_app, "store", None)
+                    tasks = [r for r in store.list_reminders() if r.get("kind") == "routine"] if store is not None else []
+                    self._json(200, {"ok": True, "tasks": [_task_json(t) for t in tasks]})
+                    return
+                if url.path == "/api/wake":
+                    self._json(200, {
+                        "ok": True,
+                        "ip": get_lan_ip(),
+                        "mac": get_mac(),
+                        "port": self.server.clicker_port,
+                        "steps": [
+                            "Turn on Wake-on-LAN in the PC BIOS and in the network adapter: Device Manager > Network adapters > your adapter > Power Management > Allow this device to wake the computer.",
+                            "Install a free Wake-on-LAN app on your phone (for example Wake On Lan by Mike Webb on Android) and enter the MAC address and IP shown here.",
+                            "Make Clicker start with Windows: press Win+R, type shell:startup, press Enter, and put a shortcut to run.bat in that folder. Clicker starts again when the PC wakes.",
+                            "Clicker answers only while it is running and the PC is on or awake. A fully shut-down PC needs the router or an always-on device to send the wake packet.",
+                        ],
+                    })
+                    return
+                self._json(404, {"ok": False, "error": "Unknown path"})
+
+            def do_POST(self):
+                url = urlparse(self.path)
+                body = self._body()
+                if not self._allowed(self._token(url.query, body)):
+                    self._json(403, {"ok": False, "error": "Bad code"})
+                    return
+                if url.path == "/api/ask":
+                    text = str(body.get("text", "")).strip()
+                    if not text:
+                        self._json(400, {"ok": False, "error": "Say something first."})
+                        return
+                    try:
+                        if hasattr(app, "remote_ask"):
+                            speaker = getattr(app, "speaker", None)
+                            try:
+                                reply = app.remote_ask(text, speaker=speaker)
+                            except TypeError as exc:
+                                if "speaker" not in str(exc):
+                                    raise
+                                reply = app.remote_ask(text)
+                        else:
+                            app.post(lambda t=text: app.request_from_bridge(t))
+                            reply = "Sent to Clicker."
+                    except Exception as exc:
+                        self._json(500, {"ok": False, "error": str(exc)[:200]})
+                        return
+                    self._json(200, {"ok": True, "reply": reply})
+                    return
+                if url.path == "/api/tasks/add":
+                    from . import memory as memory_mod
+                    store = getattr(self.server.clicker_app, "store", None)
+                    if store is None:
+                        self._json(500, {"ok": False, "error": "Clicker is not ready."})
+                        return
+                    prompt = str(body.get("prompt", "")).strip()[:1200]
+                    title = str(body.get("title", "")).strip()[:80]
+                    time_text = str(body.get("time", "")).strip()
+                    repeat = str(body.get("repeat", "daily")).strip().lower() or "daily"
+                    date_text = str(body.get("date", "")).strip()
+                    if not prompt and not title:
+                        self._json(400, {"ok": False, "error": "Tell Clicker what to do first."})
+                        return
+                    if repeat not in ("daily", "weekdays", "weekly", "none"):
+                        self._json(400, {"ok": False, "error": "Use daily, weekdays, weekly or once."})
+                        return
+                    try:
+                        due = memory_mod.next_scheduled_due(time_text, repeat, date_text)
+                        entry = store.add_reminder(title or prompt[:80], due.isoformat(), repeat,
+                                                   kind="routine", prompt=prompt or title)
+                    except Exception as exc:
+                        self._json(400, {"ok": False, "error": str(exc)[:200]})
+                        return
+                    self._json(200, {"ok": True, "task": _task_json(entry)})
+                    return
+                if url.path == "/api/tasks/delete":
+                    store = getattr(self.server.clicker_app, "store", None)
+                    rid = str(body.get("id", "")).strip()
+                    entry = store.get_reminder(rid) if store is not None else None
+                    if not entry or entry.get("kind") != "routine":
+                        self._json(404, {"ok": False, "error": "No scheduled task has that id."})
+                        return
+                    store.delete_reminder(rid)
+                    self._json(200, {"ok": True})
+                    return
+                if url.path == "/api/tasks/run":
+                    hook_app = self.server.clicker_app
+                    store = getattr(hook_app, "store", None)
+                    rid = str(body.get("id", "")).strip()
+                    entry = store.get_reminder(rid) if store is not None else None
+                    if not entry or entry.get("kind") != "routine":
+                        self._json(404, {"ok": False, "error": "No scheduled task has that id."})
+                        return
+                    if not (hasattr(hook_app, "post") and hasattr(hook_app, "start_routine")):
+                        self._json(500, {"ok": False, "error": "Clicker cannot start tasks right now."})
+                        return
+                    hook_app.post(lambda e=entry: hook_app.start_routine(e))
+                    self._json(200, {"ok": True})
+                    return
+                if url.path == "/api/make_game":
+                    idea = str(body.get("idea", "")).strip()
+                    title = str(body.get("title", "")).strip()
+                    if not idea:
+                        self._json(400, {"ok": False, "error": "Tell Clicker your game idea first."})
+                        return
+                    try:
+                        info = make_game_from_phone(idea, title)
+                    except Exception as exc:
+                        self._json(500, {"ok": False, "error": "Could not make the game: %s" % str(exc)[:160]})
+                        return
+                    base = "/games/%s/%s/" % (quote(self.server.clicker_code, safe=""), quote(info["name"], safe=""))
+                    self._json(200, {"ok": True, "game": {
+                        "name": info["name"], "title": info["title"], "folder": info["folder"],
+                        "open": base + "index.html", "install": base + "index.html?install=1",
+                    }})
+                    return
+                if url.path == "/api/games/remake":
+                    source = str(body.get("source", "")).strip()
+                    title = str(body.get("title", "")).strip()
+                    idea = str(body.get("idea", "")).strip()
+                    if not source:
+                        self._json(400, {"ok": False, "error": "Pick a game to remake first."})
+                        return
+                    try:
+                        info = remake_game_from_phone(source, title, idea)
+                    except ValueError as exc:
+                        self._json(400, {"ok": False, "error": str(exc)[:200]})
+                        return
+                    except Exception as exc:
+                        self._json(500, {"ok": False, "error": "Could not remake the game: %s" % str(exc)[:160]})
+                        return
+                    base = "/games/%s/%s/" % (quote(self.server.clicker_code, safe=""), quote(info["name"], safe=""))
+                    self._json(200, {"ok": True, "game": {
+                        "name": info["name"], "title": info["title"], "folder": info["folder"],
+                        "source": info.get("source", ""), "levels": info.get("levels", 0),
+                        "open": base + "index.html", "install": base + "index.html?install=1",
+                    }})
+                    return
+                if url.path == "/api/stop":
+                    app.post(app.cancel_running)
+                    self._json(200, {"ok": True})
+                    return
+                if url.path == "/api/panel":
+                    app.post(app.open_panel)
+                    self._json(200, {"ok": True})
+                    return
+                self._json(404, {"ok": False, "error": "Unknown path"})
+
+        ip = self.bind or get_lan_ip() or "127.0.0.1"
+        if ip.startswith("127."):
+            ip = "127.0.0.1"
+        host = "127.0.0.1" if ip == "127.0.0.1" else ip
+        try:
+            server = ThreadingHTTPServer((ip, self.port), Handler)
+        except OSError as exc:
+            print("Phone remote is off:", exc)
+            self.server = None
+            return
+        self.server = server
+        server.handle_error = lambda request, client_address: None
+        server.clicker_code = code
+        server.clicker_app = app
+        server.clicker_port = server.server_address[1]
+        server.clicker_https_url = ""
+        server.clicker_apk_path = apk_path()
+        self.port = server.server_address[1]
+        self.url = "http://%s:%d/?code=%s" % (host, self.port, code)
+
+        try:
+            https_port = int(self.https_port or 0)
+        except (TypeError, ValueError):
+            https_port = 0
+        if https_port > 0 and https_port != self.port:
+            cert = ensure_cert(ip, self.cert_folder)
+            if cert is None:
+                print("Phone secure link is off: openssl was not found.")
+            else:
+                hserver = None
+                try:
+                    hserver = ThreadingHTTPServer((ip, https_port), Handler)
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    ctx.load_cert_chain(cert[0], cert[1])
+                    hserver.socket = ctx.wrap_socket(hserver.socket, server_side=True)
+                except Exception as exc:
+                    print("Phone secure link is off:", exc)
+                    if hserver is not None:
+                        try:
+                            hserver.server_close()
+                        except Exception:
+                            pass
+                    hserver = None
+                if hserver is not None:
+                    hserver.handle_error = lambda request, client_address: None
+                    hserver.clicker_code = code
+                    hserver.clicker_app = app
+                    hserver.clicker_port = self.port
+                    hserver.clicker_https_url = "https://%s:%d/?code=%s" % (host, https_port, code)
+                    hserver.clicker_apk_path = apk_path()
+                    self.https_server = hserver
+                    self.secure_url = hserver.clicker_https_url
+                    server.clicker_https_url = self.secure_url
+                    self.https_thread = threading.Thread(target=hserver.serve_forever, daemon=True)
+                    self.https_thread.start()
+
+        self.thread = threading.Thread(target=server.serve_forever, daemon=True)
+        self.thread.start()
+        print("Phone remote: %s (open this on your phone on the same Wi-Fi)" % self.url)
+        if self.secure_url:
+            print("Phone secure link (voice and app install, Android Chrome): %s" % self.secure_url)
+
+    def stop(self):
+        for attr in ("https_server", "server"):
+            server = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if server is not None:
+                try:
+                    server.shutdown()
+                    server.server_close()
+                except Exception:
+                    pass

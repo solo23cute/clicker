@@ -1,0 +1,3093 @@
+"""Self check for Clicker. Run: python selfcheck.py"""
+
+import base64
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from clicker import agent, ai, automation, config, hotkey, memory, prompt, screen  # noqa: E402
+
+PASSED = []
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+)
+BING_HTML = b"""<html><body><ol id="b_results">
+<li class="b_algo"><h2><a href="https://example.com/page">Example <strong>Title</strong></a></h2>
+<div class="b_caption"><p class="b_lineclamp2">This is the example snippet text.</p></div></li>
+<li class="b_algo"><h2><a href="https://example.org/two">Second Result</a></h2>
+<p>Second snippet here.</p></li>
+</ol></body></html>"""
+PAGE_HTML = b"""<html><head><title>Test Page</title><style>body{color:red}</style></head>
+<body><script>var secret = 1;</script><h1>Hello world</h1><p>This is a test page about apples.</p></body></html>"""
+GEO_JSON = json.dumps({"results": [{"name": "Testville", "country": "Testland", "latitude": 10.0, "longitude": 20.0}]}).encode()
+FORECAST_JSON = json.dumps({
+    "current": {"time": "2026-12-19T09:00", "temperature_2m": 10.5, "apparent_temperature": 9.0,
+                "relative_humidity_2m": 80, "weather_code": 61, "wind_speed_10m": 12.0},
+    "daily": {"temperature_2m_max": [12.0], "temperature_2m_min": [7.0], "precipitation_probability_max": [70]},
+}).encode()
+
+
+def check(name, condition, detail=""):
+    if not condition:
+        print("FAIL:", name, detail)
+        raise SystemExit(1)
+    PASSED.append(name)
+    print("ok:", name)
+
+
+class MockHandler(BaseHTTPRequestHandler):
+    mode = "ok"
+    answer = "Click Save to keep the file. [POINT:500,250:Save button] Then press Enter. [POINT:900,800:Enter key]"
+    script = []
+    last = {}
+    requests = []
+    image_data = TINY_PNG
+
+    @classmethod
+    def reset(cls):
+        cls.mode = "ok"
+        cls.script = []
+        cls.last = {}
+        cls.requests = []
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, code, ctype, data):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path.startswith("/img"):
+            self._send(200, "image/png", MockHandler.image_data)
+        elif path.startswith("/search"):
+            self._send(200, "text/html; charset=utf-8", BING_HTML)
+        elif path.startswith("/page"):
+            self._send(200, "text/html; charset=utf-8", PAGE_HTML)
+        elif path.startswith("/geo"):
+            self._send(200, "application/json", GEO_JSON)
+        elif path.startswith("/forecast"):
+            self._send(200, "application/json", FORECAST_JSON)
+        else:
+            self._send(404, "text/plain", b"not found")
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        parsed = json.loads(body.decode("utf-8"))
+        MockHandler.last = {"path": self.path, "headers": dict(self.headers), "body": parsed}
+        MockHandler.requests.append(parsed)
+        if MockHandler.mode == "error":
+            self._send(401, "application/json", b'{"error":{"message":"bad api key"}}')
+            return
+        if MockHandler.script:
+            message = MockHandler.script.pop(0)
+        else:
+            message = {"role": "assistant", "content": MockHandler.answer}
+        out = json.dumps({"choices": [{"message": message}]}).encode("utf-8")
+        self._send(200, "application/json", out)
+
+
+def start_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class DummyHooks:
+    def __init__(self):
+        self.hidden = 0
+        self.statuses = []
+        self.narrated = []
+        self.asks = []
+        self.allow = True
+
+    def cancelled(self):
+        return False
+
+    def paused(self):
+        return False
+
+    def annotate(self, marks):
+        self.marks_drawn = list(marks)
+
+    def capture(self):
+        return b"\xff\xd8\xff\xe0shot", (1536, 864)
+
+    def hide_ui(self):
+        self.hidden += 1
+
+    def status(self, text):
+        self.statuses.append(text)
+
+    def narrate(self, text):
+        self.narrated.append(text)
+
+    def confirm(self, message):
+        self.asks.append(message)
+        return self.allow
+
+
+def test_parsing():
+    raw = "Click Save. [POINT:500,250:Save button] Then press Enter. [POINT:1200,-5:Enter key]"
+    text, points = prompt.split_response(raw)
+    check("clean text removes tags", text == "Click Save. Then press Enter.", text)
+    check("two points parsed", len(points) == 2, str(points))
+    check("first point exact", points[0] == {"x": 500.0, "y": 250.0, "label": "Save button"}, str(points[0]))
+    check("second point is clamped", points[1]["x"] == 1000.0 and points[1]["y"] == 0.0, str(points[1]))
+    sx, sy = prompt.to_screen(500.0, 250.0, (0, 0, 1536, 864))
+    check("to_screen single monitor", abs(sx - 768) < 0.01 and abs(sy - 216) < 0.01, (sx, sy))
+    sx, sy = prompt.to_screen(250.0, 500.0, (100, 50, 1000, 500))
+    check("to_screen offset monitor", abs(sx - 350) < 0.01 and abs(sy - 300) < 0.01, (sx, sy))
+    check("speech text strips markdown", prompt.speech_text("**Bold** `code`\n- one\n- two") == "Bold code one two", prompt.speech_text("**Bold** `code`\n- one\n- two"))
+    mods, vk = hotkey.parse_hotkey("ctrl+alt+space")
+    check("hotkey parse", mods == 3 and vk == 0x20, (mods, vk))
+    for bad in ("", "space", "ctrl+alt+nope", "ctrl"):
+        try:
+            hotkey.parse_hotkey(bad)
+            check("bad hotkey rejected: %r" % bad, False)
+        except ValueError:
+            check("bad hotkey rejected: %r" % bad, True)
+    codes = automation.parse_combo("ctrl+shift+s")
+    check("combo parse", codes == [0x11, 0x10, 0x53], str(codes))
+    check("media keys parse", automation.parse_combo("volumeup") == [0xAF] and automation.parse_combo("playpause") == [0xB3])
+    try:
+        automation.parse_combo("ctrl+nope")
+        check("bad combo rejected", False)
+    except ValueError:
+        check("bad combo rejected", True)
+
+
+def test_screen():
+    jpeg, (width, height) = screen.capture_jpeg(1280)
+    check("screenshot is jpeg", jpeg[:2] == b"\xff\xd8" and len(jpeg) > 1000, len(jpeg))
+    check("screenshot width capped", 0 < width <= 1280, (width, height))
+    vx, vy, vw, vh = screen.virtual_screen()
+    check("virtual screen has size", vw > 0 and vh > 0, (vx, vy, vw, vh))
+    monitors = screen.list_monitors()
+    check("monitor list works", len(monitors) >= 1 and monitors[0]["width"] > 0 and monitors[0]["height"] > 0, str(monitors))
+
+
+def test_memory_store():
+    folder = tempfile.mkdtemp(prefix="clicker_mem_")
+    path = os.path.join(folder, "memory.json")
+    store = memory.MemoryStore(path)
+    store.add_fact("My name is Sam")
+    store.add_fact("My name is Sam")
+    store.add_fact("I am building a robot game")
+    check("facts dedupe", len(store.list_facts()) == 2, str(store.list_facts()))
+    check("recall filters", store.list_facts("robot") == ["I am building a robot game"], str(store.list_facts("robot")))
+    check("forget fact", store.forget_fact("name is sam") == "My name is Sam")
+
+    base = datetime(2026, 12, 19, 15, 0, 0)
+    daily_due = base + timedelta(minutes=10)
+    daily = store.add_reminder("Send Alex the draft", daily_due.isoformat(), "daily")
+    once = store.add_reminder("Call mom", (base - timedelta(minutes=5)).isoformat(), "none")
+    routine = store.add_reminder("Morning news", (base - timedelta(minutes=1)).isoformat(), "weekdays",
+                                 kind="routine", prompt="Sum up the tech news")
+    fired = store.due_reminders(now=base)
+    ids = sorted(e["id"] for e in fired)
+    check("due reminders fire", ids == sorted([once["id"], routine["id"]]), str(ids))
+    check("routine kind kept", any(e["kind"] == "routine" and e["prompt"] == "Sum up the tech news" for e in fired))
+    remaining = store.list_reminders()
+    rem_ids = sorted(r["id"] for r in remaining)
+    check("one-time done, repeats stay", rem_ids == sorted([daily["id"], routine["id"]]), str(remaining))
+    daily_item = [r for r in remaining if r["id"] == daily["id"]][0]
+    routine_item = [r for r in remaining if r["id"] == routine["id"]][0]
+    check("daily keeps its time", daily_item["due"] == daily_due.isoformat(), daily_item["due"])
+    routine_next = datetime.fromisoformat(routine_item["due"])
+    check("weekday routine skips the weekend", routine_next.weekday() < 5 and routine_next > base, routine_item["due"])
+    fired2 = store.due_reminders(now=daily_due)
+    check("daily fires on its time", len(fired2) == 1 and fired2[0]["id"] == daily["id"], str(fired2))
+    after = store.list_reminders()
+    daily_after = [r for r in after if r["id"] == daily["id"]][0]
+    check("daily moved to next day", daily_after["due"] == (daily_due + timedelta(days=1)).isoformat(), daily_after["due"])
+    check("repeat parse", memory.parse_repeat("every 30 minutes") == "every 30 minutes")
+    try:
+        memory.parse_repeat("sometimes")
+        check("bad repeat rejected", False)
+    except ValueError:
+        check("bad repeat rejected", True)
+    try:
+        memory.parse_due("tomorrow")
+        check("bad due rejected", False)
+    except ValueError:
+        check("bad due rejected", True)
+
+    store.add_skill("Save a note", "1. Open Notepad. 2. Type the note. 3. Save to Desktop.")
+    store.add_skill("Save a note", "1. Open Notepad. 2. Type the note. 3. Save to Desktop as note.txt.")
+    check("skills update on same name", len(store.list_skills()) == 1 and "note.txt" in store.list_skills()[0]["steps"], str(store.list_skills()))
+    check("get skill", store.get_skill("save a note") is not None)
+    check("delete skill", store.delete_skill("Save a note") == "Save a note" and store.list_skills() == [])
+
+    store.add_history("hello", "hi there")
+    reloaded = memory.MemoryStore(path)
+    check("memory saved to disk", len(reloaded.snapshot()["history"]) == 1 and reloaded.snapshot()["facts"][0]["text"] == "I am building a robot game")
+    try:
+        os.remove(path)
+        os.rmdir(folder)
+    except OSError:
+        pass
+
+
+def test_ai_mock():
+    MockHandler.reset()
+    server = start_server()
+    port = server.server_address[1]
+    try:
+        cfg = {
+            "provider": "custom", "api_key": "sk-test",
+            "base_url": "http://127.0.0.1:%d/v1" % port,
+            "model": "mock-vision", "max_tokens": 300,
+        }
+        fake_jpeg = b"\xff\xd8\xff\xe0fakejpegdata"
+        raw = ai.ask("Where is Save?", fake_jpeg, cfg, history=[{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}])
+        text, points = prompt.split_response(raw)
+        check("mock answer text", text == "Click Save to keep the file. Then press Enter.", text)
+        check("mock answer points", len(points) == 2 and points[0]["label"] == "Save button", str(points))
+        last = MockHandler.last
+        check("request path", last["path"] == "/v1/chat/completions", last["path"])
+        check("auth header sent", last["headers"].get("Authorization") == "Bearer sk-test", str(last["headers"]))
+        body = last["body"]
+        check("model sent", body["model"] == "mock-vision", str(body.get("model")))
+        check("max_tokens sent", body.get("max_tokens") == 300, str(body.get("max_tokens")))
+        roles = [m["role"] for m in body["messages"]]
+        check("message roles", roles == ["system", "user", "assistant", "user"], str(roles))
+        user_content = body["messages"][-1]["content"]
+        check("screenshot attached", isinstance(user_content, list) and user_content[0]["type"] == "image_url" and user_content[0]["image_url"]["url"].startswith("data:image/jpeg;base64,"), str(user_content)[:120])
+        check("question attached", user_content[1] == {"type": "text", "text": "Where is Save?"}, str(user_content[1]))
+
+        ai.ask("Hello", None, cfg)
+        check("text-only user message", MockHandler.last["body"]["messages"][-1]["content"] == "Hello")
+
+        MockHandler.mode = "error"
+        try:
+            ai.ask("Hello", None, cfg)
+            check("401 raises AIError", False)
+        except ai.AIError as exc:
+            check("401 raises AIError", "API key" in str(exc), str(exc))
+        MockHandler.mode = "ok"
+
+        try:
+            ai.transcribe(b"RIFFfake", cfg)
+            check("transcribe needs Gemini", False)
+        except ai.AIError as exc:
+            check("transcribe needs Gemini", "Gemini" in str(exc), str(exc))
+
+        gcfg = dict(cfg)
+        gcfg["base_url"] = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        original_post = ai._post
+        captured = {}
+
+        def fake_post(url, payload, headers, timeout=120):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["payload"] = payload
+            return {"candidates": [{"content": {"parts": [{"text": "open the settings"}]}}]}
+
+        ai._post = fake_post
+        try:
+            heard = ai.transcribe(b"RIFFfakewav", gcfg)
+        finally:
+            ai._post = original_post
+        check("transcribe returns text", heard == "open the settings", heard)
+        check("transcribe uses native url", captured["url"].endswith("/v1beta/models/mock-vision:generateContent"), captured["url"])
+        check("transcribe sends key header", captured["headers"].get("x-goog-api-key") == "sk-test", str(captured["headers"]))
+        parts = captured["payload"]["contents"][0]["parts"]
+        check("transcribe sends wav audio", parts[0]["inline_data"]["mime_type"] == "audio/wav", str(parts[0])[:80])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_agent_loop():
+    MockHandler.reset()
+    folder = tempfile.mkdtemp(prefix="clicker_agent_")
+    target = os.path.join(folder, "hello.py")
+    server = start_server()
+    port = server.server_address[1]
+    store_dir = tempfile.mkdtemp(prefix="clicker_store_")
+    old_mem = os.environ.get("CLICKER_MEMORY")
+    os.environ["CLICKER_MEMORY"] = os.path.join(store_dir, "memory.json")
+    memory.reset_store()
+    try:
+        cfg = {
+            "provider": "custom", "api_key": "sk-test",
+            "base_url": "http://127.0.0.1:%d/v1" % port,
+            "model": "mock-model", "max_tokens": 500, "max_steps": 4,
+            "allow_control": True, "allow_files": True, "allow_commands": True, "ask_commands": False,
+            "persona": "jarvis",
+            "custom_instructions": "Always answer like a pirate.",
+        }
+        app_store = memory.MemoryStore(os.path.join(store_dir, "app_memory.json"))
+        for _ in range(50):
+            app_store.bump_talks()
+        app_store.add_skill("Tidy desktop", "1. Look at the desktop. 2. Group icons.")
+        MockHandler.script = [
+            {
+                "role": "assistant",
+                "content": "Writing the file now.",
+                "tool_calls": [{
+                    "id": "call_1", "type": "function",
+                    "function": {"name": "write_file", "arguments": json.dumps({"path": target, "content": "print('hi')\n"})},
+                }],
+            },
+            {"role": "assistant", "content": "I wrote the file to the test folder."},
+        ]
+        hooks = DummyHooks()
+        hooks.store = app_store
+        result = agent.run("Make a file called hello.py", cfg, [], hooks)
+        check("agent final answer", result == "I wrote the file to the test folder.", result)
+        check("agent wrote file", os.path.isfile(target) and open(target, encoding="utf-8").read() == "print('hi')\n")
+        check("agent narrated before tool", hooks.narrated == ["Writing the file now."], str(hooks.narrated))
+        check("agent hid ui before tool", hooks.hidden == 1, str(hooks.hidden))
+        check("agent sent tools", bool(MockHandler.requests[0].get("tools")), "no tools in request")
+        tool_names = [t["function"]["name"] for t in MockHandler.requests[0]["tools"]]
+        for needed in ("move_mouse", "click", "type_text", "press_key", "write_file", "run_command", "create_image",
+                       "add_reminder", "add_routine", "remember", "web_search", "open_webpage", "get_weather", "bluetooth_audio",
+                       "get_clipboard", "set_clipboard", "take_screenshot", "list_windows", "focus_window",
+                       "close_window", "lock_screen", "search_files", "make_folder", "copy_file", "move_file",
+                       "rename_file", "create_project", "drag_mouse",
+                       "delete_file", "system_info", "list_monitors", "save_skill", "get_skill",
+                       "make_game", "create_3d_model", "make_design", "annotate_screen", "zip_folder", "share_folder", "stop_share",
+                       "replace_in_file", "search_in_files", "project_overview", "test_project", "game_design_doc",
+                       "show_numbers", "click_number", "get_repo", "github_repo", "mission", "export_game", "streamer_coach", "edit_image", "find_tutorials", "remake_game",
+                       "accounts", "gmail", "add_routine", "run_task", "get_task_result"):
+            check("tool offered: " + needed, needed in tool_names, str(tool_names))
+        second = MockHandler.requests[1]["messages"]
+        roles = [m["role"] for m in second]
+        check("agent replay order", roles == ["system", "user", "assistant", "tool", "user"], str(roles))
+        check("custom instructions sent", "like a pirate" in second[0]["content"])
+        check("persona in system prompt", "You are Jarvis" in second[0]["content"])
+        check("saved skill sent", "Tidy desktop" in second[0]["content"])
+        check("friendship prompt uses app store", "talks so far: 50" in second[0]["content"]
+              and "close, old friends" in second[0]["content"] and memory.get_store().talks() == 0,
+              second[0]["content"][-500:])
+        tool_msg = [m for m in second if m["role"] == "tool"][0]
+        check("tool result sent back", tool_msg["tool_call_id"] == "call_1" and "Wrote" in tool_msg["content"], str(tool_msg))
+        check("new screenshot sent", isinstance(second[-1]["content"], list) and second[-1]["content"][0]["type"] == "image_url")
+        check("current time in system prompt", "Current local date and time" in second[0]["content"])
+    finally:
+        server.shutdown()
+        server.server_close()
+        if old_mem is None:
+            os.environ.pop("CLICKER_MEMORY", None)
+        else:
+            os.environ["CLICKER_MEMORY"] = old_mem
+        memory.reset_store()
+        try:
+            for name in os.listdir(folder):
+                os.remove(os.path.join(folder, name))
+            os.rmdir(folder)
+            for name in os.listdir(store_dir):
+                os.remove(os.path.join(store_dir, name))
+            os.rmdir(store_dir)
+        except OSError:
+            pass
+
+
+def test_tools():
+    from clicker import tools
+
+    MockHandler.reset()
+    server = start_server()
+    port = server.server_address[1]
+    folder = tempfile.mkdtemp(prefix="clicker_tools_")
+    store_dir = tempfile.mkdtemp(prefix="clicker_store2_")
+    old_mem = os.environ.get("CLICKER_MEMORY")
+    os.environ["CLICKER_MEMORY"] = os.path.join(store_dir, "memory.json")
+    memory.reset_store()
+    try:
+        cfg = {
+            "provider": "custom", "allow_control": True, "allow_files": True,
+            "allow_commands": True, "ask_commands": True,
+            "image_endpoint": "http://127.0.0.1:%d/img" % port,
+            "search_endpoint": "http://127.0.0.1:%d/search" % port,
+            "weather_geo_endpoint": "http://127.0.0.1:%d/geo" % port,
+            "weather_api_endpoint": "http://127.0.0.1:%d/forecast" % port,
+        }
+        hooks = DummyHooks()
+        text_file = os.path.join(folder, "notes.txt")
+        out = tools.execute_tool("write_file", {"path": text_file, "content": "hello world"}, cfg, hooks)
+        check("write_file tool", "Wrote 11 characters" in out and open(text_file, encoding="utf-8").read() == "hello world", out)
+        out = tools.execute_tool("read_file", {"path": text_file}, cfg, hooks)
+        check("read_file tool", out == "hello world", out)
+        out = tools.execute_tool("list_files", {"path": folder}, cfg, hooks)
+        check("list_files tool", "notes.txt" in out, out)
+
+        os.makedirs(os.path.join(folder, "sub"))
+        with open(os.path.join(folder, "sub", "findme.py"), "w", encoding="utf-8") as f:
+            f.write("x = 1\n")
+        out = tools.execute_tool("search_files", {"pattern": "*.py", "path": folder}, cfg, hooks)
+        check("search_files finds file", "findme.py" in out, out)
+        out = tools.execute_tool("make_folder", {"path": os.path.join(folder, "made")}, cfg, hooks)
+        check("make_folder works", os.path.isdir(os.path.join(folder, "made")), out)
+        out = tools.execute_tool("copy_file", {"source": text_file, "destination": os.path.join(folder, "made")}, cfg, hooks)
+        copied = os.path.join(folder, "made", "notes.txt")
+        check("copy_file works", os.path.isfile(copied), out)
+        out = tools.execute_tool("move_file", {"source": copied, "destination": os.path.join(folder, "moved.txt")}, cfg, hooks)
+        moved = os.path.join(folder, "moved.txt")
+        check("move_file works", os.path.isfile(moved) and not os.path.exists(copied), out)
+        hooks.allow = False
+        out = tools.execute_tool("delete_file", {"path": moved}, cfg, hooks)
+        check("delete_file asks first and respects no", "did not allow" in out and os.path.isfile(moved), out)
+        hooks.allow = True
+        out = tools.execute_tool("delete_file", {"path": moved}, cfg, hooks)
+        check("delete_file deletes after yes", not os.path.exists(moved), out)
+        out = tools.execute_tool("delete_file", {"path": "C:\\Windows"}, cfg, hooks)
+        check("delete_file blocks system folders", out.startswith("Blocked for safety"), out)
+        hooks.asks.clear()
+
+        out = tools.execute_tool("run_command", {"command": "Write-Output clicker-ok"}, cfg, hooks)
+        check("run_command works", "clicker-ok" in out, out)
+        check("run_command asked first", len(hooks.asks) == 1 and "Write-Output clicker-ok" in hooks.asks[0], str(hooks.asks))
+        out = tools.execute_tool("run_command", {"command": "Remove-Item -Recurse -Force C:\\"}, cfg, hooks)
+        check("dangerous command blocked", out.startswith("Blocked for safety"), out)
+        check("blocked command did not ask", len(hooks.asks) == 1, str(hooks.asks))
+
+        out = tools.execute_tool("create_image", {"prompt": "a red apple", "path": os.path.join(folder, "apple")}, cfg, hooks)
+        saved = os.path.join(folder, "apple.png")
+        check("create_image saves png", os.path.isfile(saved) and open(saved, "rb").read() == TINY_PNG, out)
+        check("create_image returns path", saved in out, out)
+
+        shot = os.path.join(folder, "shot")
+        out = tools.execute_tool("take_screenshot", {"path": shot}, cfg, hooks)
+        shot_path = os.path.join(folder, "shot.png")
+        check("take_screenshot saves png", os.path.isfile(shot_path) and open(shot_path, "rb").read()[:8] == b"\x89PNG\r\n\x1a\n", out)
+
+        out = tools.execute_tool("list_monitors", {}, cfg, hooks)
+        check("list_monitors tool", "Monitors:" in out and "Screen 1" in out, out)
+        out = tools.execute_tool("system_info", {}, cfg, hooks)
+        check("system_info tool", "Local time" in out and "CPU cores" in out, out)
+        windows = automation.list_windows()
+        check("list_windows callable", isinstance(windows, list))
+        out = tools.execute_tool("focus_window", {"title": "no-such-window-xyz-123"}, cfg, hooks)
+        check("focus_window handles missing window", "No open window" in out, out)
+
+        before = automation.get_clipboard()
+        out = tools.execute_tool("set_clipboard", {"text": "clicker clip test"}, cfg, hooks)
+        got = tools.execute_tool("get_clipboard", {}, cfg, hooks)
+        check("clipboard set and get", "clicker clip test" in got, got)
+        automation.set_clipboard(before or "")
+
+        out = tools.execute_tool("web_search", {"query": "example test"}, cfg, hooks)
+        check("web_search parses results", "Example Title" in out and "https://example.com/page" in out and "example snippet" in out, out)
+        out = tools.execute_tool("find_tutorials", {"topic": "cook eggs", "kind": "video"}, cfg, hooks)
+        check("find_tutorials searches videos", "Tutorial search for: cook eggs" in out and "https://example.com/page" in out
+              and "site:youtube.com" in out.splitlines()[1] if len(out.splitlines()) > 1 else False, out)
+        _ed_dir = tempfile.mkdtemp(prefix="clicker_edit_")
+        try:
+            from PIL import Image as _Image
+            _src = os.path.join(_ed_dir, "src.png")
+            _Image.new("RGB", (200, 100), (40, 90, 160)).save(_src)
+            out = tools.execute_tool("edit_image", {"image_path": _src, "action": "square", "width": 64}, cfg, hooks)
+            _sq = os.path.join(_ed_dir, "src_square.png")
+            out2 = tools.execute_tool("edit_image", {"image_path": _src, "action": "caption", "text": "Hello stream", "output_path": os.path.join(_ed_dir, "cap.jpg")}, cfg, hooks)
+            out3 = tools.execute_tool("edit_image", {"image_path": _src, "action": "sepia", "output_path": os.path.join(_ed_dir, "sep.png")}, cfg, hooks)
+            check("edit_image edits and saves", os.path.isfile(_sq) and _Image.open(_sq).size == (64, 64)
+                  and os.path.isfile(os.path.join(_ed_dir, "cap.jpg")) and "saved" in out and "saved" in out2 and "saved" in out3,
+                  out + " | " + out2 + " | " + out3)
+        except Exception as exc:
+            check("edit_image edits and saves", False, repr(exc))
+        out = tools.execute_tool("open_webpage", {"url": "http://127.0.0.1:%d/page" % port}, cfg, hooks)
+        check("open_webpage reads text", "Hello world" in out and "apples" in out and "secret" not in out and "Test Page" in out, out)
+        out = tools.execute_tool("get_weather", {"city": "Testville"}, cfg, hooks)
+        check("get_weather returns summary", "Testville" in out and "10.5" in out and "rain" in out, out)
+
+        out = tools.execute_tool("add_reminder", {"text": "Send the draft", "due": "2026-12-20 15:00", "repeat": "daily"}, cfg, hooks)
+        check("add_reminder tool", "Added reminder" in out and "2026-12-20 15:00" in out, out)
+        out = tools.execute_tool("add_routine", {"prompt": "Sum up my notes", "due": "2026-12-20 08:00", "repeat": "weekdays"}, cfg, hooks)
+        check("add_routine tool", "Added scheduled task" in out, out)
+        out = tools.execute_tool("list_reminders", {}, cfg, hooks)
+        check("list_reminders tool", "Send the draft" in out and "Sum up my notes" in out, out)
+        out = tools.execute_tool("remember", {"text": "My favorite color is blue"}, cfg, hooks)
+        check("remember tool", "Saved to memory" in out, out)
+        out = tools.execute_tool("recall", {"query": "color"}, cfg, hooks)
+        check("recall tool", "blue" in out, out)
+        out = tools.execute_tool("forget", {"text": "favorite color is blue"}, cfg, hooks)
+        check("forget tool", "Forgot" in out, out)
+
+        marks = [{"type": "circle", "x": 500, "y": 500, "label": "Here"}, {"type": "arrow", "x1": 200, "y1": 200, "x2": 500, "y2": 500}]
+        out = tools.execute_tool("annotate_screen", {"marks": marks}, cfg, hooks)
+        check("annotate_screen tool", "Drew 2 marks" in out and len(getattr(hooks, "marks_drawn", [])) == 2, out)
+
+        game_dir = os.path.join(folder, "mygame")
+        out = tools.execute_tool("make_game", {"kind": "platformer", "folder": game_dir, "title": "Test Quest", "accent": "#22c55e"}, cfg, hooks)
+        index_html = open(os.path.join(game_dir, "index.html"), encoding="utf-8").read()
+        levels_js = open(os.path.join(game_dir, "levels.js"), encoding="utf-8").read()
+        check("make_game writes files", "Test Quest" in index_html and "CLICKER_LEVELS" in levels_js and os.path.isfile(os.path.join(game_dir, "README.txt")), out)
+        check("make_game levels valid", "#22c55e" in index_html and len(json.loads(levels_js.split("=", 1)[1].strip().rstrip(";"))) == 3)
+        expected_levels = {"shooter": 3, "3d_collect": 3, "breakout": 3, "runner": 3, "memory": 3, "retro": 3, "racer": 3}
+        for kind in expected_levels:
+            gd = os.path.join(folder, kind)
+            out = tools.execute_tool("make_game", {"kind": kind, "folder": gd}, cfg, hooks)
+            lv = open(os.path.join(gd, "levels.js"), encoding="utf-8").read()
+            parsed = json.loads(lv.split("=", 1)[1].strip().rstrip(";"))
+            check("make_game " + kind, os.path.isfile(os.path.join(gd, "index.html")) and "CLICKER_LEVELS" in lv and len(parsed) == expected_levels[kind] and "__ACCENT__" not in open(os.path.join(gd, "index.html"), encoding="utf-8").read(), out)
+        mem_levels = json.loads(open(os.path.join(folder, "memory", "levels.js"), encoding="utf-8").read().split("=", 1)[1].strip().rstrip(";"))
+        check("memory levels have even card counts", all((l["cols"] * l["rows"]) % 2 == 0 for l in mem_levels))
+
+        design_cases = ("poster", "card", "landing", "logo")
+        for kind in design_cases:
+            dd = os.path.join(folder, "design_" + kind)
+            out = tools.execute_tool("make_design", {"kind": kind, "folder": dd, "title": "Star Night", "subtitle": "Live in June", "accent": "#fb923c", "text": "Line one\nLine two", "open_after": False}, cfg, hooks)
+            page = open(os.path.join(dd, "index.html"), encoding="utf-8").read()
+            ok = "Star Night" in page and "#fb923c" in page
+            if kind == "logo":
+                ok = ok and os.path.isfile(os.path.join(dd, "logo.svg")) and "<svg" in open(os.path.join(dd, "logo.svg"), encoding="utf-8").read()
+            check("make_design " + kind, ok, out)
+        out = tools.execute_tool("make_design", {"kind": "sculpture", "folder": folder}, cfg, hooks)
+        check("make_design rejects bad kind", "Unknown tool" in out or "failed" in out.lower(), out)
+
+        code_dir = os.path.join(folder, "project")
+        os.makedirs(code_dir)
+        src = os.path.join(code_dir, "app.py")
+        open(src, "w", encoding="utf-8").write("def add(a, b):\n    return a + b\n\nif __name__ == \"__main__\":\n    print(add(1, 2))\n")
+        open(os.path.join(code_dir, "game.js"), "w", encoding="utf-8").write("function jump() { return 1; }\n")
+        out = tools.execute_tool("replace_in_file", {"path": src, "find": "return a + b", "replace": "return b + a"}, cfg, hooks)
+        check("replace_in_file changes text", "Changed 1 place" in out and "return b + a" in open(src, encoding="utf-8").read(), out)
+        open(src, "w", encoding="utf-8").write("x = 1\ny = 1\n")
+        out = tools.execute_tool("replace_in_file", {"path": src, "find": "= 1", "replace": "= 2"}, cfg, hooks)
+        check("replace_in_file refuses unclear match", "appears 2 times" in out and "= 1" in open(src, encoding="utf-8").read(), out)
+        out = tools.execute_tool("replace_in_file", {"path": src, "find": "= 1", "replace": "= 2", "all": True}, cfg, hooks)
+        check("replace_in_file all", "Changed 2 places" in out and open(src, encoding="utf-8").read().count("= 2") == 2, out)
+        out = tools.execute_tool("replace_in_file", {"path": src, "find": "nope", "replace": "x"}, cfg, hooks)
+        check("replace_in_file missing text", "not in" in out, out)
+        open(src, "w", encoding="utf-8").write("def add(a, b):\n    return a + b\n\nif __name__ == \"__main__\":\n    print(add(1, 2))\n")
+        out = tools.execute_tool("search_in_files", {"folder": code_dir, "query": "def add"}, cfg, hooks)
+        check("search_in_files finds code", "app.py:1" in out, out)
+        out = tools.execute_tool("search_in_files", {"folder": code_dir, "query": "zzz_not_here"}, cfg, hooks)
+        check("search_in_files reports no match", "No matches" in out, out)
+        out = tools.execute_tool("project_overview", {"path": code_dir}, cfg, hooks)
+        check("project_overview maps project", "Python" in out and "app.py" in out and "game.js" in out and "Files found: 2" in out, out)
+        open(os.path.join(code_dir, "test_math.py"), "w", encoding="utf-8").write("import unittest\nfrom app import add\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n")
+        out = tools.execute_tool("test_project", {"folder": code_dir}, cfg, hooks)
+        check("test_project passes a good project", "Python syntax: OK" in out and "Result: ALL CHECKS PASSED" in out and "passed" in out, out)
+        bad_dir = os.path.join(folder, "broken")
+        os.makedirs(bad_dir)
+        open(os.path.join(bad_dir, "broken.py"), "w", encoding="utf-8").write("def oops(:\n    pass\n")
+        open(os.path.join(bad_dir, "broken.js"), "w", encoding="utf-8").write("function oops( {\n")
+        open(os.path.join(bad_dir, "bad.json"), "w", encoding="utf-8").write("{nope")
+        out = tools.execute_tool("test_project", {"folder": bad_dir}, cfg, hooks)
+        check("test_project catches errors", "Python syntax: FAIL" in out and "JSON: FAIL" in out and "Result: SOME CHECKS FAILED" in out, out)
+        out = tools.execute_tool("test_project", {"folder": code_dir, "run_tests": False}, cfg, hooks)
+        check("test_project can skip tests", "Tests: skipped" in out and "Result: ALL CHECKS PASSED" in out, out)
+        doc_dir = os.path.join(folder, "doc_game")
+        out = tools.execute_tool("game_design_doc", {"title": "Moon Cat", "idea": "a cat astronaut who jumps across low-gravity platforms to reach the flag", "folder": doc_dir}, cfg, hooks)
+        doc_path = os.path.join(doc_dir, "GAME_DESIGN.md")
+        doc = open(doc_path, encoding="utf-8").read() if os.path.isfile(doc_path) else ""
+        check("game_design_doc writes plan", "Moon Cat" in doc and "cat astronaut" in doc and "Build plan" in doc and "platformer" in out, out)
+
+        from clicker import localcmd, personas, automation as auto_mod, coding as coding_mod, config as config_mod
+        check("persona default in config", config_mod.default_config().get("persona") == "jarvis")
+        check("personas exist", {"clicker", "jarvis", "friday"}.issubset(set(personas.PERSONAS)))
+        check("anime personas", all(p in personas.PERSONAS for p in ("sakura", "yuki", "mika", "kenji"))
+              and "anime" in personas.PERSONAS["sakura"]["prompt"].lower() or "anime" in personas.PERSONAS["sakura"]["label"].lower()
+              and personas.edge_voice({"persona": "sakura"}) == "en-GB-MaisieNeural"
+              and personas.edge_voice({"persona": "mika"}) == "en-US-AnaNeural")
+        check("big voice library", all(k in personas.EDGE_FOR_KEY for k in ("ryan", "thomas", "oliver", "sonia", "libby", "maisie", "hollie", "natasha", "william", "nanami", "keita", "ana"))
+              and "British woman - Sonia" in personas.EDGE_VOICE_CHOICES.values()
+              and "Australian woman - Natasha" in personas.EDGE_VOICE_CHOICES.values()
+              and "Australian man - William" in personas.EDGE_VOICE_CHOICES.values()
+              and "Anime girl - Nanami (Japanese accent)" in personas.EDGE_VOICE_CHOICES.values()
+              and len(personas.EDGE_FOR_KEY) >= 25)
+        check("persona prompts differ", "You are Jarvis" in personas.persona_prompt({"persona": "jarvis"})
+              and "You are Friday" in personas.persona_prompt({"persona": "friday"})
+              and personas.persona_name({"persona": "friday"}) == "Friday" and personas.persona_name({}) == "Jarvis")
+        check("persona voices", "Zira" in personas.voice_prefer({"persona": "friday"})
+              and "George" in personas.voice_prefer({"persona": "jarvis"}) and "Ryan" in personas.voice_prefer({"persona": "clicker"}))
+        check("persona british edge voices", personas.edge_voice({}) == "en-GB-RyanNeural"
+              and personas.edge_voice({"persona": "friday"}) == "en-GB-SoniaNeural"
+              and personas.edge_voice({"voice": "oliver"}) == "en-GB-OliverNeural"
+              and personas.edge_voice({"voice": "sonia"}) == "en-GB-SoniaNeural"
+              and personas.edge_voice({"voice": "windows"}) is None
+              and "British woman - Sonia" in personas.EDGE_VOICE_CHOICES.values())
+        check("unknown persona falls back", personas.persona_name({"persona": "martian"}) == "Jarvis")
+        from clicker import theme
+        check("color themes available", all(k in theme.PALETTES for k in ("cyan", "blue", "green", "purple", "pink", "red", "orange", "gold", "teal", "ice"))
+              and theme.key_for({"accent": "purple"}) == "purple" and theme.key_for({"accent": "bogus"}) == "cyan"
+              and theme.palette("green")["core"] == "#34d399")
+        old_pal = theme.palette()
+        theme.set_accent("orange")
+        check("theme switch works", theme.palette()["core"] == "#fb923c")
+        theme.set_accent("cyan")
+        check("friendship grows with talks", "just getting to know" in personas.friendship_prompt(0)
+              and "good friends" in personas.friendship_prompt(12)
+              and "close, old friends" in personas.friendship_prompt(50)
+              and "Friendship level" in personas.persona_prompt({"persona": "jarvis"})
+              and "Never guess" in personas.friendship_prompt(1))
+        _fs_dir = tempfile.mkdtemp(prefix="clicker_friend_")
+        _friend_store = memory.MemoryStore(os.path.join(_fs_dir, "a.json"))
+        for _ in range(15):
+            _friend_store.bump_talks()
+        _other_store = memory.MemoryStore(os.path.join(_fs_dir, "b.json"))
+        _before = memory.get_store().talks()
+        check("friendship uses given store", "talks so far: 15" in personas.friendship_prompt(store=_friend_store)
+              and "good friends" in personas.persona_prompt({"persona": "jarvis"}, store=_friend_store)
+              and "just getting to know" in personas.friendship_prompt(store=_other_store)
+              and memory.get_store().talks() == _before,
+              personas.friendship_prompt(store=_friend_store)[:120])
+        import tempfile as _tempfile
+        from clicker.memory import MemoryStore as _MemoryStore
+        _mem_path = os.path.join(_tempfile.mkdtemp(prefix="clicker_mem_"), "memory.json")
+        _store = _MemoryStore(_mem_path)
+        _store.bump_talks()
+        _store.bump_talks()
+        check("talks counter saves", _store.talks() == 2 and _MemoryStore(_mem_path).talks() == 2
+              and _MemoryStore(_mem_path).snapshot().get("profile", {}).get("talks") == 2)
+        from clicker import phone as _phone
+        check("phone app call mode", all(s in _phone.PHONE_PAGE for s in ("callOverlay", "Call Clicker", "clickerHeard", "clickerSpokeDone", "callHearYou", "Hang up", "Change PC"))
+              and "Free voice call over your Wi-Fi" in _phone.PHONE_PAGE)
+        check("phone speech does not end a reply early", "Android.speak(text)" in _phone.PHONE_PAGE
+              and "Android.stopSpeak(); Android.speak" not in _phone.PHONE_PAGE
+              and "speakGen" in _phone.PHONE_PAGE and "!String(text || '').trim()" in _phone.PHONE_PAGE)
+        from clicker import memory as _mem_mod
+        _bad_store = memory.MemoryStore(os.path.join(_tempfile.mkdtemp(prefix="clicker_bad_mem_"), "memory.json"))
+        _bad_store.data["profile"] = {"talks": "broken"}
+        check("talks survive bad saved data", _bad_store.talks() == 0 and _bad_store.bump_talks() == 1
+              and _bad_store.talks() == 1)
+        check("negative talks use the first friendship level", "just getting to know" in personas.friendship_prompt(-5)
+              and "just getting to know" in personas.friendship_prompt("bad"))
+        check("phone day and schedule chips", "Plan my day" in _phone.PHONE_PAGE and "Stream schedule" in _phone.PHONE_PAGE
+              and "Where did I leave off?" in _phone.PHONE_PAGE and "My schedule" in _phone.PHONE_PAGE)
+        from clicker import artkit as _artkit
+        check("art styles available", all(k in _artkit.STYLES for k in ("anime", "pixel_art", "cartoon", "3d_render", "watercolor", "cyberpunk", "fantasy", "logo", "voxel"))
+              and "anime" in _artkit.style_prompt("anime") and _artkit.style_prompt("nope") == "")
+        _art_dir = _tempfile.mkdtemp(prefix="clicker_art_")
+        _art_report = _artkit.make_game_art(_art_dir, "neon space cat", "pixel_art", "#22d3ee", sprites=3, width=640, height=360)
+        _art_names = ("background.png", "tile.png", "sprite_1.png", "sprite_2.png", "sprite_3.png",
+                      "item_coin.png", "item_gem.png", "item_star.png", "coin.png", "icon.png")
+        check("offline game art set", all(os.path.isfile(os.path.join(_art_dir, n)) and open(os.path.join(_art_dir, n), "rb").read(4) == b"\x89PNG" for n in _art_names)
+              and "Made 10 unlimited offline art files" in _art_report)
+        from PIL import Image as _Image
+        check("offline art sizes", _Image.open(os.path.join(_art_dir, "background.png")).size == (640, 360)
+              and _Image.open(os.path.join(_art_dir, "sprite_1.png")).mode == "RGBA"
+              and _Image.open(os.path.join(_art_dir, "icon.png")).size == (512, 512))
+        from clicker import tools as _tools
+        _tool_specs = _tools.tool_schemas()
+        _tool_names = [t["function"]["name"] for t in _tool_specs]
+        check("tools list game art and image style", "make_game_art" in _tool_names and "make_game_art" in _tools.FILE_TOOLS
+              and "style" in _tool_specs[_tool_names.index("create_image")]["function"]["parameters"]["properties"])
+        check("art prompt rules", "make_game_art" in prompt.SYSTEM_PROMPT and "pixel_art" in prompt.SYSTEM_PROMPT
+              and "Add to Home screen" in prompt.SYSTEM_PROMPT and "never invent passwords" in prompt.SYSTEM_PROMPT.lower())
+
+        fake_controls = [
+            {"name": "Save", "type": "Button", "x": 790, "y": 518, "w": 90, "h": 36},
+            {"name": "Cancel", "type": "Button", "x": 905, "y": 518, "w": 90, "h": 36},
+        ]
+        clicks = []
+        orig_list, orig_click = auto_mod.list_controls, auto_mod.click
+        auto_mod.list_controls = lambda limit=40: list(fake_controls)
+        auto_mod.click = lambda x=None, y=None, button="left", double=False: clicks.append((x, y))
+        try:
+            hooks.marks_drawn = []
+            out = tools.execute_tool("show_numbers", {}, cfg, hooks)
+            check("show_numbers lists controls", "1. Button 'Save'" in out and "2. Button 'Cancel'" in out and "(x=" in out, out)
+            check("show_numbers draws numbers", len(hooks.marks_drawn) == 2 and hooks.marks_drawn[0]["label"] == "1" and hooks.marks_drawn[1]["type"] == "circle", str(hooks.marks_drawn))
+            out = tools.execute_tool("click_number", {"number": 2}, cfg, hooks)
+            check("click_number clicks control", "Clicked 2: Button 'Cancel'" in out and clicks[-1] == (905, 518), out)
+            out = tools.execute_tool("click_number", {"number": 9}, cfg, hooks)
+            check("click_number rejects bad number", "No control number 9" in out, out)
+            out = localcmd.try_local("show numbers", cfg, annotate=hooks.annotate)
+            check("local show numbers", "1. Button 'Save'" in out and "click 2" in out, out)
+            out = localcmd.try_local("click 1", cfg)
+            check("local click number", "Clicked 1: Button 'Save'" in out and clicks[-1] == (790, 518), out)
+        finally:
+            auto_mod.list_controls, auto_mod.click = orig_list, orig_click
+        out = localcmd.try_local("what time is it", cfg)
+        check("local time command", bool(out) and out.startswith("It is "), str(out))
+        out = localcmd.try_local("write me a poem about rain", cfg)
+        check("local leaves hard tasks to the AI", out is None, str(out))
+        out = localcmd.try_local("open notepad", {"allow_control": False})
+        check("local respects the control switch", out is None, str(out))
+
+        check("repo link parsing", coding_mod.repo_from_url("https://github.com/owner/my-repo") == ("owner", "my-repo")
+              and coding_mod.repo_from_url("git@github.com:owner/my-repo.git") == ("owner", "my-repo")
+              and coding_mod.repo_from_url("https://github.com/owner/my-repo/tree/dev/src") == ("owner", "my-repo")
+              and coding_mod.repo_from_url("not a link") is None)
+        import io as _io, zipfile as _zipfile
+        buf = _io.BytesIO()
+        with _zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("my-repo-main/index.html", "<title>Repo Game</title>")
+            zf.writestr("my-repo-main/js/main.js", "console.log(1);\n")
+        orig_dl, orig_get = coding_mod._download, coding_mod.get_repo
+        repo_dir = os.path.join(folder, "repo_out")
+        coding_mod._download = lambda url, timeout=90: buf.getvalue()
+        try:
+            out = tools.execute_tool("get_repo", {"url": "https://github.com/owner/my-repo", "folder": repo_dir}, cfg, hooks)
+            check("get_repo extracts files", "Downloaded owner/my-repo" in out and os.path.isfile(os.path.join(repo_dir, "index.html"))
+                  and os.path.isfile(os.path.join(repo_dir, "js", "main.js")), out)
+        finally:
+            coding_mod._download = orig_dl
+        out = tools.execute_tool("get_repo", {"url": "hello"}, cfg, hooks)
+        check("get_repo rejects bad link", "GitHub" in out, out)
+
+        export_dir = os.path.join(folder, "runner")
+        for target in ("web", "mobile", "pc", "console"):
+            out = tools.execute_tool("export_game", {"folder": export_dir, "target": target, "accent": "#f472b6"}, cfg, hooks)
+            ok = False
+            if target == "mobile":
+                mf = os.path.join(export_dir, "manifest.webmanifest")
+                ok = ("Phone files ready" in out and os.path.isfile(mf) and "Zip file" in out
+                      and json.loads(open(mf, encoding="utf-8").read())["start_url"] == "index.html"
+                      and 'rel="manifest"' in open(os.path.join(export_dir, "index.html"), encoding="utf-8").read()
+                      and os.path.isfile(os.path.join(export_dir, "icon.svg")))
+            elif target == "pc":
+                ok = "Play on PC.bat" in out and os.path.isfile(os.path.join(export_dir, "Play on PC.bat")) and "Zip file" in out
+            elif target == "console":
+                guide = os.path.join(export_dir, "PORTING_GUIDE.md")
+                ok = os.path.isfile(guide) and "Retro consoles" in open(guide, encoding="utf-8").read()
+            else:
+                ok = "Zip file" in out
+            check("export_game " + target, ok, out)
+        out = tools.execute_tool("export_game", {"folder": export_dir, "target": "toaster"}, cfg, hooks)
+        check("export_game rejects bad target", "Unknown target" in out, out)
+
+        old_streamer = os.environ.get("CLICKER_STREAMER")
+        streamer_file = os.path.join(folder, "streamer.json")
+        os.environ["CLICKER_STREAMER"] = streamer_file
+        try:
+            from clicker import streamer as streamer_mod
+            out = tools.execute_tool("streamer_coach", {"action": "save", "name": "Mia", "platform": "Twitch", "followers": 12,
+                                                       "avg_viewers": 1, "games": "Minecraft", "goals": "reach 100 followers"}, cfg, hooks)
+            check("streamer profile saves", "Saved your streamer profile" in out and os.path.isfile(streamer_file), out)
+            out = tools.execute_tool("streamer_coach", {"action": "review"}, cfg, hooks)
+            check("streamer honest review", "Mia" in out and "not that popular yet" in out and "7-day plan" in out and "Minecraft" in out, out)
+            out = tools.execute_tool("streamer_coach", {"action": "quality"}, cfg, hooks)
+            check("streamer quality tips", "Bitrate" in out and "NVENC" in out and "Noise Gate" in out, out)
+            out = tools.execute_tool("streamer_coach", {"action": "setup"}, cfg, hooks)
+            check("streamer setup guide", "OBS Studio" in out and "Restream" in out and "Desktop Audio" in out
+                  and "Twitch" in out and "YouTube" in out, out)
+            check("teacher prompt rules", "Help with anything and teach anything" in prompt.SYSTEM_PROMPT
+                  and "find_tutorials" in prompt.SYSTEM_PROMPT and "edit_image" in prompt.SYSTEM_PROMPT)
+            out = tools.execute_tool("streamer_coach", {"action": "ideas"}, cfg, hooks)
+            check("streamer ideas", "Challenge run" in out and "Minecraft" in out, out)
+            prompt_text = streamer_mod.profile_prompt()
+            check("streamer profile reaches the AI", "Mia" in prompt_text and "Twitch" in prompt_text and "12" in prompt_text, prompt_text)
+            check("streamer handles unknown numbers", "starts at zero" in streamer_mod._review({}), "")
+            check("streamer panel text", "Who you are as a streamer" in streamer_mod.panel_text() and "Mia" in streamer_mod.panel_text())
+        finally:
+            if old_streamer is None:
+                os.environ.pop("CLICKER_STREAMER", None)
+            else:
+                os.environ["CLICKER_STREAMER"] = old_streamer
+        out = tools.execute_tool("make_game", {"kind": "unknown", "folder": folder}, cfg, hooks)
+        check("make_game rejects bad kind", "Unknown tool" in out or "did not" in out.lower() or "failed" in out.lower(), out)
+
+        model_dir = os.path.join(folder, "models")
+        out = tools.execute_tool("create_3d_model", {"shape": "robot", "path": os.path.join(model_dir, "bot"), "size": 1.0}, cfg, hooks)
+        obj_path = os.path.join(model_dir, "bot.obj")
+        obj_text = open(obj_path, encoding="utf-8").read() if os.path.isfile(obj_path) else ""
+        check("create_3d_model obj", "v " in obj_text and "f " in obj_text and "usemtl" in obj_text, out)
+        check("create_3d_model files", os.path.isfile(os.path.join(model_dir, "bot.mtl")) and os.path.isfile(os.path.join(model_dir, "bot_preview.html")), out)
+        check("create_3d_model colors", "newmtl" in open(os.path.join(model_dir, "bot.mtl"), encoding="utf-8").read())
+        from clicker import model3d
+        for shape in model3d.SHAPES:
+            parts = model3d.build_model(shape, 1.0)
+            ok = all(len(p["verts"]) >= 4 and len(p["faces"]) >= 4 for p in parts)
+            check("3d shape builds: " + shape, ok and len(parts) >= 1)
+        out = tools.execute_tool("create_3d_model", {"shape": "banana"}, cfg, hooks)
+        check("create_3d_model rejects bad shape", "failed" in out.lower() or "do not know" in out.lower(), out)
+
+        zip_path, size = __import__("clicker.share", fromlist=["zip_folder"]).zip_folder(game_dir)
+        import zipfile
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        check("zip_folder makes a zip", os.path.isfile(zip_path) and "index.html" in names and "levels.js" in names, str(names))
+        out = tools.execute_tool("zip_folder", {"folder": game_dir}, cfg, hooks)
+        check("zip_folder tool", "Created the zip file" in out, out)
+
+        out = tools.execute_tool("share_folder", {"folder": game_dir, "port": 0, "lan": False, "open_browser": False}, cfg, hooks)
+        check("share_folder gives a link", "http://127.0.0.1:" in out and "__download.zip" in out and "QR code" in out, out)
+        import re as _re
+        match = _re.search(r"http://127\.0\.0\.1:(\d+)/", out)
+        if match:
+            share_port = int(match.group(1))
+            with urllib.request.urlopen("http://127.0.0.1:%d/" % share_port, timeout=5) as resp:
+                page = resp.read().decode("utf-8", "replace")
+            check("share serves the game page", "Test Quest" in page)
+            with urllib.request.urlopen("http://127.0.0.1:%d/__download.zip" % share_port, timeout=10) as resp:
+                zip_data = resp.read()
+            check("share serves download zip", zip_data[:2] == b"PK" and len(zip_data) > 100)
+        out = tools.execute_tool("stop_share", {}, cfg, hooks)
+        check("stop_share stops links", "Stopped" in out, out)
+
+        out = tools.execute_tool("save_skill", {"name": "Write a note", "steps": "1. Open Notepad. 2. Type. 3. Save."}, cfg, hooks)
+        check("save_skill tool", "Saved skill" in out, out)
+        out = tools.execute_tool("list_skills", {}, cfg, hooks)
+        check("list_skills tool", "Write a note" in out, out)
+        out = tools.execute_tool("get_skill", {"name": "write a note"}, cfg, hooks)
+        check("get_skill tool", "Open Notepad" in out, out)
+        out = tools.execute_tool("delete_skill", {"name": "Write a note"}, cfg, hooks)
+        check("delete_skill tool", "Deleted the skill" in out, out)
+
+        off = dict(cfg)
+        off["allow_control"] = False
+        out = tools.execute_tool("move_mouse", {"x": 500, "y": 500}, off, hooks)
+        check("control tools respect the switch", "turned off" in out, out)
+        off2 = dict(cfg)
+        off2["allow_files"] = False
+        out = tools.execute_tool("write_file", {"path": text_file, "content": "x"}, off2, hooks)
+        check("file tools respect the switch", "turned off" in out, out)
+        hooks2 = DummyHooks()
+        hooks2.allow = False
+        out = tools.execute_tool("run_command", {"command": "Write-Output no"}, dict(cfg), hooks2)
+        check("command denied stays denied", "did not allow" in out, out)
+    finally:
+        server.shutdown()
+        server.server_close()
+        if old_mem is None:
+            os.environ.pop("CLICKER_MEMORY", None)
+        else:
+            os.environ["CLICKER_MEMORY"] = old_mem
+        memory.reset_store()
+        try:
+            for root_dir in (folder, store_dir):
+                for root2, _dirs, files in os.walk(root_dir, topdown=False):
+                    for name in files:
+                        os.remove(os.path.join(root2, name))
+                    for name in _dirs:
+                        os.rmdir(os.path.join(root2, name))
+                os.rmdir(root_dir)
+        except OSError:
+            pass
+
+
+def test_bridge():
+    from clicker import bridge as bridge_mod
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    class StubApp:
+        def __init__(self):
+            self.cfg = {"bridge_port": port}
+            self.calls = []
+            self.stopped = False
+
+        def post(self, fn):
+            self.calls.append(fn)
+
+        def request_from_bridge(self, text):
+            self.asked = text
+
+        def cancel_running(self):
+            self.stopped = True
+
+        def open_panel(self):
+            self.panel = True
+
+    app = StubApp()
+    local = bridge_mod.LocalBridge(app)
+    local.start()
+    try:
+        if local.server is None:
+            check("bridge started", False, "port busy")
+        with urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=5) as resp:
+            health = json.loads(resp.read().decode())
+        check("bridge health", health.get("ok") is True and health.get("app") == "Clicker", str(health))
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/ask" % port,
+            data=json.dumps({"text": "hello from a local tool"}).encode(),
+            headers={"Content-Type": "application/json"}, method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            answer = json.loads(resp.read().decode())
+        for fn in app.calls:
+            fn()
+        app.calls.clear()
+        check("bridge ask works", answer.get("ok") is True and getattr(app, "asked", "") == "hello from a local tool", str(answer))
+        with urllib.request.urlopen("http://127.0.0.1:%d/ask?q=from+url" % port, timeout=5) as resp:
+            json.loads(resp.read().decode())
+        for fn in app.calls:
+            fn()
+        app.calls.clear()
+        check("bridge GET ask works", getattr(app, "asked", "") == "from url", getattr(app, "asked", ""))
+        req = urllib.request.Request("http://127.0.0.1:%d/stop" % port, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            json.loads(resp.read().decode())
+        for fn in app.calls:
+            fn()
+        check("bridge stop works", app.stopped is True)
+        req = urllib.request.Request("http://127.0.0.1:%d/panel" % port, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            json.loads(resp.read().decode())
+        for fn in app.calls:
+            fn()
+        check("bridge panel works", getattr(app, "panel", False) is True)
+    finally:
+        local.stop()
+
+    from clicker import phone as phone_mod
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    pport = sock.getsockname()[1]
+    sock.close()
+
+    class PhoneStub:
+        def __init__(self):
+            self.cfg = {}
+            self.busy = False
+            self.stopped = False
+            self.panel = False
+            self.speaker = object()
+            self.speaker_used = None
+
+        def remote_ask(self, text, speaker=None):
+            self.asked = text
+            self.speaker_used = speaker
+            return "Phone reply to: " + text
+
+        def post(self, fn):
+            fn()
+
+        def cancel_running(self):
+            self.stopped = True
+
+        def open_panel(self):
+            self.panel = True
+
+    papp = PhoneStub()
+    ph = phone_mod.PhoneServer(papp, port=pport, code="TEST1", bind="127.0.0.1", https_port=0)
+    ph.start()
+    try:
+        base = "http://127.0.0.1:%d" % pport
+        page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+        check("phone page served", "Clicker Remote" in page and "/api/ask" in page and "SpeechRecognition" in page, page[:60])
+        status = json.loads(urllib.request.urlopen(base + "/api/status?code=TEST1", timeout=5).read().decode())
+        check("phone status needs code", status.get("ok") is True)
+        blocked = False
+        try:
+            urllib.request.urlopen(base + "/api/status?code=NOPE", timeout=5)
+        except urllib.error.HTTPError as exc:
+            blocked = exc.code == 403
+        check("phone rejects bad code", blocked)
+        req = urllib.request.Request(base + "/api/ask", data=json.dumps({"code": "TEST1", "text": "hello phone"}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        ans = json.loads(urllib.request.urlopen(req, timeout=10).read().decode())
+        check("phone ask returns reply", ans.get("ok") is True and ans.get("reply") == "Phone reply to: hello phone" and papp.asked == "hello phone", str(ans))
+        check("phone passes app speaker", papp.speaker_used is papp.speaker)
+        req = urllib.request.Request(base + "/api/stop", data=json.dumps({"code": "TEST1"}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=5).read()
+        check("phone stop works", papp.stopped is True)
+        req = urllib.request.Request(base + "/api/panel", data=json.dumps({"code": "TEST1"}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=5).read()
+        check("phone panel works", papp.panel is True)
+        wake = json.loads(urllib.request.urlopen(base + "/api/wake?code=TEST1", timeout=5).read().decode())
+        check("phone wake info", wake.get("ok") is True and len(wake.get("steps", [])) >= 3 and "mac" in wake, str(wake)[:120])
+        check("phone url has code", "?code=TEST1" in ph.url and str(pport) in ph.url, ph.url)
+        man = json.loads(urllib.request.urlopen(base + "/manifest.webmanifest", timeout=5).read().decode())
+        check("phone manifest for Android install", man.get("display") == "standalone" and man.get("name") == "Clicker Remote" and len(man.get("icons", [])) >= 2, str(man)[:100])
+        sw = urllib.request.urlopen(base + "/sw.js", timeout=5).read().decode()
+        check("phone service worker", "addEventListener('fetch'" in sw and "/api/" in sw)
+        icon = urllib.request.urlopen(base + "/icon-192.png", timeout=5).read()
+        check("phone icon png", icon[:4] == b"\x89PNG" and len(icon) > 500, str(icon[:8]))
+        check("phone page has no leftover placeholder", "__SECURE_URL__" not in page and 'const SECURE = "";' in page)
+        check("phone page is Android ready", "manifest.webmanifest" in page and "enterkeyhint" in page and "touch-action:manipulation" in page and "isSecureContext" in page)
+    finally:
+        ph.stop()
+
+    import ssl as _ssl
+    if phone_mod.find_openssl():
+        socks = []
+        for _ in range(2):
+            s = socket.socket()
+            s.bind(("127.0.0.1", 0))
+            socks.append((s, s.getsockname()[1]))
+        for s, _p in socks:
+            s.close()
+        pp2, hport = socks[0][1], socks[1][1]
+        import tempfile as _tempfile
+        cert_dir = os.path.join(_tempfile.mkdtemp(prefix="clicker_certs_"), "certs")
+        papp2 = PhoneStub()
+        ph2 = phone_mod.PhoneServer(papp2, port=pp2, code="TEST2", bind="127.0.0.1", https_port=hport, cert_folder=cert_dir)
+        ph2.start()
+        try:
+            if ph2.https_server is None:
+                check("phone https link starts", False, "https server did not start")
+            else:
+                ctx = _ssl._create_unverified_context()
+                hbase = ph2.secure_url.split("/?")[0]
+                check("phone https url has code", ph2.secure_url.startswith("https://127.0.0.1:") and "code=TEST2" in ph2.secure_url and os.path.isfile(os.path.join(cert_dir, "cert.pem")), ph2.secure_url)
+                hpage = urllib.request.urlopen(hbase + "/", timeout=10, context=ctx).read().decode("utf-8", "replace")
+                check("phone https page", "Clicker Remote" in hpage and "__SECURE_URL__" not in hpage)
+                hstatus = json.loads(urllib.request.urlopen(hbase + "/api/status?code=TEST2", timeout=10, context=ctx).read().decode())
+                check("phone https status", hstatus.get("ok") is True, str(hstatus))
+                req = urllib.request.Request(hbase + "/api/ask", data=json.dumps({"code": "TEST2", "text": "secure hi"}).encode(),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+                hans = json.loads(urllib.request.urlopen(req, timeout=10, context=ctx).read().decode())
+                check("phone https ask works", hans.get("reply") == "Phone reply to: secure hi", str(hans))
+                http_page = urllib.request.urlopen("http://127.0.0.1:%d/" % pp2, timeout=8).read().decode("utf-8", "replace")
+                check("phone http page shows secure banner", "Open secure link" in http_page and hbase in http_page)
+        finally:
+            ph2.stop()
+    check("phone icon draws in 512", len(phone_mod.icon_png(512)) > 1000)
+    try:
+        import io as _icon_io
+        from PIL import Image as _IconImage
+        _ic = _IconImage.open(_icon_io.BytesIO(phone_mod.icon_png(256))).convert("RGBA")
+        _ic_px = list(_ic.getdata())
+        _has_white = any(p[0] > 235 and p[1] > 245 and p[2] > 245 and p[3] > 245 for p in _ic_px)
+        _has_cyan = any(p[0] < 80 and p[1] > 170 and p[2] > 215 and p[3] > 180 for p in _ic_px)
+        check("icon shows Jarvis reactor and cursor", _ic.size == (256, 256) and _has_white and _has_cyan
+              and _ic.getpixel((0, 0))[3] == 0, "white=%s cyan=%s" % (_has_white, _has_cyan))
+    except Exception as exc:
+        check("icon shows Jarvis reactor and cursor", False, repr(exc))
+
+    from clicker.app import ClickerApp
+    import threading as _threading
+    sentinel = object()
+    box = {"event": _threading.Event(), "text": None, "speaker": sentinel}
+    fake_app = type("F", (), {})()
+    fake_app._remote_waiter = box
+    fake_app._reply_speaker = None
+    ClickerApp._notify_remote(fake_app, "Remote hi")
+    check("remote waiter notified", box["event"].is_set() and box["text"] == "Remote hi" and fake_app._remote_waiter is None)
+    check("remote waiter keeps speaker", fake_app._reply_speaker is sentinel)
+
+    class RecSpeaker:
+        def __init__(self):
+            self.calls = []
+
+        def speak(self, text, rate=1.0, prefer=None, edge_voice=None):
+            self.calls.append((text, rate, prefer, edge_voice))
+
+    rec_spk = RecSpeaker()
+    fake_app.cfg = {"speak": True, "speech_rate": 1.0, "persona": "jarvis"}
+    fake_app.speaker = RecSpeaker()
+    fake_app._speech_gen = 0
+    ClickerApp.speak_text(fake_app, "Remote hello", with_pet=False, speaker=rec_spk)
+    check("remote reply uses chosen speaker", len(rec_spk.calls) == 1 and rec_spk.calls[0][0] == "Remote hello"
+          and rec_spk.calls[0][3] == "en-GB-RyanNeural" and fake_app.speaker.calls == [], str(rec_spk.calls))
+
+
+def test_config_roundtrip():
+    folder = tempfile.mkdtemp(prefix="clicker_cfg_")
+    path = os.path.join(folder, "config.json")
+    old = os.environ.get("CLICKER_CONFIG")
+    os.environ["CLICKER_CONFIG"] = path
+    try:
+        cfg = config.load_config()
+        check("default provider is gemini", cfg["provider"] == "gemini" and cfg["model"], str(cfg))
+        check("control switches default on", cfg["allow_control"] and cfg["allow_files"] and cfg["allow_commands"] and cfg["ask_commands"])
+        check("pet on by default", cfg["show_pet"] is True)
+        check("new defaults present", cfg["dictate_hotkey"] == "ctrl+alt+d" and cfg["bridge_port"] == 32123 and cfg["custom_instructions"] == "")
+        cfg["api_key"] = "sk-saved"
+        config.save_config(cfg)
+        again = config.load_config()
+        check("config saved and loaded", again["api_key"] == "sk-saved" and again["hotkey"] == "ctrl+alt+space" and again["voice_hotkey"] == "ctrl+alt+v")
+    finally:
+        if old is None:
+            os.environ.pop("CLICKER_CONFIG", None)
+        else:
+            os.environ["CLICKER_CONFIG"] = old
+        try:
+            os.remove(path)
+            os.rmdir(folder)
+        except OSError:
+            pass
+
+
+def test_overlay_and_pet():
+    from clicker.overlay import Overlay
+    from clicker.pet import DesktopPet
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        overlay = Overlay(root)
+        overlay.show("Click Save to keep the file.", [{"x": 500.0, "y": 500.0, "label": "Save"}])
+        root.update()
+        items = overlay.canvas.find_all()
+        check("overlay drew items", len(items) >= 6, len(items))
+        overlay.hide()
+        root.update()
+        check("overlay hides", not overlay.visible)
+
+        marks = [
+            {"type": "circle", "x": 500, "y": 500, "label": "Here", "color": "green"},
+            {"type": "box", "x1": 100, "y1": 100, "x2": 300, "y2": 200, "label": "Box"},
+            {"type": "arrow", "x1": 200, "y1": 300, "x2": 500, "y2": 500},
+            {"type": "line", "x1": 100, "y1": 600, "x2": 400, "y2": 600},
+            {"type": "text", "x": 600, "y": 700, "text": "A note"},
+        ]
+        overlay.show_marks(marks)
+        root.update()
+        check("overlay marks drawn", overlay.visible and len(overlay.marks) == 5 and len(overlay.canvas.find_all()) >= 8, len(overlay.canvas.find_all()))
+        overlay.clear_marks()
+        root.update()
+        check("overlay marks cleared", not overlay.visible and overlay.marks == [])
+
+        from clicker.overlay import LiveBar
+        livebar = LiveBar(root)
+        livebar.show("Testing the bar")
+        root.update()
+        check("live bar shows", livebar.visible and len(livebar.canvas.find_all()) >= 3, len(livebar.canvas.find_all()))
+        livebar.hide()
+        check("live bar hides", not livebar.visible)
+
+        pet = DesktopPet(root, enabled=True)
+        pet.set_state("working")
+        pet.update_position()
+        pet.draw()
+        root.update()
+        pet_items = pet.canvas.find_all()
+        check("pet drew itself", len(pet_items) >= 5 and pet.visible, len(pet_items))
+        from clicker import theme
+        theme.set_accent("purple")
+        pet.set_state("idle")
+        pet.draw()
+        check("pet follows theme color", len(pet.canvas.find_all()) >= 10)
+        theme.set_accent("cyan")
+        pet.set_enabled(False)
+        pet.hide()
+        check("pet can hide", not pet.visible)
+        pet.alive = False
+    finally:
+        root.destroy()
+
+
+def main():
+    test_parsing()
+    test_screen()
+    test_memory_store()
+    test_ai_mock()
+    test_agent_loop()
+    test_tools()
+    test_bridge()
+    test_config_roundtrip()
+    test_overlay_and_pet()
+    test_accounts()
+    test_phone_link()
+    test_tasks()
+    test_settings_voice()
+    test_hands_free()
+    test_wake_word()
+    test_creative_extras()
+    test_more_voices()
+    test_phone_games()
+    test_android_wrapper()
+    test_tutorial_profile()
+    test_uncensored_mode()
+    test_github_repo()
+    test_self_running_missions()
+    test_daily_schedule()
+    test_stability_fixes()
+    test_bluetooth_audio()
+    test_game_remake()
+    test_projects_and_more()
+    test_downloads_and_mac()
+    print("\nAll %d checks passed." % len(PASSED))
+
+
+def test_accounts():
+    from clicker import accounts as accounts_mod
+    from clicker import tools as tools_mod
+
+    folder = tempfile.mkdtemp(prefix="clicker_accounts_")
+    old_env = os.environ.get("CLICKER_ACCOUNTS")
+    os.environ["CLICKER_ACCOUNTS"] = os.path.join(folder, "accounts.json")
+    cfg = {"allow_files": True, "allow_control": True, "allow_commands": True, "search_endpoint": "http://127.0.0.1:1/",
+           "accent": "cyan", "persona": "jarvis"}
+    old_imap = accounts_mod.imaplib.IMAP4_SSL
+    old_smtp = accounts_mod.smtplib.SMTP_SSL
+    try:
+        out = tools_mod.execute_tool("accounts", {"action": "help"}, cfg, None)
+        check("accounts help explains Gmail app password", "apppasswords" in out and "2-Step Verification" in out and "no limit" in out, out[:120])
+        out = tools_mod.execute_tool("accounts", {"action": "add", "service": "gmail", "email": "ada@example.com",
+                                                    "label": "Ada Mail", "password": "abcd efgh ijkl mnop", "notes": "main mail"}, cfg, None)
+        check("accounts add gmail", "Connected gmail account" in out and "Total accounts: 1" in out and "Gmail is ready" in out, out)
+        services = ["twitch", "youtube", "tiktok", "instagram", "x", "discord", "github", "outlook", "facebook", "reddit",
+                    "spotify", "google", "twitch", "youtube", "tiktok", "instagram", "x", "discord", "github", "outlook",
+                    "facebook", "reddit", "spotify", "google", "twitch", "youtube", "tiktok", "google", "gmail"]
+        for i, service in enumerate(services):
+            out = tools_mod.execute_tool("accounts", {"action": "add", "service": service, "email": "user%d@example.com" % i,
+                                                        "label": "%s %d" % (service, i), "notes": "work"}, cfg, None)
+        check("accounts unlimited", "Total accounts: 30" in out, out)
+        out = tools_mod.execute_tool("accounts", {"action": "list"}, cfg, None)
+        check("accounts list hides passwords", "Connected accounts (30, no limit)" in out and "Ada Mail" in out
+              and "abcd efgh" not in out and "[Gmail ready]" in out and "user0@example.com" in out, out[:200])
+        raw_file = open(os.environ["CLICKER_ACCOUNTS"], "r", encoding="utf-8").read()
+        check("account password not stored in plain text", "abcd efgh" not in raw_file and "secret" in raw_file)
+        check("account password decrypts", accounts_mod.load_accounts()[0]["password"] == "abcd efgh ijkl mnop")
+        out = tools_mod.execute_tool("accounts", {"action": "update", "query": "Ada Mail", "notes": "bills and work"}, cfg, None)
+        out2 = tools_mod.execute_tool("accounts", {"action": "list"}, cfg, None)
+        check("accounts update notes", "Updated account Ada Mail" in out and "bills and work" in out2, out2[:200])
+        check("account open finds service url", accounts_mod.SERVICE_URLS["twitch"].startswith("https://dashboard.twitch.tv"))
+        out = tools_mod.execute_tool("accounts", {"action": "remove", "query": "gmail 28"}, cfg, None)
+        check("accounts remove", "Removed account gmail 28" in out and "Total accounts: 29" in out, out)
+
+        class FakeIMAP:
+            def __init__(self, host, port=993, ssl_context=None):
+                self.host = host
+                self.login_args = None
+                self.logged_out = False
+
+            def login(self, user, pwd):
+                self.login_args = (user, pwd)
+                return ("OK", [b"ok"])
+
+            def select(self, mailbox="INBOX"):
+                self.mailbox = mailbox
+                return ("OK", [b"1"])
+
+            def uid(self, cmd, *args):
+                cmd = cmd.lower()
+                if cmd == "search":
+                    return ("OK", [b"101 102"])
+                if cmd == "fetch":
+                    uid = int(args[0])
+                    if "HEADER" in str(args[1]):
+                        headers = (b"From: Ada <ada@example.com>\r\nSubject: Hello Clicker\r\n"
+                                   b"Date: Fri, 18 Dec 2026 10:00:00 +0000\r\n\r\n")
+                        meta = ("1 (UID %d FLAGS (%s) BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {%d}" % (
+                            uid, "\\Seen" if uid == 101 else "", len(headers))).encode()
+                        return ("OK", [(meta, headers), b")"])
+                    full = (b"From: Ada <ada@example.com>\r\nTo: ada@example.com\r\nSubject: Hello Clicker\r\n"
+                            b"Date: Fri, 18 Dec 2026 10:00:00 +0000\r\n\r\nPlease send the report.\r\n")
+                    meta = ("1 (UID %d RFC822 {%d}" % (uid, len(full))).encode()
+                    return ("OK", [(meta, full), b")"])
+                return ("OK", [b""])
+
+            def logout(self):
+                self.logged_out = True
+
+        class FakeSMTP:
+            sent = []
+
+            def __init__(self, host, port=465, context=None):
+                self.host = host
+                self.logged_in = None
+                self.quit_called = False
+
+            def login(self, user, pwd):
+                self.logged_in = (user, pwd)
+
+            def send_message(self, msg, from_addr=None, to_addrs=None):
+                FakeSMTP.sent.append((from_addr, list(to_addrs or []), msg["Subject"], msg.get_content().strip()))
+
+            def quit(self):
+                self.quit_called = True
+
+        accounts_mod.imaplib.IMAP4_SSL = lambda host, port=993, ssl_context=None: FakeIMAP(host, port, ssl_context)
+        accounts_mod.smtplib.SMTP_SSL = lambda host, port=465, context=None: FakeSMTP(host, port, context)
+        out = tools_mod.execute_tool("gmail", {"action": "inbox", "account": "Ada Mail"}, cfg, None)
+        check("gmail inbox lists mail and unread", "Hello Clicker" in out and "[UNREAD]" in out and "ada@example.com" in out
+              and "uid 101" in out and "uid 102" in out, out)
+        out = tools_mod.execute_tool("gmail", {"action": "read", "account": "ada@example.com", "uid": "102"}, cfg, None)
+        check("gmail read gets body", "Please send the report." in out and "Subject: Hello Clicker" in out, out)
+        out = tools_mod.execute_tool("gmail", {"action": "send", "account": "Ada Mail", "to": "bob@example.com",
+                                                "subject": "Report", "body": "Here is the report."}, cfg, None)
+        check("gmail send uses account", "Sent email from ada@example.com" in out and len(FakeSMTP.sent) == 1
+              and FakeSMTP.sent[0][0] == "ada@example.com" and FakeSMTP.sent[0][1] == ["bob@example.com"]
+              and FakeSMTP.sent[0][2] == "Report" and "Here is the report." in FakeSMTP.sent[0][3], str(FakeSMTP.sent))
+        out = tools_mod.execute_tool("gmail", {"action": "inbox", "account": "no such account"}, cfg, None)
+        check("gmail reports unknown account", "No connected Gmail account matches" in out, out)
+        check("accounts prompt rule", "Accounts with no limit" in prompt.SYSTEM_PROMPT and "gmail tool" in prompt.SYSTEM_PROMPT)
+    except Exception as exc:
+        check("accounts test block ran", False, repr(exc))
+    finally:
+        accounts_mod.imaplib.IMAP4_SSL = old_imap
+        accounts_mod.smtplib.SMTP_SSL = old_smtp
+        if old_env is None:
+            os.environ.pop("CLICKER_ACCOUNTS", None)
+        else:
+            os.environ["CLICKER_ACCOUNTS"] = old_env
+
+
+def test_phone_link():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        phone = SimpleNamespace(url="http://10.0.0.5:8765/?code=ZX9",
+                                secure_url="https://10.0.0.5:8766/?code=ZX9", code="ZX9")
+        shown = []
+        livebar = SimpleNamespace(show=lambda text: shown.append(text), hide=lambda: None)
+        bar = SimpleNamespace(hide=lambda: None)
+        fake = SimpleNamespace(root=root, phone=phone, cfg={}, busy=False, livebar=livebar, bar=bar,
+                               phone_win=None, settings_win=None, last_phone_clipboard=None)
+        info = app_mod.phone_link_info(fake)
+        check("phone link info picks secure link", info["on"] and info["link"].startswith("https://")
+              and info["code"] == "ZX9" and "Code: ZX9" in info["both"] and info["link"] in info["both"], str(info))
+        info2 = app_mod.phone_link_info(SimpleNamespace(phone=SimpleNamespace(
+            url="http://1.2.3.4:8765/?code=ab12", secure_url="", code="")))
+        check("phone link info falls back to http link", info2["on"] and info2["link"].startswith("http://")
+              and info2["code"] == "ab12", str(info2))
+        app_mod.ClickerApp.show_phone_link(fake, copy=True)
+        root.update()
+        clip = root.clipboard_get()
+        check("phone window shows link and code", fake.phone_win is not None
+              and shown and "Phone link and code copied" in shown[-1]
+              and "https://10.0.0.5:8766/?code=ZX9" in clip and "Code: ZX9" in clip
+              and "copied" in fake.phone_win.status_var.get().lower(), clip)
+        first_win = fake.phone_win
+        app_mod.ClickerApp.show_phone_link(fake, copy=True)
+        check("phone window reuses open window", fake.phone_win is first_win)
+        fake.phone_win.copy_code()
+        root.update()
+        check("phone window copies code", root.clipboard_get() == "ZX9"
+              and "Code copied" in fake.phone_win.status_var.get(), root.clipboard_get())
+        fake.phone_win.close()
+        check("phone window closes", fake.phone_win is None)
+
+        old_cfg_env = os.environ.get("CLICKER_CONFIG")
+        os.environ["CLICKER_CONFIG"] = os.path.join(tempfile.mkdtemp(prefix="clicker_intro_"), "config.json")
+        try:
+            calls = []
+            intro = SimpleNamespace(_phone_intro_pending=True, cfg={"phone_link_shown": False}, phone=phone,
+                                    show_phone_link=lambda copy=True: calls.append(copy))
+            app_mod.ClickerApp._maybe_show_first_phone_link(intro)
+            app_mod.ClickerApp._maybe_show_first_phone_link(intro)
+            with open(os.environ["CLICKER_CONFIG"], "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            check("first run shows phone link once", calls == [True] and intro.cfg["phone_link_shown"] is True
+                  and saved.get("phone_link_shown") is True, str(calls))
+            check("default config tracks phone intro", config.default_config().get("phone_link_shown") is False)
+            tray_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "clicker", "tray.py"), encoding="utf-8").read()
+            check("tray has show phone link action", "Show phone link and code" in tray_src and "show_phone_link" in tray_src)
+        finally:
+            if old_cfg_env is None:
+                os.environ.pop("CLICKER_CONFIG", None)
+            else:
+                os.environ["CLICKER_CONFIG"] = old_cfg_env
+    except Exception as exc:
+        check("phone link test block ran", False, repr(exc))
+    finally:
+        root.destroy()
+
+
+def test_tasks():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import tools as tools_mod
+
+    old_env = os.environ.get("CLICKER_MEMORY")
+    os.environ["CLICKER_MEMORY"] = os.path.join(tempfile.mkdtemp(prefix="clicker_tasks_"), "memory.json")
+    memory.reset_store()
+    cfg = {"allow_files": True, "allow_control": True, "allow_commands": True, "accent": "cyan", "persona": "jarvis"}
+    try:
+        store = memory.get_store()
+        due = (datetime.now() - timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
+        out = tools_mod.execute_tool("add_routine", {"prompt": "Read my unread Gmail for ada@example.com and summarize what needs a reply.",
+                                                    "due": due, "repeat": "daily", "text": "Morning mail brief"}, cfg, None)
+        check("task can be scheduled", "Added scheduled task id=" in out and "Morning mail brief" in out, out)
+        rid = out.split("id=")[1].split(" ")[0]
+        fired = store.due_reminders()
+        check("due task fires with full prompt", len(fired) == 1 and fired[0]["kind"] == "routine"
+              and fired[0]["prompt"].startswith("Read my unread Gmail"), str(fired))
+        rolled = store.get_reminder(rid)
+        check("repeating task rolls to next day", rolled and rolled["due"] > fired[0]["due"] and rolled["repeat"] == "daily", str(rolled))
+
+        started = []
+        fake = SimpleNamespace(busy=True, _routine_queue=[], start_task=lambda *a, **k: started.append((a, k)))
+        fake.start_routine = lambda entry: app_mod.ClickerApp.start_routine(fake, entry)
+        fake._next_routine = lambda: app_mod.ClickerApp._next_routine(fake)
+        app_mod.ClickerApp.start_routine(fake, fired[0])
+        check("busy task waits in queue", len(fake._routine_queue) == 1 and started == [])
+        fake.busy = False
+        app_mod.ClickerApp._next_routine(fake)
+        check("queued task starts after", len(started) == 1 and started[0][0][0].startswith("Read my unread Gmail")
+              and started[0][1]["kind"] == "routine" and started[0][1]["routine_id"] == rid
+              and started[0][1]["prompt_bar"] is False and fake._routine_queue == [], str(started))
+
+        class _Bar:
+            visible = False
+
+            def set_busy(self, busy):
+                pass
+
+            def clear_text(self):
+                pass
+
+            def set_status(self, text):
+                pass
+
+            def show(self):
+                pass
+
+            def focus_entry(self):
+                pass
+
+        app_stub = SimpleNamespace(
+            busy=True, cancel_event=threading.Event(), pause_event=threading.Event(),
+            livebar=SimpleNamespace(hide=lambda: None), set_pet=lambda state: None,
+            speaker=SimpleNamespace(stop=lambda: None), _notify_remote=lambda text: None,
+            closed_by_user=False, restore_bar=False, history=[], bar=_Bar(),
+            overlay=SimpleNamespace(show=lambda text, points: None), speak_text=lambda *a, **k: None,
+            _reply_speaker=None, panel_win=None, store=store, last_answer="", _routine_queue=[],
+            _next_routine=lambda: None)
+        app_mod.ClickerApp.finish_task(app_stub, "Read my unread Gmail for ada@example.com",
+                                        ("ok", "You have 3 bills to pay."), "routine", rid)
+        saved = store.get_reminder(rid)
+        check("task result saved", saved and saved["last_result"] == "You have 3 bills to pay."
+              and saved["runs"] == 1 and saved["last_run"], str(saved))
+        check("task run saved to history", any(h.get("kind") == "routine" and "3 bills" in h.get("answer", "")
+                                               for h in store.snapshot().get("history", [])),
+              str(store.snapshot().get("history", [])[-2:]))
+        out = tools_mod.execute_tool("list_reminders", {}, cfg, None)
+        check("list shows task last result", ("id=%s" % rid) in out and "runs=1" in out and "3 bills" in out, out)
+        out = tools_mod.execute_tool("get_task_result", {"id": rid}, cfg, None)
+        check("task result tool reads full result", "You have 3 bills to pay." in out and "Morning mail brief" in out, out)
+        called = []
+        hooks = SimpleNamespace(app=SimpleNamespace(post=lambda fn: fn(), start_routine=lambda entry: called.append(entry)))
+        out = tools_mod.execute_tool("run_task", {"id": rid}, cfg, hooks)
+        check("run_task starts task now", "will run now" in out and len(called) == 1 and called[0]["id"] == rid, out)
+        out = tools_mod.execute_tool("run_task", {"id": "missing"}, cfg, hooks)
+        check("run_task rejects bad id", "No reminder or task" in out, out)
+        check("task prompt rule present", "Google Gemini Tasks" in prompt.SYSTEM_PROMPT
+              and "get_task_result" in prompt.SYSTEM_PROMPT and "run_task" in prompt.SYSTEM_PROMPT)
+        panel_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "clicker", "panel.py"), encoding="utf-8").read()
+        check("panel has task result button", "show_reminder_result" in panel_src and 'self._btn(row, "Result"' in panel_src)
+    except Exception as exc:
+        check("task test block ran", False, repr(exc))
+    finally:
+        if old_env is None:
+            os.environ.pop("CLICKER_MEMORY", None)
+        else:
+            os.environ["CLICKER_MEMORY"] = old_env
+        memory.reset_store()
+
+
+def test_settings_voice():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import personas
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        captured = {}
+        base_cfg = {
+            "provider": "gemini", "api_key": "test-key", "base_url": "https://example.invalid/v1",
+            "model": "gemini-3.8-flash", "hotkey": "ctrl+alt+space", "voice_hotkey": "ctrl+alt+v",
+            "dictate_hotkey": "ctrl+alt+d", "pause_hotkey": "ctrl+alt+p", "persona": "friday",
+            "voice": "auto", "accent": "cyan", "custom_instructions": "", "speak": True,
+            "allow_control": True, "allow_files": True, "allow_commands": True, "ask_commands": True, "show_pet": True,
+        }
+
+        def apply_config(cfg):
+            captured["cfg"] = cfg
+            return None
+
+        stub = SimpleNamespace(root=root, settings_win=None, cfg=dict(base_cfg), apply_config=apply_config,
+                               after_settings_saved=lambda first: captured.setdefault("after", first))
+        win = app_mod.SettingsWindow(stub, first_run=False)
+        stub.settings_win = win
+        check("settings voice dropdown is not the hotkey", win.voice_var.get() == personas.EDGE_VOICE_CHOICES["auto"]
+              and win.voice_hotkey_var.get() == "ctrl+alt+v", win.voice_var.get())
+        win.persona_var.set(personas.PERSONAS["sakura"]["label"])
+        win.voice_var.set(personas.EDGE_VOICE_CHOICES["maisie"])
+        win.accent_var.set("Purple")
+        win.save()
+        saved = captured.get("cfg", {})
+        check("settings saves Sakura voice and purple", saved.get("persona") == "sakura" and saved.get("voice") == "maisie"
+              and saved.get("accent") == "purple" and saved.get("voice_hotkey") == "ctrl+alt+v", str(saved)[:220])
+        check("Sakura British voice resolves", personas.edge_voice(saved) == "en-GB-MaisieNeural"
+              and personas.voice_prefer(saved) == personas.PERSONAS["sakura"]["voice_prefer"])
+        check("Sakura anime voice choice resolves", personas.EDGE_VOICE_CHOICES["nanami"] == "Anime girl - Nanami (Japanese accent)"
+              and personas.EDGE_FOR_KEY["nanami"] == "ja-JP-NanamiNeural")
+    except Exception as exc:
+        check("settings voice test block ran", False, repr(exc))
+    finally:
+        root.destroy()
+
+
+def test_hands_free():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import voice as voice_mod
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        cfg = {
+            "provider": "gemini", "api_key": "test-key", "base_url": "https://example.invalid/v1",
+            "model": "gemini-3.8-flash", "hotkey": "ctrl+alt+space", "voice_hotkey": "ctrl+alt+v",
+            "dictate_hotkey": "ctrl+alt+d", "pause_hotkey": "ctrl+alt+p", "persona": "sakura",
+            "voice": "maisie", "accent": "purple", "custom_instructions": "", "speak": True,
+            "speech_rate": 1.0, "allow_control": True, "allow_files": True, "allow_commands": True,
+            "ask_commands": True, "show_pet": True,
+        }
+
+        class FakeRecorder:
+            def __init__(self):
+                self.started = False
+                self.stopped = 0
+                self.cancelled = 0
+                self.recording = False
+                self.started_at = 0.0
+                self.last_loud_at = 0.0
+                self.loud_seconds = 0.0
+
+            def start(self):
+                self.started = True
+                self.recording = True
+                self.started_at = time.time()
+                self.last_loud_at = 0.0
+                self.loud_seconds = 0.0
+
+            def stop(self):
+                self.stopped += 1
+                self.recording = False
+                return b"0" * 16000
+
+            def cancel(self):
+                self.cancelled += 1
+                self.recording = False
+
+        rec = FakeRecorder()
+        tasks = []
+        pets = []
+
+        def run_bg(work, on_ok, on_err=None):
+            tasks.append((work, on_ok, on_err))
+
+        stub = SimpleNamespace(
+            root=root, cfg=dict(cfg), busy=False, recorder=rec, run_bg=run_bg,
+            set_pet=lambda state: pets.append(state), submit=lambda *a, **k: None,
+            copy_answer=lambda: None, open_settings=lambda: None, close_all=lambda: None,
+            finish_dictation=lambda *a, **k: None,
+        )
+        bar = app_mod.InputBar(stub)
+        stub.bar = bar
+        bar.visible = True
+
+        bar.toggle_hands_free()
+        check("hands-free turns on and starts listening", bar.hands_free and rec.started and bar.recording
+              and bar.hands_free_btn.cget("text") == "Hands-free: ON" and "speak now" in bar.status.cget("text"),
+              bar.status.cget("text"))
+
+        rec.started_at = time.time() - 3.0
+        rec.last_loud_at = time.time() - 2.0
+        rec.loud_seconds = 0.6
+        bar._hands_free_tick()
+        check("hands-free sends the turn after a pause",
+              (not bar.recording) and rec.stopped == 1 and len(tasks) == 1,
+              "recording=%s stopped=%s tasks=%s" % (bar.recording, rec.stopped, len(tasks)))
+
+        bar.recording = False
+        bar.start_talk()
+        rec.started_at = time.time() - 0.5
+        rec.last_loud_at = time.time() - 0.2
+        rec.loud_seconds = 0.6
+        bar._hands_free_tick()
+        check("hands-free keeps listening while the user speaks", bar.recording and rec.stopped == 1,
+              "recording=%s stopped=%s" % (bar.recording, rec.stopped))
+
+        bar.toggle_hands_free()
+        check("hands-free turns off and drops the open recording", (not bar.hands_free) and (not bar.recording)
+              and rec.cancelled == 1 and bar.hands_free_btn.cget("text") == "Hands-free"
+              and "Hands-free is off" in bar.status.cget("text"), bar.status.cget("text"))
+
+        bar.toggle_hands_free()
+        rec.started_at = time.time() - 20.0
+        rec.last_loud_at = 0.0
+        rec.loud_seconds = 0.0
+        bar._hands_free_tick()
+        check("hands-free listens again when it hears nothing", (not bar.recording) and rec.cancelled == 2
+              and "did not hear you" in bar.status.cget("text")
+              and bar._loop_job is not None, bar.status.cget("text"))
+        bar.hide()
+        check("hiding the bar turns hands-free off", (not bar.hands_free) and (not bar.visible)
+              and bar._loop_job is None, str(bar._loop_job))
+
+        restarted = []
+        fake_app = SimpleNamespace(
+            bar=SimpleNamespace(hands_free=True, visible=True, recording=False,
+                                start_talk=lambda: restarted.append("talk")),
+            busy=False, closed_by_user=False,
+        )
+        app_mod.ClickerApp._hands_free_after_answer(fake_app)
+        check("hands-free listens again after an answer", restarted == ["talk"], str(restarted))
+        for hands_free, visible, recording, busy, closed in ((False, True, False, False, False),
+                                                             (True, False, False, False, False),
+                                                             (True, True, True, False, False),
+                                                             (True, True, False, True, False),
+                                                             (True, True, False, False, True)):
+            fake_app.bar.hands_free = hands_free
+            fake_app.bar.visible = visible
+            fake_app.bar.recording = recording
+            fake_app.busy = busy
+            fake_app.closed_by_user = closed
+            app_mod.ClickerApp._hands_free_after_answer(fake_app)
+        check("hands-free stays quiet when it should not listen", restarted == ["talk"], str(restarted))
+
+        class FakeSpeaker:
+            def __init__(self):
+                self.calls = []
+
+            def speak(self, text, rate=1.0, prefer=None, edge_voice=None, on_done=None):
+                self.calls.append((text, rate, prefer, edge_voice, on_done))
+                if on_done:
+                    on_done()
+
+        spk = FakeSpeaker()
+        done = []
+        fake_app2 = SimpleNamespace(
+            cfg=dict(cfg), root=SimpleNamespace(after=lambda ms, fn: fn()), speaker=spk,
+            post=lambda fn: fn(), _speech_gen=0, set_pet=lambda state: None,
+        )
+        app_mod.ClickerApp.speak_text(fake_app2, "Hello there.", with_pet=False, on_done=lambda: done.append(1))
+        check("spoken answer tells hands-free when the voice ends", len(done) == 1 and len(spk.calls) == 1
+              and spk.calls[0][3] == "en-GB-MaisieNeural" and callable(spk.calls[0][4]), str(spk.calls))
+
+        spk2 = voice_mod.Speaker()
+        marks = []
+        spk2._gen = 7
+        spk2._call_done(7, lambda: marks.append("yes"))
+        spk2._call_done(8, lambda: marks.append("stale"))
+        seen = {}
+
+        def fake_edge(gen, text, rate, edge_voice, on_done=None):
+            seen["on_done"] = on_done
+            return True
+
+        spk2._speak_edge = fake_edge
+        spk2._run(7, "hi", 1.0, None, "en-GB-MaisieNeural", lambda: marks.append("run"))
+        check("speaker runs done callback only for the current voice", marks == ["yes"] and callable(seen.get("on_done")),
+              str(marks))
+    except Exception as exc:
+        check("hands-free test block ran", False, repr(exc))
+    finally:
+        root.destroy()
+
+
+def test_wake_word():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import wake as wake_mod
+
+    hit, rest = wake_mod.match_wake("Hey Clicker")
+    check("wake phrase matches alone", hit and rest == "", repr((hit, rest)))
+    hit, rest = wake_mod.match_wake("hey, clicker! what time is it?")
+    check("wake phrase keeps the command after it", hit and rest == "what time is it?", repr((hit, rest)))
+    hit, rest = wake_mod.match_wake("Hey Clicker, open Notepad")
+    check("wake phrase strips the comma", hit and rest == "open Notepad", repr((hit, rest)))
+    check("wake phrase ignores other speech", not wake_mod.match_wake("Clicker is a nice app")[0]
+          and not wake_mod.match_wake("Hello, how are you?")[0])
+
+    import io
+    import wave
+    import numpy as np
+    wav = wake_mod._wav_bytes([np.zeros((160, 1), dtype=np.int16)])
+    with wave.open(io.BytesIO(wav), "rb") as reader:
+        check("wake audio is 16 kHz mono WAV", reader.getframerate() == 16000 and reader.getnchannels() == 1
+              and reader.getnframes() == 160, str(reader.getparams()))
+    check("wake word is off by default", config.default_config().get("wake_word") is False)
+
+    class FakeWake:
+        instances = []
+
+        def __init__(self, transcribe, should_pause, on_wake):
+            self.started = False
+            self.stopped = False
+            FakeWake.instances.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+    orig = app_mod.WakeListener
+    app_mod.WakeListener = FakeWake
+    try:
+        holder = SimpleNamespace(cfg={"wake_word": False}, wake_listener=None,
+                                 _wake_transcribe=lambda wav: "", _wake_paused=lambda: False,
+                                 _wake_heard=lambda rest: None)
+        app_mod.ClickerApp.restart_wake_listener(holder)
+        check("wake listener stays off when setting is off", holder.wake_listener is None and not FakeWake.instances)
+        holder.cfg["wake_word"] = True
+        app_mod.ClickerApp.restart_wake_listener(holder)
+        first = holder.wake_listener
+        check("wake listener starts when setting is on", isinstance(first, FakeWake) and first.started
+              and len(FakeWake.instances) == 1)
+        app_mod.ClickerApp.restart_wake_listener(holder)
+        second = holder.wake_listener
+        check("wake listener restarts on setting change", first.stopped and second is not first and second.started
+              and len(FakeWake.instances) == 2)
+        holder.cfg["wake_word"] = False
+        app_mod.ClickerApp.restart_wake_listener(holder)
+        check("wake listener stops when setting turns off", second.stopped and holder.wake_listener is None)
+    finally:
+        app_mod.WakeListener = orig
+
+    calls = {"submit": [], "start": [], "show": 0}
+    bar = SimpleNamespace(visible=False, recording=False,
+                          show=lambda: calls.__setitem__("show", calls["show"] + 1),
+                          set_status=lambda text: None,
+                          start_talk=lambda wake=False: calls["start"].append(wake))
+    holder = SimpleNamespace(cfg={"wake_word": True}, busy=False, bar=bar, settings_win=None,
+                             closed_by_user=True, submit=lambda text: calls["submit"].append(text))
+    app_mod.ClickerApp._on_wake(holder, "what time is it")
+    check("wake word with a command asks it", calls["submit"] == ["what time is it"] and calls["show"] == 1
+          and calls["start"] == [], str(calls))
+    calls["submit"].clear(); calls["start"].clear(); calls["show"] = 0
+    bar.visible = True
+    app_mod.ClickerApp._on_wake(holder, "")
+    check("wake word alone starts listening for a question", calls["start"] == [True] and calls["show"] == 0
+          and calls["submit"] == [], str(calls))
+    calls["start"].clear(); calls["submit"].clear(); calls["show"] = 0
+    holder.busy = True
+    app_mod.ClickerApp._on_wake(holder, "open Notepad")
+    holder.busy = False
+    bar.recording = True
+    app_mod.ClickerApp._on_wake(holder, "open Notepad")
+    bar.recording = False
+    holder.cfg["wake_word"] = False
+    app_mod.ClickerApp._on_wake(holder, "open Notepad")
+    check("wake word waits while busy and respects the setting", calls["start"] == [] and calls["submit"] == []
+          and calls["show"] == 0, str(calls))
+
+    spk = SimpleNamespace(is_active=lambda: False)
+    paused_app = SimpleNamespace(busy=False, bar=SimpleNamespace(recording=False), settings_win=None, speaker=spk)
+    check("wake listener listens while Clicker is idle", app_mod.ClickerApp._wake_paused(paused_app) is False)
+    paused_app.busy = True
+    c1 = app_mod.ClickerApp._wake_paused(paused_app)
+    paused_app.busy = False
+    paused_app.bar.recording = True
+    c2 = app_mod.ClickerApp._wake_paused(paused_app)
+    paused_app.bar.recording = False
+    paused_app.settings_win = object()
+    c3 = app_mod.ClickerApp._wake_paused(paused_app)
+    paused_app.settings_win = None
+    spk.is_active = lambda: True
+    c4 = app_mod.ClickerApp._wake_paused(paused_app)
+    check("wake listener pauses while busy, recording, in Settings or speaking", c1 and c2 and c3 and c4,
+          str((c1, c2, c3, c4)))
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        base_cfg = {
+            "provider": "gemini", "api_key": "test-key", "base_url": "https://example.invalid/v1",
+            "model": "gemini-3.8-flash", "hotkey": "ctrl+alt+space", "voice_hotkey": "ctrl+alt+v",
+            "dictate_hotkey": "ctrl+alt+d", "pause_hotkey": "ctrl+alt+p", "persona": "sakura",
+            "voice": "maisie", "accent": "purple", "custom_instructions": "", "speak": True,
+            "allow_control": True, "allow_files": True, "allow_commands": True, "ask_commands": True, "show_pet": True,
+        }
+        captured = {}
+
+        def apply_config(cfg):
+            captured["cfg"] = cfg
+            return None
+
+        stub = SimpleNamespace(root=root, settings_win=None, cfg=dict(base_cfg), apply_config=apply_config,
+                               after_settings_saved=lambda first: None)
+        win = app_mod.SettingsWindow(stub, first_run=False)
+        stub.settings_win = win
+        check("settings shows wake word switch off by default", win.wake_var.get() is False)
+        win.wake_var.set(True)
+        win.save()
+        check("settings saves wake word on", captured.get("cfg", {}).get("wake_word") is True,
+              str(captured.get("cfg", {}).get("wake_word")))
+        on_cfg = dict(base_cfg, wake_word=True)
+        stub.cfg = on_cfg
+        win2 = app_mod.SettingsWindow(stub, first_run=False)
+        check("settings shows wake word switch on when saved", win2.wake_var.get() is True)
+        win2.wake_var.set(False)
+        win2.save()
+        check("settings turns wake word off", captured.get("cfg", {}).get("wake_word") is False,
+              str(captured.get("cfg", {}).get("wake_word")))
+
+        class FakeRecorder:
+            def __init__(self):
+                self.started = False
+                self.stopped = 0
+                self.cancelled = 0
+                self.recording = False
+                self.started_at = 0.0
+                self.last_loud_at = 0.0
+                self.loud_seconds = 0.0
+                self.size = 16000
+
+            def start(self):
+                self.started = True
+                self.recording = True
+                self.started_at = time.time()
+                self.last_loud_at = 0.0
+                self.loud_seconds = 0.0
+
+            def stop(self):
+                self.stopped += 1
+                self.recording = False
+                return b"0" * self.size
+
+            def cancel(self):
+                self.cancelled += 1
+                self.recording = False
+
+        rec = FakeRecorder()
+        tasks = []
+        walk = SimpleNamespace(
+            root=root, cfg=dict(base_cfg), busy=False, recorder=rec,
+            run_bg=lambda work, ok, err=None: tasks.append((work, ok, err)),
+            set_pet=lambda state: None, submit=lambda *a, **k: None, copy_answer=lambda: None,
+            open_settings=lambda: None, close_all=lambda: None, finish_dictation=lambda *a, **k: None,
+        )
+        wbar = app_mod.InputBar(walk)
+        walk.bar = wbar
+        wbar.visible = True
+        wbar.start_talk(wake=True)
+        check("wake turn listens for the question", wbar.recording and wbar.wake_turn
+              and "then pause" in wbar.status.cget("text") and wbar._loop_job is not None,
+              wbar.status.cget("text"))
+        rec.started_at = time.time() - 3.0
+        rec.last_loud_at = time.time() - 2.0
+        rec.loud_seconds = 0.6
+        wbar._hands_free_tick()
+        check("wake turn sends the question on a pause", (not wbar.recording) and rec.stopped == 1
+              and len(tasks) == 1 and (not wbar.wake_turn), str((wbar.recording, rec.stopped, len(tasks))))
+        rec.size = 200
+        wbar.start_talk(wake=True)
+        wbar.stop_talk()
+        check("wake turn asks for the wake word again when too short", (not wbar.recording)
+              and "Hey Clicker" in wbar.status.cget("text") and wbar._loop_job is None,
+              wbar.status.cget("text"))
+        wbar.hide()
+    except Exception as exc:
+        check("wake word test block ran", False, repr(exc))
+    finally:
+        root.destroy()
+
+
+def test_creative_extras():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import gamekit, phone as phone_mod, prompt, tools
+
+    folder = tempfile.mkdtemp(prefix="clicker_extras_")
+    cfg = {"allow_files": True, "allow_control": True, "allow_commands": True, "accent": "cyan", "persona": "jarvis"}
+
+    # --- QR code and phone app download ---
+    fake_apk = os.path.join(folder, "fake_clicker.apk")
+    with open(fake_apk, "wb") as f:
+        f.write(b"PK\x03\x04fake-android-app-bytes")
+    old_apk_env = os.environ.get("CLICKER_APK")
+    os.environ["CLICKER_APK"] = fake_apk
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    pport = sock.getsockname()[1]
+    sock.close()
+
+    class Stub:
+        def __init__(self):
+            self.cfg = {}
+            self.busy = False
+            self.speaker = object()
+
+        def post(self, fn):
+            pass
+
+        def remote_ask(self, text, speaker=None):
+            return "ok"
+
+        def cancel_running(self):
+            pass
+
+        def open_panel(self):
+            pass
+
+    try:
+        check("apk path finds the phone app", phone_mod.apk_path() == fake_apk, phone_mod.apk_path())
+        link = "https://10.0.0.5:8766/?code=ZX9"
+        check("install link points to the same host", phone_mod.install_link(link, "ZX9") == "https://10.0.0.5:8766/app.apk?code=ZX9",
+              phone_mod.install_link(link, "ZX9"))
+        qr = phone_mod.qr_png("https://10.0.0.5:8766/app.apk?code=ZX9")
+        check("install QR code makes a PNG", qr[:8] == b"\x89PNG\r\n\x1a\n" and len(qr) > 200, str(qr[:8]))
+        ph = phone_mod.PhoneServer(Stub(), port=pport, code="TEST1", bind="127.0.0.1", https_port=0)
+        ph.start()
+        try:
+            base = "http://127.0.0.1:%d" % pport
+            page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+            check("phone page offers the Android app button", "installApp" in page and "/app.apk?code=" in page)
+            with urllib.request.urlopen(base + "/app.apk?code=TEST1", timeout=5) as resp:
+                body = resp.read()
+                ctype = resp.headers.get("Content-Type", "")
+                disp = resp.headers.get("Content-Disposition", "")
+            check("phone app downloads from the QR link", body == b"PK\x03\x04fake-android-app-bytes"
+                  and "android.package-archive" in ctype and "Clicker.apk" in disp, ctype + " " + disp)
+            blocked = False
+            try:
+                urllib.request.urlopen(base + "/app.apk?code=NOPE", timeout=5)
+            except urllib.error.HTTPError as exc:
+                blocked = exc.code == 403
+            check("phone app download needs the code", blocked)
+        finally:
+            ph.stop()
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            shown = []
+            fake = SimpleNamespace(
+                root=root,
+                phone=SimpleNamespace(url="http://10.0.0.5:8765/?code=ZX9", secure_url="https://10.0.0.5:8766/?code=ZX9", code="ZX9"),
+                cfg={}, busy=False, phone_win=None, settings_win=None, last_phone_clipboard=None,
+                livebar=SimpleNamespace(show=lambda t: shown.append(t), hide=lambda: None),
+                bar=SimpleNamespace(hide=lambda: None),
+            )
+            info = app_mod.phone_link_info(fake)
+            check("phone link info has the app download link", info.get("apk") is True
+                  and info.get("install") == "https://10.0.0.5:8766/app.apk?code=ZX9"
+                  and "Install the Android app: https://10.0.0.5:8766/app.apk?code=ZX9" in info.get("both", ""), str(info))
+            win = app_mod.PhoneLinkWindow(fake, copy=False)
+            fake.phone_win = win
+            root.update()
+            check("phone window shows the install QR code", win.qr_photo is not None)
+            win.copy_install()
+            root.update()
+            check("phone window copies the app link", root.clipboard_get() == "https://10.0.0.5:8766/app.apk?code=ZX9",
+                  root.clipboard_get())
+            win.close()
+        finally:
+            root.destroy()
+    finally:
+        if old_apk_env is None:
+            os.environ.pop("CLICKER_APK", None)
+        else:
+            os.environ["CLICKER_APK"] = old_apk_env
+
+    # --- image to 3D ---
+    try:
+        from PIL import Image
+        img_path = os.path.join(folder, "gradient.png")
+        im = Image.new("RGB", (32, 24))
+        for yy in range(24):
+            for xx in range(32):
+                im.putpixel((xx, yy), (int(255 * xx / 31), int(255 * yy / 23), 120))
+        im.save(img_path)
+        relief = os.path.join(folder, "relief")
+        out = tools.execute_tool("image_to_3d", {"image": img_path, "path": relief, "grid": 16, "width": 1.0, "height": 0.4}, cfg, None)
+        obj_path = relief + ".obj"
+        obj_text = open(obj_path, encoding="utf-8").read() if os.path.isfile(obj_path) else ""
+        ys = [float(line.split()[2]) for line in obj_text.splitlines() if line.startswith("v ")]
+        mtl_text = open(relief + ".mtl", encoding="utf-8").read() if os.path.isfile(relief + ".mtl") else ""
+        preview = open(relief + "_preview.html", encoding="utf-8").read() if os.path.isfile(relief + "_preview.html") else ""
+        check("image_to_3d makes a colored relief model", "usemtl" in obj_text and "f " in obj_text and len(ys) > 100
+              and max(ys) > 0.1 and mtl_text.count("newmtl") >= 2 and "DoubleSide" in preview and "OBJLoader" in preview, out)
+        bad_out = tools.execute_tool("image_to_3d", {"image": os.path.join(folder, "missing.png")}, cfg, None)
+        check("image_to_3d rejects a missing picture", "failed" in bad_out.lower() or "could not find" in bad_out.lower(), bad_out)
+    except Exception as exc:
+        check("image_to_3d test block ran", False, repr(exc))
+
+    # --- games from ideas and extra levels ---
+    try:
+        picks = {
+            "a fast car racing game with traffic": "racer",
+            "match pairs of cards": "memory",
+            "shoot the alien spaceships": "shooter",
+            "a retro pixel snake arcade": "retro",
+            "a 3d world where I collect coins": "3d_collect",
+            "jump over platforms and collect coins": "platformer",
+            "a neon cat that dashes across rooftops": "runner",
+            "break the bricks with a paddle": "breakout",
+        }
+        wrong = {idea: gamekit.kind_from_idea(idea) for idea, kind in picks.items() if gamekit.kind_from_idea(idea) != kind}
+        check("game kind comes from the idea words", not wrong, str(wrong))
+        idea_folder = os.path.join(folder, "idea_racer")
+        out = tools.execute_tool("make_game_from_idea", {"idea": "a fast car racing game with traffic", "folder": idea_folder}, cfg, None)
+        lv = open(os.path.join(idea_folder, "levels.js"), encoding="utf-8").read()
+        levels = json.loads(lv.split("=", 1)[1].strip().rstrip(";"))
+        check("make_game_from_idea builds the game", "road racer" in out and len(levels) == 3 and "road" in levels[0]
+              and os.path.isfile(os.path.join(idea_folder, "index.html")), out)
+        out = tools.execute_tool("add_game_level", {"folder": idea_folder, "idea": "lava city"}, cfg, None)
+        lv = open(os.path.join(idea_folder, "levels.js"), encoding="utf-8").read()
+        levels2 = json.loads(lv.split("=", 1)[1].strip().rstrip(";"))
+        check("add_game_level adds a themed level", len(levels2) == 4 and "Lava" in levels2[-1].get("name", "")
+              and levels2[-1]["goal"] > levels[-1]["goal"], out)
+        for kind in gamekit.GAME_KINDS:
+            gd = os.path.join(folder, "auto_" + kind)
+            gamekit.create_game(kind, gd)
+            before = json.loads(open(os.path.join(gd, "levels.js"), encoding="utf-8").read().split("=", 1)[1].strip().rstrip(";"))
+            result = tools.execute_tool("add_game_level", {"folder": gd}, cfg, None)
+            after = json.loads(open(os.path.join(gd, "levels.js"), encoding="utf-8").read().split("=", 1)[1].strip().rstrip(";"))
+            ok = len(after) == len(before) + 1 and gamekit.kind_from_levels(after) == kind
+            if kind == "platformer":
+                ok = ok and all(len(row) == 25 for row in after[-1]) and len(after[-1]) == 15
+            check("add_game_level " + kind, ok and "Added level" in result, result)
+        missing = tools.execute_tool("add_game_level", {"folder": os.path.join(folder, "no_game_here")}, cfg, None)
+        check("add_game_level reports a missing game", "failed" in missing.lower(), missing)
+        check("new creative tools are in the tool list and prompt", "image_to_3d" in tools.FILE_TOOLS
+              and "make_game_from_idea" in tools.FILE_TOOLS and "add_game_level" in tools.FILE_TOOLS
+              and "image_to_3d" in prompt.SYSTEM_PROMPT and "make_game_from_idea" in prompt.SYSTEM_PROMPT
+              and "add_game_level" in prompt.SYSTEM_PROMPT and "Install Android app" in prompt.SYSTEM_PROMPT)
+    except Exception as exc:
+        check("game idea test block ran", False, repr(exc))
+
+
+def test_more_voices():
+    from types import SimpleNamespace
+    from clicker import app as app_mod
+    from clicker import personas
+
+    choices = personas.EDGE_VOICE_CHOICES
+    labels = personas.EDGE_VOICE_LABELS
+    check("voice list has 50 or more choices", len(choices) >= 50 and len(labels) == len(choices),
+          "%d choices, %d labels" % (len(choices), len(labels)))
+    missing = [k for k in choices if k not in ("auto", "windows") and k not in personas.EDGE_FOR_KEY]
+    bad_ids = [k for k, v in personas.EDGE_FOR_KEY.items() if not str(v).endswith("Neural")]
+    check("every voice choice has a neural voice", not missing and not bad_ids, str(missing + bad_ids))
+    check("voice choices cover many different voices", len(set(personas.EDGE_FOR_KEY.values())) >= 40,
+          len(set(personas.EDGE_FOR_KEY.values())))
+    expected = {
+        "christopher": "en-US-ChristopherNeural", "eric": "en-US-EricNeural", "roger": "en-US-RogerNeural",
+        "steffan": "en-US-SteffanNeural", "ava_multi": "en-US-AvaMultilingualNeural",
+        "emma_multi": "en-US-EmmaMultilingualNeural", "andrew_multi": "en-US-AndrewMultilingualNeural",
+        "brian_multi": "en-US-BrianMultilingualNeural", "asilia": "en-KE-AsiliaNeural",
+        "chilemba": "en-KE-ChilembaNeural", "ezinne": "en-NG-EzinneNeural", "abeo": "en-NG-AbeoNeural",
+        "rosa": "en-PH-RosaNeural", "james": "en-PH-JamesNeural", "yan": "en-HK-YanNeural",
+        "sam": "en-HK-SamNeural", "imani": "en-TZ-ImaniNeural", "elimu": "en-TZ-ElimuNeural",
+        "wayne": "en-SG-WayneNeural", "luke": "en-ZA-LukeNeural", "william": "en-AU-WilliamMultilingualNeural",
+        "neerja": "en-IN-NeerjaExpressiveNeural",
+    }
+    wrong = {k: personas.EDGE_FOR_KEY.get(k) for k, v in expected.items() if personas.EDGE_FOR_KEY.get(k) != v}
+    check("new actor and world voices map to real voice ids", not wrong, str(wrong))
+    check("new voice labels are clear", "American man - Christopher (deep, steady)" in choices.values()
+          and "Kenyan woman - Asilia" in choices.values() and "Nigerian man - Abeo" in choices.values()
+          and "Hong Kong woman - Yan" in choices.values())
+    check("chosen new voice wins over the assistant style",
+          personas.edge_voice({"persona": "sakura", "voice": "christopher"}) == "en-US-ChristopherNeural"
+          and personas.edge_voice({"persona": "jarvis", "voice": "asilia"}) == "en-KE-AsiliaNeural")
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        captured = {}
+        base_cfg = {
+            "provider": "gemini", "api_key": "test-key", "base_url": "https://example.invalid/v1",
+            "model": "gemini-3.8-flash", "hotkey": "ctrl+alt+space", "voice_hotkey": "ctrl+alt+v",
+            "dictate_hotkey": "ctrl+alt+d", "pause_hotkey": "ctrl+alt+p", "persona": "friday",
+            "voice": "auto", "accent": "cyan", "custom_instructions": "", "speak": True,
+            "allow_control": True, "allow_files": True, "allow_commands": True, "ask_commands": True, "show_pet": True,
+        }
+
+        def apply_config(cfg):
+            captured["cfg"] = cfg
+            return None
+
+        stub = SimpleNamespace(root=root, settings_win=None, cfg=dict(base_cfg), apply_config=apply_config,
+                               after_settings_saved=lambda first: None)
+        win = app_mod.SettingsWindow(stub, first_run=False)
+        stub.settings_win = win
+        win.voice_var.set(personas.EDGE_VOICE_CHOICES["christopher"])
+        win.save()
+        saved = captured.get("cfg", {})
+        check("settings saves a new actor voice", saved.get("voice") == "christopher"
+              and personas.edge_voice(saved) == "en-US-ChristopherNeural", str(saved.get("voice")))
+    except Exception as exc:
+        check("more voices test block ran", False, repr(exc))
+    finally:
+        root.destroy()
+
+
+def test_phone_games():
+    import inspect
+    from clicker import automation, gamekit, phone as phone_mod, prompt, tools
+
+    folder = tempfile.mkdtemp(prefix="clicker_phone_games_")
+    root = os.path.join(folder, "ClickerGames")
+    game_folder = os.path.join(root, "rocket_quest")
+    gamekit.create_game("platformer", game_folder, title="Rocket Quest", accent="#22c55e")
+    os.makedirs(os.path.join(root, "not_a_game"), exist_ok=True)
+    old_env = os.environ.get("CLICKER_GAMES_DIR")
+    os.environ["CLICKER_GAMES_DIR"] = root
+    try:
+        games = phone_mod.list_games()
+        check("phone lists Clicker games", len(games) == 1 and games[0]["name"] == "rocket_quest"
+              and games[0]["title"] == "Rocket Quest", str(games))
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        pport = sock.getsockname()[1]
+        sock.close()
+
+        class Stub:
+            def __init__(self):
+                self.cfg = {}
+                self.busy = False
+                self.speaker = object()
+
+            def post(self, fn):
+                pass
+
+            def remote_ask(self, text, speaker=None):
+                return "ok"
+
+            def cancel_running(self):
+                pass
+
+            def open_panel(self):
+                pass
+
+        def status_of(url):
+            try:
+                urllib.request.urlopen(url, timeout=5)
+                return 200
+            except urllib.error.HTTPError as exc:
+                return exc.code
+
+        ph = phone_mod.PhoneServer(Stub(), port=pport, code="TEST1", bind="127.0.0.1", https_port=0)
+        ph.start()
+        try:
+            base = "http://127.0.0.1:%d" % pport
+            page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+            check("phone page has the My games button", 'id="gamesBtn"' in page and "/games?code=" in page)
+            check("phone page has a Make a game button", 'id="makeGameBtn"' in page and "&make=1" in page)
+            check("phone page has a Phone control panel", all(s in page for s in (
+                'id="phoneControlBtn"', 'id="phoneCtl"', 'id="pcAccess"', 'id="pcOverlay"',
+                'id="pcShow"', 'openPhoneControlSettings', 'showPhoneBubble', 'Android.listApps')))
+            check("phone control page describes permissions and limits", all(s in page for s in (
+                "Accessibility", "Display over other apps", "Google Play", "cannot make payments")))
+            listing = urllib.request.urlopen(base + "/games?code=TEST1", timeout=5).read().decode("utf-8", "replace")
+            check("phone games page lists the game", "Rocket Quest" in listing
+                  and "/games/TEST1/rocket_quest/index.html" in listing, listing[:160])
+            check("phone games page has make form, open and install buttons, and APK steps",
+                  all(s in listing for s in ('id="idea"', 'id="make"', 'Make my game on PC', 'Open on this phone',
+                                             'Install on phone', '/app.apk?code=TEST1', 'Clicker Android app',
+                                             'Copy phone link', 'Documents\\ClickerGames')))
+            check("phone games page has a remake form and remake buttons",
+                  all(s in listing for s in ('id="remakeCard"', 'id="remakeSource"', 'id="remakeTitle"',
+                                             'id="remakeIdea"', 'id="remake"', 'Remake as my own',
+                                             'Make my remake on PC', 'data-remake="rocket_quest"',
+                                             '/api/games/remake')))
+            game_page = urllib.request.urlopen(base + "/games/TEST1/rocket_quest/index.html", timeout=5).read().decode("utf-8", "replace")
+            levels = urllib.request.urlopen(base + "/games/TEST1/rocket_quest/levels.js", timeout=5).read().decode("utf-8", "replace")
+            check("phone serves the game files to play", "Rocket Quest" in game_page and "CLICKER_LEVELS" in levels,
+                  game_page[:80])
+            check("phone game page has one-tap install support", all(s in game_page for s in (
+                'rel="manifest"', "sw.js", "Install game", "beforeinstallprompt", "serviceWorker")))
+            manifest = json.loads(urllib.request.urlopen(
+                base + "/games/TEST1/rocket_quest/manifest.webmanifest", timeout=5).read().decode("utf-8"))
+            sw = urllib.request.urlopen(base + "/games/TEST1/rocket_quest/sw.js", timeout=5).read().decode("utf-8")
+            check("game has install manifest and service worker", manifest.get("display") == "standalone"
+                  and manifest.get("start_url") == "/games/TEST1/rocket_quest/index.html"
+                  and manifest.get("name") == "Rocket Quest" and "fetch" in sw, str(manifest))
+            payload = json.dumps({"code": "TEST1", "idea": "a cat runner that dashes across rooftops",
+                                  "title": "Cat Dash"}).encode("utf-8")
+            req = urllib.request.Request(base + "/api/make_game", data=payload,
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            built = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
+            saved_folder = built.get("game", {}).get("folder", "")
+            check("phone makes a game and keeps it saved on the PC", built.get("ok")
+                  and built["game"]["title"] == "Cat Dash"
+                  and os.path.isfile(os.path.join(root, "cat-dash", "index.html"))
+                  and os.path.realpath(saved_folder).startswith(os.path.realpath(root))
+                  and built["game"]["open"] == "/games/TEST1/cat-dash/index.html"
+                  and built["game"]["install"].endswith("?install=1"), str(built))
+            built_page = urllib.request.urlopen(base + built["game"]["open"], timeout=5).read().decode("utf-8", "replace")
+            check("built game opens on the phone with install option", "Cat Dash" in built_page
+                  and 'rel="manifest"' in built_page and "Install game" in built_page)
+            remake_payload = json.dumps({"code": "TEST1", "source": "rocket_quest", "title": "Star Hopper",
+                                         "idea": "space version with faster jumps"}).encode("utf-8")
+            remake_req = urllib.request.Request(base + "/api/games/remake", data=remake_payload,
+                                                headers={"Content-Type": "application/json"}, method="POST")
+            remade = json.loads(urllib.request.urlopen(remake_req, timeout=30).read().decode("utf-8"))
+            remade_folder = os.path.join(root, "star-hopper")
+            remade_levels = gamekit.read_levels_file(remade_folder) if os.path.isfile(os.path.join(remade_folder, "levels.js")) else []
+            remade_page = ""
+            if remade.get("game", {}).get("open"):
+                remade_page = urllib.request.urlopen(base + remade["game"]["open"], timeout=5).read().decode("utf-8", "replace")
+            remake_path = os.path.join(remade_folder, "remix.txt")
+            remix_note = open(remake_path, encoding="utf-8").read() if os.path.isfile(remake_path) else ""
+            check("phone remakes a saved game as the user's own new version", remade.get("ok")
+                  and remade["game"]["title"] == "Star Hopper"
+                  and remade["game"]["source"] == "Rocket Quest"
+                  and remade["game"]["name"] == "star-hopper"
+                  and remade["game"]["levels"] > len(gamekit.read_levels_file(game_folder))
+                  and remade["game"]["open"] == "/games/TEST1/star-hopper/index.html"
+                  and "Star Hopper" in remade_page
+                  and "Rocket Quest" in remix_note and "space version" in remix_note,
+                  str(remade) + " levels=" + str(len(remade_levels)))
+            remake_bad = urllib.request.Request(base + "/api/games/remake",
+                                               data=json.dumps({"code": "TEST1", "source": "missing game"}).encode("utf-8"),
+                                               headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                urllib.request.urlopen(remake_bad, timeout=5)
+                remake_bad_code = 200
+            except urllib.error.HTTPError as exc:
+                remake_bad_code = exc.code
+            check("phone remake gives a clear error for a missing game", remake_bad_code == 400, str(remake_bad_code))
+            out = tools.execute_tool("remake_game", {"source": "Star Hopper", "title": "Ultra Cat",
+                                                     "idea": "faster levels with a boss"},
+                                     {"allow_files": True}, None)
+            ultra_folder = os.path.join(root, "ultra-cat")
+            check("remake_game tool makes a remake from the PC by title", "Ultra Cat" in out
+                  and "Star Hopper" in out and "fresh code" in out
+                  and os.path.isfile(os.path.join(ultra_folder, "index.html"))
+                  and os.path.isfile(os.path.join(ultra_folder, "remix.txt")), out)
+            out_off = tools.execute_tool("remake_game", {"source": "Star Hopper"}, {"allow_files": False}, None)
+            check("remake_game tool respects the file access switch", "File access is turned off" in out_off, out_off)
+            check("remake_game schema and prompt explain remakes as the user's own",
+                  "remake_game" in [t["function"]["name"] for t in tools.tool_schemas()]
+                  and "37. Remaking games as the user's own" in prompt.SYSTEM_PROMPT
+                  and "never copy logos" in prompt.SYSTEM_PROMPT.lower()
+                  and "Remake as my own" in open("README.md", encoding="utf-8").read())
+            bad_req = urllib.request.Request(base + "/api/make_game",
+                                             data=json.dumps({"code": "NOPE", "idea": "a snake game"}).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                urllib.request.urlopen(bad_req, timeout=5)
+                bad_make = 200
+            except urllib.error.HTTPError as exc:
+                bad_make = exc.code
+            check("making a game from the phone needs the code", bad_make == 403, str(bad_make))
+            codes = (status_of(base + "/games?code=NOPE"),
+                     status_of(base + "/games/TEST1/rocket_quest/nope.js"),
+                     status_of(base + "/games/TEST1/other/index.html"),
+                     status_of(base + "/games/TEST1/rocket_quest/%2e%2e/%2e%2e/secret.txt"))
+            check("phone games need the code and stay in their folder", codes == (403, 404, 404, 403), str(codes))
+        finally:
+            ph.stop()
+    finally:
+        if old_env is None:
+            os.environ.pop("CLICKER_GAMES_DIR", None)
+        else:
+            os.environ["CLICKER_GAMES_DIR"] = old_env
+
+    calls = []
+    orig_press = tools.automation.press_key
+    tools.automation.press_key = lambda keys, hold=0.0: calls.append((keys, hold))
+    try:
+        out = tools.execute_tool("press_key", {"keys": "d", "hold": 1.5},
+                                 {"allow_control": True, "allow_files": True}, None)
+    finally:
+        tools.automation.press_key = orig_press
+    schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "press_key"), {})
+    props = schema.get("function", {}).get("parameters", {}).get("properties", {})
+    check("press_key can hold a key for PC games", "hold" in inspect.signature(automation.press_key).parameters
+          and calls == [("d", 1.5)] and "Held d for 1.5" in out and "hold" in props, out)
+    check("prompt explains phone games and phone limits", "My games" in prompt.SYSTEM_PROMPT
+          and "Make a game" in prompt.SYSTEM_PROMPT and "Install on phone" in prompt.SYSTEM_PROMPT
+          and "Clicker Android app can open any installed app" in prompt.SYSTEM_PROMPT
+          and "floating Clicker bubble" in prompt.SYSTEM_PROMPT
+          and "cannot make payments" in prompt.SYSTEM_PROMPT
+          and "earn rewards" in prompt.SYSTEM_PROMPT and "use press_key with hold" in prompt.SYSTEM_PROMPT)
+
+
+def test_android_wrapper():
+    base = os.path.dirname(os.path.abspath(__file__))
+    manifest = open(os.path.join(base, "android", "AndroidManifest.xml"), encoding="utf-8").read()
+    java = open(os.path.join(base, "android", "java", "com", "clicker", "app", "MainActivity.java"), encoding="utf-8").read()
+    setup = open(os.path.join(base, "android", "assets", "setup.html"), encoding="utf-8").read()
+    import re as _re
+    perms = _re.findall(r'android:name="(android\.permission\.[A-Z_]+)"', manifest)
+    check("android manifest asks for the needed phone permissions", perms == [
+        "android.permission.INTERNET", "android.permission.QUERY_ALL_PACKAGES",
+        "android.permission.SYSTEM_ALERT_WINDOW"], str(perms))
+    check("android manifest registers the phone control service", all(s in manifest for s in (
+        "ClickerAccessibilityService", "android.permission.BIND_ACCESSIBILITY_SERVICE",
+        "android.accessibilityservice.AccessibilityService", "@xml/clicker_accessibility",
+        "android.intent.category.LAUNCHER")))
+    check("android wrapper keeps a local-only certificate rule", "isLocalUrl" in java and "handler.proceed()" in java
+          and "handler.cancel()" in java and "setAllowFileAccess" not in java)
+    check("android speech bridge ignores stale speech events", all(s in java for s in (
+        "currentUtteranceId", "speakFinishedFor", "onStop(String id, boolean interrupted)", "ttsFailed", "finishActivity(REQ_LISTEN)")))
+    check("android setup text matches app voice support", "work on either link" in setup and "secure https link" in setup)
+    service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
+    service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
+    axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
+    axml = open(axml_path, encoding="utf-8").read() if os.path.isfile(axml_path) else ""
+    check("android phone control reads screens and taps", all(s in service for s in (
+        "getRootInActiveWindow", "dispatchGesture", "GLOBAL_ACTION_BACK", "GLOBAL_ACTION_HOME", "screenJson"))
+          and "canRetrieveWindowContent=\"true\"" in axml and "canPerformGestures=\"true\"" in axml
+          and "flagRetrieveInteractiveWindows" in axml)
+    check("android app can open any installed app and show a floating bubble", "QUERY_ALL_PACKAGES" in manifest
+          and all(s in java for s in (
+        "queryIntentActivities", "getLaunchIntentForPackage", "openApp(",
+        "listApps()", "TYPE_APPLICATION_OVERLAY", "showPhoneBubble", "FLAG_NOT_FOCUSABLE",
+        "openPhoneControlSettings", "readScreen(", "phoneBack(", "phoneHome(", "ClickerAccessibilityService.tap")))
+
+
+def test_tutorial_profile():
+    from clicker import ai as ai_mod
+    from clicker import app as app_mod
+    from clicker import memory, personas, prompt, tutorial
+    from clicker import wake as wake_mod
+
+    gemini = {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "test-key"}
+    check("voice helper checks the Gemini key", ai_mod.can_transcribe(gemini)
+          and not ai_mod.can_transcribe({"base_url": "http://localhost:11434/v1", "api_key": "k"})
+          and not ai_mod.can_transcribe({"base_url": gemini["base_url"], "api_key": ""}))
+    check("wake phrase also accepts Jarvis", wake_mod.match_wake("Hey Jarvis, open Notepad") == (True, "open Notepad")
+          and wake_mod.match_wake("hey jarvis")[0] and not wake_mod.match_wake("Jarvis is a name")[0])
+    names = [tutorial.extract_name("My name is Alex and I love games."), tutorial.extract_name("Call me Lady Bear, please"),
+             tutorial.extract_name("I'm Sam."), tutorial.extract_name("Alex"), tutorial.extract_name("I am ready")]
+    check("welcome chat takes a name from natural speech", names == ["Alex", "Lady Bear", "Sam", "Alex", ""], str(names))
+
+    folder = tempfile.mkdtemp(prefix="clicker_tutorial_")
+    store = memory.MemoryStore(os.path.join(folder, "memory.json"))
+    check("new welcome chat is pending", tutorial.tutorial_pending(store) and tutorial.first_step(store) == "name")
+    check("welcome chat saves the name", tutorial.save_answer(store, "name", "My name is Alex and I like games.") == "Alex"
+          and store.profile().get("name") == "Alex" and tutorial.first_step(store) == "plans")
+    tutorial.save_answer(store, "plans", "I am building a space game and learning to stream.")
+    tutorial.finish(store)
+    reloaded = memory.MemoryStore(os.path.join(folder, "memory.json"))
+    check("welcome chat saves plans and finishes", reloaded.profile().get("tutorial_done") is True
+          and "space game" in reloaded.profile().get("plans", "") and not tutorial.tutorial_pending(reloaded)
+          and tutorial.first_step(reloaded) is None and any("Alex" in f for f in reloaded.list_facts()))
+    words = tutorial.question("name", speaker="Jarvis")
+    check("welcome chat asks name and plans", "who am I talking to" in words and "name" in words
+          and "plans" in tutorial.question("plans", name="Alex") and "Alex" in tutorial.question("plans", name="Alex"))
+    check("welcome chat explains listening and key limits", "Hey Clicker" in tutorial.question("done", name="Alex", wake_ready=True)
+          and "Hey Jarvis" in tutorial.question("done", name="Alex", wake_ready=True)
+          and "Gemini key" in tutorial.question("done", name="Alex", wake_ready=False))
+    sys_prompt = personas.persona_prompt({"persona": "jarvis"}, store=store)
+    check("assistant prompt knows name and plans", "name is Alex" in sys_prompt and "space game" in sys_prompt,
+          sys_prompt[:400])
+
+    class FakeBar:
+        def __init__(self):
+            self.visible = False
+            self.recording = False
+            self.status = ""
+            self.started = []
+
+        def show(self):
+            self.visible = True
+
+        def set_status(self, text, error=False):
+            self.status = text
+
+        def clear_text(self):
+            pass
+
+        def start_talk(self, wake=False):
+            self.started.append(wake)
+
+    class FakeOverlay:
+        def __init__(self):
+            self.shown = []
+
+        def show(self, text, points):
+            self.shown.append(text)
+
+    fake = object.__new__(app_mod.ClickerApp)
+    fake.cfg = {"speak": False, "wake_word": False, "persona": "jarvis",
+                "base_url": gemini["base_url"], "api_key": gemini["api_key"]}
+    fake.store = memory.MemoryStore(os.path.join(folder, "app_memory.json"))
+    fake.tutorial_step = None
+    fake.busy = False
+    fake.panel_win = None
+    fake.bar = FakeBar()
+    fake.overlay = FakeOverlay()
+    fake.spoken = []
+    fake.speak_text = lambda text, with_pet=True, speaker=None, on_done=None: (
+        fake.spoken.append(text), on_done() if on_done else None)
+    wake_restarts = []
+    fake.restart_wake_listener = lambda: wake_restarts.append(True)
+    saved_cfg = []
+    orig_save = app_mod.save_config
+    app_mod.save_config = lambda cfg: saved_cfg.append(dict(cfg))
+    try:
+        app_mod.ClickerApp.start_tutorial(fake)
+    finally:
+        app_mod.save_config = orig_save
+    check("welcome chat turns voice and listening on", fake.cfg.get("speak") is True and fake.cfg.get("wake_word") is True
+          and bool(saved_cfg) and saved_cfg[-1].get("wake_word") is True and wake_restarts == [True],
+          str((fake.cfg, saved_cfg, wake_restarts)))
+    check("welcome chat asks who you are and listens", fake.tutorial_step == "name" and fake.bar.visible
+          and "who am I talking to" in fake.spoken[0] and fake.bar.started == [True],
+          str((fake.tutorial_step, fake.spoken, fake.bar.started)))
+    app_mod.ClickerApp._tutorial_answer(fake, "My name is Alex")
+    check("welcome chat next asks plans", fake.tutorial_step == "plans" and fake.store.profile().get("name") == "Alex"
+          and len(fake.spoken) == 2 and "plans" in fake.spoken[1] and "Alex" in fake.spoken[1])
+    app_mod.ClickerApp._tutorial_answer(fake, "I want to make games and stream.")
+    check("welcome chat finishes and keeps listening on", fake.tutorial_step is None
+          and fake.store.profile().get("tutorial_done") is True and "Hey Clicker" in fake.spoken[-1]
+          and "Welcome chat done" in fake.bar.status)
+    app_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "clicker", "app.py"), encoding="utf-8").read()
+    check("settings has a welcome tutorial button", 'text="Welcome tutorial"' in app_src
+          and "def replay_tutorial" in app_src and "tutorial_step" in app_src)
+    check("prompt states free app and real key limits", "no daily limit made by the app" in prompt.SYSTEM_PROMPT
+          and "error 429" in prompt.SYSTEM_PROMPT and "Never promise unlimited use" in prompt.SYSTEM_PROMPT)
+
+
+def test_uncensored_mode():
+    from types import SimpleNamespace
+    from clicker import app as app_mod, config, personas, prompt, theme
+
+    check("uncensored mode is off by default", config.default_config().get("uncensored") is False)
+    info = config.PROVIDERS.get("ollama_uncensored", {})
+    check("ollama abliterated provider is listed", info.get("model") == "abliterant/qwen3.5-rana:9b"
+          and info.get("needs_key") is False and "uncensored" in info.get("label", "").lower()
+          and "tools" in info.get("label", "").lower() and "11434" in info.get("base_url", ""), str(info))
+    check("uncensored prompt only turns on with the setting", personas.uncensored_prompt({}) == ""
+          and "Uncensored mode is ON" in personas.uncensored_prompt({"uncensored": True})
+          and "mature themes" in personas.uncensored_prompt({"uncensored": True})
+          and "sexual content involving minors" in personas.uncensored_prompt({"uncensored": True}))
+    plain = personas.persona_prompt({"persona": "jarvis"})
+    free = personas.persona_prompt({"persona": "jarvis", "uncensored": True})
+    check("uncensored prompt joins the assistant prompt", "Uncensored mode is ON" not in plain
+          and "Uncensored mode is ON" in free and "You are Jarvis" in free)
+    check("prompt explains uncensored mode and provider filters", "34. Uncensored mode" in prompt.SYSTEM_PROMPT
+          and "provider's own filter" in prompt.SYSTEM_PROMPT and "Ollama uncensored provider" in prompt.SYSTEM_PROMPT)
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        captured = {}
+        base_cfg = {
+            "provider": "gemini", "api_key": "test-key", "base_url": "https://example.invalid/v1",
+            "model": "gemini-3.8-flash", "hotkey": "ctrl+alt+space", "voice_hotkey": "ctrl+alt+v",
+            "dictate_hotkey": "ctrl+alt+d", "pause_hotkey": "ctrl+alt+p", "persona": "jarvis",
+            "voice": "auto", "accent": "cyan", "custom_instructions": "", "speak": True,
+            "allow_control": True, "allow_files": True, "allow_commands": True, "ask_commands": True, "show_pet": True,
+        }
+
+        def apply_config(cfg):
+            captured["cfg"] = cfg
+            return None
+
+        stub = SimpleNamespace(root=root, settings_win=None, cfg=dict(base_cfg), apply_config=apply_config,
+                               after_settings_saved=lambda first: None)
+        win = app_mod.SettingsWindow(stub, first_run=False)
+        stub.settings_win = win
+        uncensored_label = config.PROVIDERS["ollama_uncensored"]["label"]
+        win.provider_var.set(uncensored_label)
+        win.provider_changed(uncensored_label)
+        check("ollama abliterated choice fills the model and mode", win.model_var.get() == "abliterant/qwen3.5-rana:9b"
+              and win.url_var.get() == "http://localhost:11434/v1" and win.uncensored_var.get() is True,
+              str((win.model_var.get(), win.url_var.get(), win.uncensored_var.get())))
+        win.save()
+        saved = captured.get("cfg", {})
+        check("settings saves uncensored mode and provider", saved.get("uncensored") is True
+              and saved.get("provider") == "ollama_uncensored" and saved.get("model") == "abliterant/qwen3.5-rana:9b",
+              str(saved.get("provider")) + " " + str(saved.get("model")))
+    except Exception as exc:
+        check("uncensored settings test block ran", False, repr(exc))
+    finally:
+        root.destroy()
+
+
+def test_github_repo():
+    import subprocess
+    from types import SimpleNamespace
+    from clicker import github_tools as gh, prompt, tools
+
+    refs = [gh.parse_repo_ref("my-game", "alex"), gh.parse_repo_ref("https://github.com/owner/repo.git"),
+            gh.parse_repo_ref("git@github.com:owner/repo.git"), gh.parse_repo_ref("owner/repo")]
+    check("github parses repo names and links", refs == [("alex", "my-game"), ("owner", "repo"),
+          ("owner", "repo"), ("owner", "repo")], str(refs))
+    check("github errors tell login and permission plainly",
+          "login is needed" in gh._api_error_text(401, {}).lower()
+          and "permission is needed" in gh._api_error_text(403, {}).lower()
+          and "no permission" in gh._api_error_text(404, {}).lower()
+          and "already exists" in gh._api_error_text(422, {"message": "Repository creation failed: name already exists"}).lower())
+    check("git push errors never suggest force pushing", "will not force push" in gh._git_error(
+          SimpleNamespace(stderr="! [rejected] main -> main (non-fast-forward)", stdout=""), "push")
+          and "login or permission" in gh._git_error(
+          SimpleNamespace(stderr="fatal: Authentication failed", stdout=""), "push").lower())
+
+    folder = tempfile.mkdtemp(prefix="clicker_github_")
+    with open(os.path.join(folder, ".env"), "w", encoding="utf-8") as f:
+        f.write("SECRET=1\n")
+    with open(os.path.join(folder, ".env.example"), "w", encoding="utf-8") as f:
+        f.write("EXAMPLE=1\n")
+    with open(os.path.join(folder, "readme.txt"), "w", encoding="utf-8") as f:
+        f.write("hello\n")
+    issues = gh._secret_issues(folder)
+    check("github blocks private files but not examples", any(".env" == os.path.basename(x) or x.endswith(": .env") or ": .env" in x for x in issues)
+          and not any(".env.example" in x for x in issues) and len(issues) == 1, str(issues))
+
+    calls = []
+    orig_check, orig_api, orig_git, orig_remote = gh.check_login, gh.api_request, gh._git, gh._remote_sha
+    orig_git_available = gh._git_available
+    gh._git_available = lambda: True
+    gh.check_login = lambda: {"ok": True, "login": "testuser", "token": "test-token", "error": ""}
+
+    def fake_api(method, path, token, payload=None, timeout=30):
+        calls.append((method, path))
+        if method == "GET" and path.startswith("/repos/testuser/demo"):
+            return 200, {"html_url": "https://github.com/testuser/demo"}
+        return 404, {"message": "Not Found"}
+
+    gh.api_request = fake_api
+    try:
+        msgs = []
+        out = gh.github_create(folder, "testuser/demo", confirm=lambda m: msgs.append(m) or True)
+        check("github create blocks private files before any GitHub call", "Stopped before creating" in out
+              and ".env" in out and calls == [] and not msgs, out)
+        os.remove(os.path.join(folder, ".env"))
+        out = gh.github_create(folder, "testuser/demo", confirm=lambda m: False)
+        check("github create asks first and stops on no", "did not confirm" in out and calls == [], out)
+        gh.check_login = lambda: {"ok": False, "login": "", "token": "",
+                                  "error": "GitHub is not signed in for git on this PC. Run: git credential-manager github login."}
+        out = gh.github_create(folder, "testuser/demo", confirm=lambda m: True)
+        check("github create says plainly when login is needed", "cannot create the repo yet" in out
+              and "credential-manager github login" in out, out)
+        gh.check_login = lambda: {"ok": True, "login": "testuser", "token": "test-token", "error": ""}
+
+        repo_dir = os.path.join(folder, "project")
+        os.makedirs(repo_dir)
+        with open(os.path.join(repo_dir, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("first\n")
+        subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, capture_output=True, text=True)
+        subprocess.run(["git", "config", "user.name", "Test User"], cwd=repo_dir, capture_output=True, text=True)
+        subprocess.run(["git", "config", "user.email", "test@example.invalid"], cwd=repo_dir, capture_output=True, text=True)
+        subprocess.run(["git", "add", "-A"], cwd=repo_dir, capture_output=True, text=True)
+        subprocess.run(["git", "commit", "-m", "First"], cwd=repo_dir, capture_output=True, text=True)
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/testuser/demo.git"], cwd=repo_dir, capture_output=True, text=True)
+        with open(os.path.join(repo_dir, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("second\n")
+        push_calls = []
+
+        def fake_git(args, cwd=None, timeout=90, input_text=None):
+            if list(args)[:3] == ["push", "-u", "origin"]:
+                push_calls.append(list(args))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return orig_git(args, cwd=cwd, timeout=timeout, input_text=input_text)
+
+        gh._git = fake_git
+        gh._remote_sha = lambda path, branch: subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True).stdout.strip()
+        confirm_msgs = []
+        out = gh.github_update(repo_dir, repo="testuser/demo", message="Add second line",
+                               confirm=lambda m: confirm_msgs.append(m) or True)
+        check("github update commits, pushes and verifies", "Updated GitHub repo testuser/demo" in out
+              and "matches GitHub" in out and "will not force push" in confirm_msgs[0]
+              and push_calls == [["push", "-u", "origin", "main"]], out)
+        head_msg = subprocess.run(["git", "log", "-1", "--pretty=%s"], cwd=repo_dir,
+                                  capture_output=True, text=True).stdout.strip()
+        check("github update uses the commit message", head_msg == "Add second line", head_msg)
+        out = gh.github_update(repo_dir, repo="testuser/demo", confirm=lambda m: True)
+        check("github update with no changes stays safe", "already up to date" in out, out)
+        out = gh.github_update(repo_dir, repo="other/repo", confirm=lambda m: True)
+        check("github update refuses a different remote", "already pushes to" in out, out)
+        with open(os.path.join(repo_dir, ".env"), "w", encoding="utf-8") as f:
+            f.write("SECRET=1\n")
+        seen = []
+        out = gh.github_update(repo_dir, repo="testuser/demo", confirm=lambda m: seen.append(m) or True)
+        check("github update blocks a new private file", "Stopped before commit" in out and ".env" in out and not seen, out)
+        os.remove(os.path.join(repo_dir, ".env"))
+    except Exception as exc:
+        check("github test block ran", False, repr(exc))
+    finally:
+        gh.check_login, gh.api_request, gh._git, gh._remote_sha = orig_check, orig_api, orig_git, orig_remote
+        gh._git_available = orig_git_available
+    out = tools.execute_tool("github_repo", {"action": "status"}, {"allow_commands": False}, None)
+    check("github tool is wired and respects command switch", "Running commands is turned off" in out, out)
+    schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "github_repo"), {})
+    desc = schema.get("function", {}).get("description", "")
+    check("github tool lists safe actions", all(s in desc for s in ("status", "create", "update", "confirm", "force push"))
+          and "github_repo" in prompt.SYSTEM_PROMPT and "git credential-manager github login" in prompt.SYSTEM_PROMPT)
+
+
+def test_self_running_missions():
+    from types import SimpleNamespace
+    from clicker import app as app_mod, autonomy, memory, prompt, tools
+
+    folder = tempfile.mkdtemp(prefix="clicker_missions_")
+    old_env = os.environ.get("CLICKER_MISSIONS")
+    os.environ["CLICKER_MISSIONS"] = os.path.join(folder, "missions.json")
+    try:
+        entry = autonomy.create("Build a small game and share the link")
+        check("mission is saved", bool(entry.get("id")) and entry.get("status") == "active"
+              and autonomy.get(entry["id"])["goal"].startswith("Build a small game")
+              and autonomy.active_mission()["id"] == entry["id"])
+        words = autonomy.next_prompt(entry)
+        check("mission prompt asks to keep going and mark the end", entry["goal"] in words
+              and "[MISSION_DONE]" in words and "[MISSION_BLOCKED]" in words and "Round: 1" in words)
+        state, clean = autonomy.parse_result("All done. [MISSION_DONE]")
+        check("mission done marker is parsed and removed", state == "done" and clean == "All done.", repr((state, clean)))
+        state, clean = autonomy.parse_result("Please sign in to YouTube. [MISSION_BLOCKED]")
+        check("mission blocked marker is parsed and removed", state == "blocked" and "sign in" in clean
+              and "MISSION" not in clean, repr((state, clean)))
+        state, clean = autonomy.parse_result("Next step is drawing the art.")
+        check("mission without marker continues", state == "continue" and "drawing" in clean)
+        autonomy.set_status(entry["id"], "done", "Checked.")
+
+        class FakeBar:
+            def __init__(self):
+                self.status = ""
+            def set_status(self, text, error=False):
+                self.status = text
+        class FakeRoot:
+            def __init__(self):
+                self.afters = []
+            def after(self, delay, fn):
+                self.afters.append((delay, fn))
+
+        fake = object.__new__(app_mod.ClickerApp)
+        fake.cfg = {"persona": "jarvis"}
+        fake.store = memory.MemoryStore(os.path.join(folder, "memory.json"))
+        fake.busy = False
+        fake.tutorial_step = None
+        fake.settings_win = None
+        fake.closed_by_user = False
+        fake.panel_win = None
+        fake._mission_id = ""
+        fake._mission_errors = 0
+        fake.bar = FakeBar()
+        fake.root = FakeRoot()
+        fake.started = []
+        fake.start_task = lambda text, prompt_bar=True, kind="ask", routine_id=None: fake.started.append(
+            (text, prompt_bar, kind))
+        mid = autonomy.create("Make a poster and save it")["id"]
+        out = app_mod.ClickerApp.begin_mission(fake, mid)
+        check("mission begins round one", "running" in out and fake._mission_id == mid
+              and len(fake.started) == 1 and fake.started[0][1] is False and fake.started[0][2] == "mission"
+              and "Make a poster" in fake.started[0][0] and autonomy.get(mid)["round"] == 1, str(fake.started))
+        app_mod.ClickerApp._mission_round_done(fake, "continue", "First draft saved.")
+        check("mission continues to another round", autonomy.get(mid)["status"] == "active"
+              and autonomy.get(mid)["last_result"] == "First draft saved." and fake._mission_id == mid
+              and len(fake.root.afters) == 1 and fake.root.afters[0][1].__name__ == "_mission_tick",
+              str(fake.root.afters))
+        fake.root.afters[0][1]()
+        check("next mission round starts itself", len(fake.started) == 2 and autonomy.get(mid)["round"] == 2)
+        app_mod.ClickerApp._mission_round_done(fake, "done", "Poster is ready.")
+        check("mission stops when done", autonomy.get(mid)["status"] == "done" and fake._mission_id == ""
+              and autonomy.active_mission() is None and "done" in fake.bar.status.lower())
+
+        mid2 = autonomy.create("Fix my project folder")["id"]
+        app_mod.ClickerApp.begin_mission(fake, mid2)
+        app_mod.ClickerApp._mission_round_done(fake, "blocked", "Please sign in first.")
+        check("mission stops and tells the user when blocked", autonomy.get(mid2)["status"] == "blocked"
+              and "needs you" in fake.bar.status.lower())
+        mid3 = autonomy.create("Keep improving my game")["id"]
+        app_mod.ClickerApp.begin_mission(fake, mid3)
+        app_mod.ClickerApp._mission_round_failed(fake, "network down 1")
+        check("mission retries after one error", fake._mission_id == mid3 and autonomy.get(mid3)["errors"] == 1)
+        app_mod.ClickerApp._mission_round_failed(fake, "network down 2")
+        app_mod.ClickerApp._mission_round_failed(fake, "network down 3")
+        check("mission stops after three errors in a row", fake._mission_id == ""
+              and autonomy.get(mid3)["status"] == "blocked")
+        mid4 = autonomy.create("Draw a robot")["id"]
+        app_mod.ClickerApp.begin_mission(fake, mid4)
+        app_mod.ClickerApp._mission_cancelled(fake)
+        check("stopping the bar pauses the mission", autonomy.get(mid4)["status"] == "paused" and fake._mission_id == "")
+        app_mod.ClickerApp.begin_mission(fake, mid4)
+        check("paused mission can resume", autonomy.get(mid4)["status"] == "active" and fake._mission_id == mid4)
+        out = app_mod.ClickerApp.stop_mission(fake, mid4)
+        check("mission can be stopped", "Stopped mission" in out and autonomy.get(mid4)["status"] == "stopped"
+              and fake._mission_id == "")
+
+        cfg = {"allow_control": True, "allow_files": True, "allow_commands": True}
+        hooks = SimpleNamespace(app=None)
+        out = tools.execute_tool("mission", {"action": "start", "goal": "Make a short story and save it"}, cfg, hooks)
+        check("mission tool starts and saves a mission", "Saved mission" in out and any(
+            m.get("goal") == "Make a short story and save it" for m in autonomy.list_missions()), out)
+        out = tools.execute_tool("mission", {"action": "list"}, cfg, hooks)
+        check("mission tool lists missions", "Missions:" in out and "Make a short story" in out, out)
+        schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "mission"), {})
+        desc = schema.get("function", {}).get("description", "")
+        check("mission tool and prompt describe self-running work", all(word in desc for word in (
+            "self-running", "round", "pause", "resume", "stop")) and "35. Self-running missions" in prompt.SYSTEM_PROMPT
+              and "[MISSION_DONE]" in prompt.SYSTEM_PROMPT and "[MISSION_BLOCKED]" in prompt.SYSTEM_PROMPT)
+    except Exception as exc:
+        check("mission test block ran", False, repr(exc))
+    finally:
+        if old_env is None:
+            os.environ.pop("CLICKER_MISSIONS", None)
+        else:
+            os.environ["CLICKER_MISSIONS"] = old_env
+
+
+def test_daily_schedule():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from clicker import memory, phone as phone_mod, prompt
+
+    due = memory.next_scheduled_due("09:00", "daily", now=datetime(2026, 12, 19, 10, 30))
+    check("daily task after its time runs tomorrow", due == datetime(2026, 12, 20, 9, 0), str(due))
+    due = memory.next_scheduled_due("21:30", "daily", now=datetime(2026, 12, 19, 10, 30))
+    check("daily task later today runs today", due == datetime(2026, 12, 19, 21, 30), str(due))
+    due = memory.next_scheduled_due("09:00", "weekdays", now=datetime(2026, 12, 18, 10, 0))
+    check("weekday task after Friday morning waits for Monday", due == datetime(2026, 12, 21, 9, 0), str(due))
+    due = memory.next_scheduled_due("7:30 pm", "none", now=datetime(2026, 12, 19, 10, 0))
+    check("once task reads am and pm times", due == datetime(2026, 12, 19, 19, 30), str(due))
+    due = memory.next_scheduled_due("09:00", "weekly", date_text="2026-12-25", now=datetime(2026, 12, 19, 10, 0))
+    check("weekly task can start on a chosen date", due == datetime(2026, 12, 25, 9, 0), str(due))
+    try:
+        memory.next_scheduled_due("25:99", "daily")
+        bad_time = False
+    except ValueError:
+        bad_time = True
+    check("scheduled task refuses a bad time", bad_time)
+
+    folder = tempfile.mkdtemp(prefix="clicker_schedule_")
+    store = memory.MemoryStore(os.path.join(folder, "memory.json"))
+
+    class Stub:
+        def __init__(self):
+            self.cfg = {}
+            self.busy = False
+            self.store = store
+            self.started = []
+
+        def post(self, fn):
+            fn()
+
+        def start_routine(self, entry):
+            self.started.append(entry.get("id"))
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sport = sock.getsockname()[1]
+    sock.close()
+    stub = Stub()
+    ph = phone_mod.PhoneServer(stub, port=sport, code="TEST1", bind="127.0.0.1", https_port=0)
+    ph.start()
+    try:
+        base = "http://127.0.0.1:%d" % sport
+        page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8", "replace")
+        check("phone page has a Schedule tasks button", 'id="scheduleBtn"' in page and "/schedule?code=" in page)
+        sched_page = urllib.request.urlopen(base + "/schedule?code=TEST1", timeout=5).read().decode("utf-8", "replace")
+        check("schedule page has the daily task form", all(s in sched_page for s in (
+            'id="taskTime"', 'id="taskPrompt"', 'id="taskRepeat"', 'value="daily"',
+            'Save scheduled task', 'Run now', 'Delete', 'Every day')))
+
+        def post(path, payload):
+            req = urllib.request.Request(base + path, data=json.dumps(payload).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                return urllib.request.urlopen(req, timeout=10).read().decode("utf-8")
+            except urllib.error.HTTPError as exc:
+                return exc.read().decode("utf-8")
+
+        added = json.loads(post("/api/tasks/add", {
+            "code": "TEST1", "title": "Morning plan", "time": "09:00", "repeat": "daily",
+            "prompt": "Check my schedule and reminders, then give me a short plan for today."}))
+        task = added.get("task", {})
+        saved = store.get_reminder(task.get("id", ""))
+        check("phone saves a daily task for Clicker to do", added.get("ok") and saved
+              and saved.get("kind") == "routine" and saved.get("repeat") == "daily"
+              and saved.get("due", "")[11:16] == "09:00"
+              and "short plan" in saved.get("prompt", "") and saved.get("due", "").startswith("20"), str(added))
+        tasks = json.loads(urllib.request.urlopen(base + "/api/tasks?code=TEST1", timeout=5).read().decode("utf-8"))
+        check("phone lists the scheduled task", tasks.get("ok") and any(
+            t.get("text") == "Morning plan" and t.get("repeat") == "daily" for t in tasks.get("tasks", [])), str(tasks))
+        sched_page = urllib.request.urlopen(base + "/schedule?code=TEST1", timeout=5).read().decode("utf-8", "replace")
+        check("schedule page shows the saved task", "Morning plan" in sched_page and "next:" in sched_page)
+        ran = json.loads(post("/api/tasks/run", {"code": "TEST1", "id": saved["id"]}))
+        check("phone can run a scheduled task now", ran.get("ok") and stub.started == [saved["id"]], str(ran))
+        deleted = json.loads(post("/api/tasks/delete", {"code": "TEST1", "id": saved["id"]}))
+        check("phone can delete a scheduled task", deleted.get("ok") and store.get_reminder(saved["id"]) is None)
+        bad = json.loads(post("/api/tasks/add", {"code": "NOPE", "prompt": "x", "time": "09:00"}))
+        check("scheduling from the phone needs the code", not bad.get("ok"), str(bad))
+        bad_time = json.loads(post("/api/tasks/add", {"code": "TEST1", "prompt": "x", "time": "25:99"}))
+        check("phone schedule rejects a bad time", not bad_time.get("ok") and "time" in bad_time.get("error", "").lower(), str(bad_time))
+    finally:
+        ph.stop()
+
+    panel_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "clicker", "panel.py"), encoding="utf-8").read()
+    check("PC panel has a New task form and Run now", all(s in panel_src for s in (
+        "New task", "Run now", "new_reminder", "next_scheduled_due", "Save task")))
+    check("prompt explains daily scheduling on the phone and PC", "Schedule tasks" in prompt.SYSTEM_PROMPT
+          and "New task" in prompt.SYSTEM_PROMPT and "repeat daily" in prompt.SYSTEM_PROMPT)
+
+
+def test_stability_fixes():
+    import inspect
+    from types import SimpleNamespace
+    from clicker import app as app_mod, memory, tutorial
+
+    first_ok = app_mod._single_instance_guard("Local\\ClickerSelfCheck_%d" % os.getpid(), notify=False)
+    second_ok = app_mod._single_instance_guard("Local\\ClickerSelfCheck_%d" % os.getpid(), notify=False)
+    check("only one copy of Clicker can run", first_ok is True and second_ok is False)
+    try:
+        if os.name == "nt" and app_mod._INSTANCE_HANDLE:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(app_mod._INSTANCE_HANDLE))
+    except Exception:
+        pass
+    app_mod._INSTANCE_HANDLE = None
+
+    folder = tempfile.mkdtemp(prefix="clicker_stable_")
+    store = memory.MemoryStore(os.path.join(folder, "memory.json"))
+    fake = SimpleNamespace(store=store, tutorial_step="name")
+    store.set_profile(name="", plans="", tutorial_done=False)
+    app_mod.ClickerApp._skip_tutorial(fake)
+    check("closing the welcome chat skips it for next start", fake.tutorial_step is None
+          and store.profile().get("tutorial_done") is True and not tutorial.tutorial_pending(store))
+    app_src = inspect.getsource(app_mod)
+    check("close_all skips the welcome chat", "self._skip_tutorial()" in inspect.getsource(app_mod.ClickerApp.close_all))
+    check("welcome chat says how to skip", "Press Esc to skip" in inspect.getsource(app_mod.ClickerApp._ask_tutorial))
+    main_src = inspect.getsource(app_mod.main)
+    check("startup is guarded and logs crashes", "_single_instance_guard()" in main_src
+          and "_write_crash_log()" in main_src and "crash.log" in app_src)
+    readme = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md"), encoding="utf-8").read()
+    check("README explains stable start and crash log", "Stable start" in readme and "crash.log" in readme)
+
+
+def test_bluetooth_audio():
+    from clicker import bt_audio, prompt, tools
+
+    check("bluetooth filter path helper builds an openable path",
+          bt_audio.filter_path("##?#BTHENUM#Dev#x#{G}", "\\src") == "\\\\?\\BTHENUM#Dev#x#{G}\\src")
+    check("bluetooth path helper reads the MAC address",
+          bt_audio.mac_from_path("BTHENUM#x#7&10d434ce&0&70DB0595AE56_C00000000#{G}") == "70DB0595AE56")
+    check("bluetooth name helper shortens hands-free names",
+          bt_audio.base_name("V60044BT Hands-Free") == "V60044BT" and bt_audio.base_name("JBL Stereo") == "JBL")
+    devices = bt_audio.list_headphones()
+    check("bluetooth lists paired headphones safely", isinstance(devices, list)
+          and "Bluetooth" in bt_audio.describe_headphones(devices))
+    check("bluetooth rejects a missing filter path cleanly", bt_audio.ks_oneshot("\\\\?\\nope\\src", True) is False)
+
+    orig_list = bt_audio.list_headphones
+    orig_conn = bt_audio.connect_headphone
+    orig_disc = bt_audio.disconnect_headphone
+    orig_settings = bt_audio.open_bluetooth_settings
+    try:
+        fake = [{"name": "Test Buds", "mac": "AA:BB:CC:DD:EE:FF", "connected": False,
+                 "paired": True, "filters": ["p"], "profiles": ["stereo"]}]
+        bt_audio.list_headphones = lambda: fake
+        bt_audio.connect_headphone = lambda query="", wait=6.0: (True, "%s is connected now." % (query or "Test Buds"))
+        bt_audio.disconnect_headphone = lambda query="", wait=5.0: (True, "%s is disconnected." % (query or "Test Buds"))
+        bt_audio.open_bluetooth_settings = lambda: (True, "Opened Bluetooth settings.")
+        cfg = {"allow_control": True}
+        out = tools.execute_tool("bluetooth_audio", {"action": "list"}, cfg, None)
+        check("bluetooth list tool shows paired headphones", "Test Buds" in out, out)
+        out = tools.execute_tool("bluetooth_audio", {"action": "connect", "name": "Test Buds"}, cfg, None)
+        check("bluetooth connect tool connects by name", "Test Buds is connected now" in out, out)
+        out = tools.execute_tool("bluetooth_audio", {"action": "disconnect", "name": "Test Buds"}, cfg, None)
+        check("bluetooth disconnect tool disconnects by name", "Test Buds is disconnected" in out, out)
+        out = tools.execute_tool("bluetooth_audio", {"action": "settings"}, cfg, None)
+        check("bluetooth settings tool opens pairing settings", "Opened Bluetooth settings" in out, out)
+        off = tools.execute_tool("bluetooth_audio", {"action": "list"}, {"allow_control": False}, None)
+        check("bluetooth tool respects the PC control switch", "PC control is turned off" in off, off)
+    finally:
+        bt_audio.list_headphones = orig_list
+        bt_audio.connect_headphone = orig_conn
+        bt_audio.disconnect_headphone = orig_disc
+        bt_audio.open_bluetooth_settings = orig_settings
+    schema = next((t for t in tools.tool_schemas() if t.get("function", {}).get("name") == "bluetooth_audio"), {})
+    desc = schema.get("function", {}).get("description", "")
+    check("bluetooth tool and prompt explain headphones and limits", all(word in desc for word in (
+        "Bluetooth", "paired", "connect", "disconnect", "default"))
+          and "36. Bluetooth headphones" in prompt.SYSTEM_PROMPT
+          and "already paired with Windows" in prompt.SYSTEM_PROMPT
+          and "not connected yet" in prompt.SYSTEM_PROMPT)
+    readme = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "README.md"), encoding="utf-8").read()
+    check("README explains Bluetooth headphones", "Bluetooth headphones" in readme
+          and "Bluetooth & devices" in readme and "default sound device" in readme)
+
+
+def test_game_remake():
+    import shutil
+    from clicker import gamekit
+
+    folder = tempfile.mkdtemp(prefix="clicker_remake_")
+    try:
+        root = os.path.join(folder, "ClickerGames")
+        source = os.path.join(root, "rocket-quest")
+        gamekit.create_game("platformer", source, title="Rocket Quest", accent="#22c55e")
+        with open(os.path.join(source, "hero.png"), "wb") as f:
+            f.write(b"\x89PNG\r\n\x1a\n" + b"test-art")
+        source_levels = gamekit.read_levels_file(source)
+        info = gamekit.remake_game_from_library("rocket", title="Star Hopper",
+                                                idea="space version with faster jumps", root=root)
+        target = os.path.join(root, "star-hopper")
+        new_levels = gamekit.read_levels_file(target)
+        page = open(os.path.join(target, "index.html"), encoding="utf-8").read()
+        note = open(os.path.join(target, "remix.txt"), encoding="utf-8").read()
+        check("remake builds a fresh own game with new levels and copied art", info["name"] == "star-hopper"
+              and info["title"] == "Star Hopper" and info["source"] == "Rocket Quest"
+              and info["kind"] == "platformer" and len(new_levels) == len(source_levels) + 2
+              and os.path.isfile(os.path.join(target, "hero.png")) and "Star Hopper" in page
+              and "Rocket Quest" in note and "space version with faster jumps" in note
+              and "my own new version" in note, str(info))
+        second = gamekit.remake_game_from_library("Rocket Quest", title="Star Hopper", root=root)
+        check("second remake gets its own new folder", second["name"] == "star-hopper-2"
+              and os.path.isfile(os.path.join(root, "star-hopper-2", "index.html")), second["name"])
+        try:
+            gamekit.find_game("no such game", root)
+            missing = ""
+        except ValueError as exc:
+            missing = str(exc)
+        check("remake explains a missing game and lists saved games", "could not find" in missing
+              and "Rocket Quest" in missing, missing)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_projects_and_more():
+    import shutil
+    import subprocess
+    import sys as _sys
+    from clicker import automation, projectkit, prompt, tools
+
+    folder = tempfile.mkdtemp(prefix="clicker_projects_")
+    try:
+        root = os.path.join(folder, "ClickerProjects")
+        check("projectkit guesses AI, web, python and docs kinds",
+              projectkit.detect_kind("an AI chatbot that helps me study") == "ai"
+              and projectkit.detect_kind("a portfolio website for my art") == "web"
+              and projectkit.detect_kind("a python script that sorts my downloads") == "python"
+              and projectkit.detect_kind("a game about a space cat") == "game"
+              and projectkit.detect_kind("anything at all with no words") == "python")
+        ai = projectkit.create_project("an AI chatbot that helps me study", root=root, title="Study Buddy")
+        ai_folder = sys_path = ai["folder"]
+        ai_files = ["README.md", "PLAN.md", "TASKS.md", "AGENTS.md", "app.py", "prompts.py",
+                    "config.example.json", ".env.example", "requirements.txt", "tests/test_app.py"]
+        check("create_project makes an AI project with plan and helper files", ai["kind"] == "ai"
+              and ai["title"] == "Study Buddy" and ai["name"] == "study-buddy"
+              and all(os.path.isfile(os.path.join(ai_folder, name)) for name in ai_files)
+              and os.path.isdir(os.path.join(ai_folder, "data")) and os.path.isdir(os.path.join(ai_folder, "docs")),
+              str(ai))
+        ai_readme = open(os.path.join(ai_folder, "README.md"), encoding="utf-8").read()
+        ai_config = json.load(open(os.path.join(ai_folder, "config.example.json"), encoding="utf-8"))
+        ai_app = open(os.path.join(ai_folder, "app.py"), encoding="utf-8").read()
+        check("AI project uses safe example settings and a real local model starter",
+              "Study Buddy" in ai_readme and ai_config.get("provider") == "ollama"
+              and "base_url" in ai_config and "api/generate" in ai_app and "def ask_ai" in ai_app
+              and "def load_config" in ai_app and "OPENAI_API_KEY=" in open(os.path.join(ai_folder, ".env.example"), encoding="utf-8").read()
+              and "sk-" not in ai_app)
+        ai_test = subprocess.run([_sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                                 cwd=ai_folder, capture_output=True, text=True, timeout=30)
+        check("AI project starter tests pass without a model", ai_test.returncode == 0,
+              (ai_test.stdout + ai_test.stderr)[-500:])
+        py = projectkit.create_project("a python script that sorts my downloads", root=root, title="Download Sorter")
+        py_test = subprocess.run([_sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                                 cwd=py["folder"], capture_output=True, text=True, timeout=30)
+        run_py = subprocess.run([_sys.executable, "main.py", "Ada"], cwd=py["folder"],
+                                capture_output=True, text=True, timeout=20)
+        check("python project has working starter and passing tests", py["kind"] == "python"
+              and py_test.returncode == 0 and "Hello, Ada" in run_py.stdout,
+              (py_test.stdout + py_test.stderr + run_py.stdout + run_py.stderr)[-400:])
+        web = projectkit.create_project("a portfolio website for my art", root=root, title="Art Portfolio")
+        web_html = open(os.path.join(web["folder"], "index.html"), encoding="utf-8").read()
+        check("web project has index, style, script and folders", web["kind"] == "web"
+              and "Art Portfolio" in web_html and os.path.isfile(os.path.join(web["folder"], "style.css"))
+              and os.path.isfile(os.path.join(web["folder"], "app.js"))
+              and os.path.isdir(os.path.join(web["folder"], "assets")), str(web))
+        node = projectkit.create_project("a node express app for notes", root=root, title="Note Server")
+        node_json = json.load(open(os.path.join(node["folder"], "package.json"), encoding="utf-8"))
+        check("node project has valid package.json and starter files", node["kind"] == "node"
+              and node_json.get("name") == "note-server" and node_json.get("scripts", {}).get("test") == "node test.js"
+              and os.path.isfile(os.path.join(node["folder"], "index.js")), str(node))
+        check("project folder names stay unique", projectkit.create_project("another AI helper", root=root, title="Study Buddy")["name"] == "study-buddy-2")
+        try:
+            projectkit.create_project("anything", folder=ai_folder, title="Again")
+            busy = ""
+        except ValueError as exc:
+            busy = str(exc)
+        check("create_project asks for a new folder when one is full", "already has files" in busy, busy)
+        out = tools.execute_tool("create_project", {"idea": "a python notes tool", "title": "Quick Notes", "folder": os.path.join(folder, "tool-notes")},
+                                 {"allow_files": True}, None)
+        check("create_project tool builds a project and explains next steps", "Quick Notes" in out
+              and "PLAN.md" in out and "Run it:" in out
+              and os.path.isfile(os.path.join(folder, "tool-notes", "main.py")), out)
+        out_off = tools.execute_tool("create_project", {"idea": "x"}, {"allow_files": False}, None)
+        check("create_project tool respects the file access switch", "File access is turned off" in out_off, out_off)
+        renamed = tools.execute_tool("rename_file", {"path": os.path.join(folder, "tool-notes", "main.py"), "new_name": "start.py"},
+                                     {"allow_files": True}, None)
+        check("rename_file renames a file safely", "Renamed" in renamed
+              and os.path.isfile(os.path.join(folder, "tool-notes", "start.py"))
+              and not os.path.exists(os.path.join(folder, "tool-notes", "main.py")), renamed)
+        bad_rename = tools.execute_tool("rename_file", {"path": os.path.join(folder, "tool-notes", "start.py"), "new_name": "../evil.py"},
+                                        {"allow_files": True}, None)
+        check("rename_file refuses path separators", "no folder path" in bad_rename
+              and os.path.isfile(os.path.join(folder, "tool-notes", "start.py")), bad_rename)
+        drag_calls = []
+        orig_drag = tools.automation.drag
+        tools.automation.drag = lambda *a, **k: drag_calls.append((a, k))
+        try:
+            dout = tools.execute_tool("drag_mouse", {"from_x": 100, "from_y": 200, "to_x": 800, "to_y": 600, "duration": 0.4},
+                                      {"allow_control": True}, None)
+            check("drag_mouse tool drags from one point to another", "Dragged from" in dout and len(drag_calls) == 1
+                  and len(drag_calls[0][0]) == 6 and drag_calls[0][0][2] > drag_calls[0][0][0], str(drag_calls))
+        finally:
+            tools.automation.drag = orig_drag
+        doff = tools.execute_tool("drag_mouse", {"from_x": 1, "from_y": 1, "to_x": 2, "to_y": 2}, {"allow_control": False}, None)
+        check("drag_mouse respects the PC control switch", "PC control is turned off" in doff, doff)
+        sent_flags = []
+        orig_send, orig_move, orig_sleep = automation._send, automation.move_to, automation.time.sleep
+        automation._send = lambda inputs: sent_flags.extend(i.union.mi.dwFlags for i in inputs)
+        automation.move_to = lambda x, y: None
+        automation.time.sleep = lambda s: None
+        try:
+            automation.drag(10, 20, 300, 400, duration=0.2)
+        finally:
+            automation._send, automation.move_to, automation.time.sleep = orig_send, orig_move, orig_sleep
+        check("automation drag presses, moves and releases the mouse",
+              bool(sent_flags) and any(f & automation._MOUSEEVENTF_LEFTDOWN for f in sent_flags)
+              and any(f & automation._MOUSEEVENTF_LEFTUP for f in sent_flags), str(sent_flags))
+        readme = open("README.md", encoding="utf-8").read()
+        names = [t["function"]["name"] for t in tools.tool_schemas()]
+        check("project, folder and drag tools are offered and explained",
+              all(n in names for n in ("create_project", "rename_file", "drag_mouse"))
+              and "38. Projects, folders and doing the work" in prompt.SYSTEM_PROMPT
+              and "drag_mouse" in prompt.SYSTEM_PROMPT and "PLAN.md" in prompt.SYSTEM_PROMPT
+              and "Project folders from any idea" in readme and "Mouse drag and drop" in readme)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_downloads_and_mac():
+    from clicker import mac_app, prompt
+
+    repo = "https://github.com/solo23cute/clicker"
+    pages = "https://solo23cute.github.io/clicker/"
+    check("Mac launcher imports and has chat, phone and QR methods", hasattr(mac_app, "MacClicker")
+          and all(hasattr(mac_app.MacClicker, name) for name in ("ask_ai", "remote_ask", "show_qr", "open_phone"))
+          and "Windows feature" in open("clicker/mac_app.py", encoding="utf-8").read())
+    runner = open("run_mac.command", encoding="utf-8").read()
+    mac_doc = open("MAC.md", encoding="utf-8").read()
+    req_mac = open("requirements-mac.txt", encoding="utf-8").read()
+    check("Mac runner installs packages and starts the Mac app from GitHub source",
+          "python3 -m clicker.mac_app" in runner and "requirements-mac.txt" in runner
+          and "pillow" in req_mac.lower() and "qrcode" in req_mac.lower()
+          and "github.com/solo23cute/clicker" in mac_doc and "git clone" in mac_doc
+          and "Windows only" in mac_doc and "not been run on a real Mac" in mac_doc)
+    index = open("docs/index.html", encoding="utf-8").read()
+    ios = open("docs/ios.html", encoding="utf-8").read()
+    manifest = json.load(open("docs/ios-manifest.webmanifest", encoding="utf-8"))
+    check("download page has Android APK QR, iPhone QR and Mac GitHub steps",
+          repo + "/raw/main/downloads/Clicker.apk" in index and pages + "ios.html" in index
+          and "qr-android.png" in index and "qr-ios.png" in index
+          and "run_mac.command" in index and "github.com/solo23cute/clicker" in index)
+    check("iPhone page is a Home Screen web app that opens the PC phone link",
+          "apple-mobile-web-app-capable" in ios and "apple-touch-icon" in ios
+          and "Add to Home Screen" in ios and "/api/" not in ios
+          and "localStorage" in ios and "clickerPhoneLink" in ios
+          and manifest.get("display") == "standalone" and manifest.get("start_url") == "ios.html")
+    qr_files = ["docs/qr-android.png", "docs/qr-ios.png", "qr_android_apk.png", "qr_ios_install.png",
+                "dist/qr_android_apk.png", "dist/qr_ios_app.png"]
+    good_qr = True
+    for rel in qr_files:
+        try:
+            raw = open(rel, "rb").read()
+            good_qr = good_qr and raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) > 500
+        except OSError:
+            good_qr = False
+    check("Android and iOS QR code images exist and are real PNG files", good_qr)
+    local_qr = open("dist/clicker_download_qr.html", encoding="utf-8").read()
+    check("local QR page shows both codes and links", "data:image/png;base64," in local_qr
+          and repo + "/raw/main/downloads/Clicker.apk" in local_qr and pages + "ios.html" in local_qr)
+    app_src = open("clicker/app.py", encoding="utf-8").read()
+    readme = open("README.md", encoding="utf-8").read()
+    check("phone window, README and prompt explain iPhone QR, APK and Mac limits",
+          "Clicker web app for iPhone and Android" in app_src and "qr_photos" in app_src
+          and repo in readme and "qr_android_apk.png" in readme and "qr_ios_install.png" in readme
+          and "MAC.md" in readme and "github.com/solo23cute/clicker" in prompt.SYSTEM_PROMPT
+          and "Share > Add to Home Screen" in prompt.SYSTEM_PROMPT
+          and "Windows only" in prompt.SYSTEM_PROMPT)
+
+
+if __name__ == "__main__":
+    main()

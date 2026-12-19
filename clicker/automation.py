@@ -1,0 +1,502 @@
+"""Mouse and keyboard control through the Windows SendInput API."""
+
+import ctypes
+import json
+import os
+import subprocess
+import tempfile
+import time
+from ctypes import wintypes
+
+from .hotkey import _KEYS
+from .screen import virtual_screen
+
+user32 = ctypes.windll.user32
+ULONG_PTR = ctypes.c_size_t
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_long),
+        ("dy", ctypes.c_long),
+        ("mouseData", ctypes.c_ulong),
+        ("dwFlags", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_ushort),
+        ("wScan", ctypes.c_ushort),
+        ("dwFlags", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", ctypes.c_ulong),
+        ("wParamL", ctypes.c_ushort),
+        ("wParamH", ctypes.c_ushort),
+    ]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_ulong), ("union", _INPUTUNION)]
+
+
+_INPUT_MOUSE = 0
+_INPUT_KEYBOARD = 1
+_KEYEVENTF_KEYUP = 0x0002
+_KEYEVENTF_UNICODE = 0x0004
+
+_MOUSEEVENTF_MOVE = 0x0001
+_MOUSEEVENTF_LEFTDOWN = 0x0002
+_MOUSEEVENTF_LEFTUP = 0x0004
+_MOUSEEVENTF_RIGHTDOWN = 0x0008
+_MOUSEEVENTF_RIGHTUP = 0x0010
+_MOUSEEVENTF_MIDDLEDOWN = 0x0020
+_MOUSEEVENTF_MIDDLEUP = 0x0040
+_MOUSEEVENTF_WHEEL = 0x0800
+_MOUSEEVENTF_ABSOLUTE = 0x8000
+_MOUSEEVENTF_VIRTUALDESK = 0x4000
+
+_EXTRA_VK = {
+    "ctrl": 0x11,
+    "control": 0x11,
+    "alt": 0x12,
+    "shift": 0x10,
+    "win": 0x5B,
+    "windows": 0x5B,
+    "plus": 0xBB,
+}
+
+_EXTRA_KEYS = {
+    "volumeup": 0xAF,
+    "volumedown": 0xAE,
+    "volumemute": 0xAD,
+    "mute": 0xAD,
+    "playpause": 0xB3,
+    "mediaplaypause": 0xB3,
+    "nexttrack": 0xB0,
+    "prevtrack": 0xB1,
+    "stopmedia": 0xB2,
+}
+
+
+def _mouse_input(dx=0, dy=0, data=0, flags=0):
+    return _INPUT(type=_INPUT_MOUSE, union=_INPUTUNION(mi=_MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)))
+
+
+def _key_input(vk=0, scan=0, flags=0):
+    return _INPUT(type=_INPUT_KEYBOARD, union=_INPUTUNION(ki=_KEYBDINPUT(vk, scan, flags, 0, 0)))
+
+
+def _send(inputs):
+    count = len(inputs)
+    array = (_INPUT * count)(*inputs)
+    user32.SendInput.argtypes = [ctypes.c_uint, ctypes.POINTER(_INPUT), ctypes.c_int]
+    user32.SendInput.restype = ctypes.c_uint
+    sent = user32.SendInput(count, array, ctypes.sizeof(_INPUT))
+    return sent
+
+
+def move_to(x, y):
+    """Move the mouse pointer to real screen pixels (x, y)."""
+    vx, vy, vw, vh = virtual_screen()
+    x = max(vx, min(vx + vw - 1, float(x)))
+    y = max(vy, min(vy + vh - 1, float(y)))
+    nx = int(round((x - vx) * 65535.0 / max(1, vw - 1)))
+    ny = int(round((y - vy) * 65535.0 / max(1, vh - 1)))
+    _send([_mouse_input(nx, ny, flags=_MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK)])
+    time.sleep(0.03)
+
+
+def click(x=None, y=None, button="left", double=False):
+    """Click at (x, y), or where the cursor is when x or y is None."""
+    if x is not None and y is not None:
+        move_to(x, y)
+        time.sleep(0.05)
+    button = (button or "left").strip().lower()
+    if button == "right":
+        down, up = _MOUSEEVENTF_RIGHTDOWN, _MOUSEEVENTF_RIGHTUP
+    elif button == "middle":
+        down, up = _MOUSEEVENTF_MIDDLEDOWN, _MOUSEEVENTF_MIDDLEUP
+    else:
+        down, up = _MOUSEEVENTF_LEFTDOWN, _MOUSEEVENTF_LEFTUP
+    for index in range(2 if double else 1):
+        _send([_mouse_input(flags=down)])
+        time.sleep(0.04)
+        _send([_mouse_input(flags=up)])
+        if double and index == 0:
+            time.sleep(0.08)
+    time.sleep(0.05)
+
+
+def drag(x1, y1, x2, y2, duration=0.5, button="left"):
+    """Press the mouse at (x1, y1), drag to (x2, y2), then release."""
+    x1, y1, x2, y2 = float(x1), float(y1), float(x2), float(y2)
+    try:
+        duration = max(0.1, min(5.0, float(duration or 0.5)))
+    except (TypeError, ValueError):
+        duration = 0.5
+    button = (button or "left").strip().lower()
+    if button == "right":
+        down, up = _MOUSEEVENTF_RIGHTDOWN, _MOUSEEVENTF_RIGHTUP
+    elif button == "middle":
+        down, up = _MOUSEEVENTF_MIDDLEDOWN, _MOUSEEVENTF_MIDDLEUP
+    else:
+        down, up = _MOUSEEVENTF_LEFTDOWN, _MOUSEEVENTF_LEFTUP
+    move_to(x1, y1)
+    time.sleep(0.08)
+    _send([_mouse_input(flags=down)])
+    steps = 12
+    try:
+        for index in range(1, steps + 1):
+            t = index / float(steps)
+            move_to(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)
+            time.sleep(max(0.01, min(0.08, duration / steps)))
+    finally:
+        _send([_mouse_input(flags=up)])
+    time.sleep(0.05)
+
+
+def scroll(amount, x=None, y=None):
+    """Scroll the wheel. Positive amount scrolls up."""
+    if x is not None and y is not None:
+        move_to(x, y)
+        time.sleep(0.05)
+    try:
+        clicks = float(amount)
+    except (TypeError, ValueError):
+        clicks = 3
+    clicks = max(-30.0, min(30.0, clicks))
+    _send([_mouse_input(data=int(round(clicks * 120)), flags=_MOUSEEVENTF_WHEEL)])
+    time.sleep(0.05)
+
+
+def parse_combo(combo):
+    """Turn 'ctrl+shift+s' into a list of virtual key codes."""
+    tokens = [t.strip().lower() for t in str(combo or "").split("+") if t.strip()]
+    if not tokens:
+        raise ValueError("No keys were given. Use something like ctrl+s or enter.")
+    codes = []
+    for token in tokens:
+        if token in _EXTRA_VK:
+            codes.append(_EXTRA_VK[token])
+        elif token in _EXTRA_KEYS:
+            codes.append(_EXTRA_KEYS[token])
+        elif token in _KEYS:
+            codes.append(_KEYS[token])
+        else:
+            raise ValueError("I do not know the key '%s'. Use a name like ctrl+s, enter, tab or f5." % token)
+    return codes
+
+
+def press_key(combo, hold=0.0):
+    """Press a key or a key combo such as 'ctrl+s' or 'alt+tab'. hold keeps keys down for seconds (for games)."""
+    codes = parse_combo(combo)
+    try:
+        hold = max(0.0, min(5.0, float(hold or 0.0)))
+    except (TypeError, ValueError):
+        hold = 0.0
+    user32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_uint, ULONG_PTR]
+    for code in codes:
+        user32.keybd_event(code, 0, 0, 0)
+        time.sleep(0.02)
+    if hold:
+        time.sleep(hold)
+    for code in reversed(codes):
+        user32.keybd_event(code, 0, _KEYEVENTF_KEYUP, 0)
+        time.sleep(0.02)
+    time.sleep(0.05)
+
+
+def type_text(text):
+    """Type text into the app that has the keyboard focus."""
+    data = str(text or "").encode("utf-16-le")
+    for index in range(0, len(data), 2):
+        code = data[index] | (data[index + 1] << 8)
+        if code == 13:
+            continue
+        if code == 10:
+            press_key("enter")
+            continue
+        if code == 9:
+            press_key("tab")
+            continue
+        _send([_key_input(scan=code, flags=_KEYEVENTF_UNICODE), _key_input(scan=code, flags=_KEYEVENTF_UNICODE | _KEYEVENTF_KEYUP)])
+        if index % 40 == 0:
+            time.sleep(0.004)
+    time.sleep(0.05)
+
+
+# --- clipboard ---------------------------------------------------------
+
+_CF_UNICODETEXT = 13
+_GMEM_MOVEABLE = 0x0002
+_GMEM_ZEROINIT = 0x0040
+
+
+def _open_clipboard():
+    for _ in range(10):
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def get_clipboard():
+    """Return the text on the Windows clipboard, or an empty string."""
+    kernel32 = ctypes.windll.kernel32
+    user32.GetClipboardData.argtypes = [ctypes.c_uint]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    if not _open_clipboard():
+        return ""
+    try:
+        handle = user32.GetClipboardData(_CF_UNICODETEXT)
+        if not handle:
+            return ""
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            return ""
+        try:
+            return ctypes.wstring_at(pointer)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def set_clipboard(text):
+    """Put text on the Windows clipboard."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    user32.EmptyClipboard.argtypes = []
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    data = (str(text or "") + "\0").encode("utf-16-le")
+    handle = kernel32.GlobalAlloc(_GMEM_MOVEABLE | _GMEM_ZEROINIT, len(data))
+    if not handle:
+        raise RuntimeError("Could not set the clipboard.")
+    pointer = kernel32.GlobalLock(handle)
+    if not pointer:
+        kernel32.GlobalFree(handle)
+        raise RuntimeError("Could not set the clipboard.")
+    ctypes.memmove(pointer, data, len(data))
+    kernel32.GlobalUnlock(handle)
+    if not _open_clipboard():
+        kernel32.GlobalFree(handle)
+        raise RuntimeError("The clipboard is busy. Try again.")
+    try:
+        user32.EmptyClipboard()
+        user32.SetClipboardData(_CF_UNICODETEXT, handle)
+    finally:
+        user32.CloseClipboard()
+
+
+# --- windows -----------------------------------------------------------
+
+_WINDOW_API_READY = False
+
+
+def _window_api():
+    global _WINDOW_API_READY
+    if _WINDOW_API_READY:
+        return
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.IsWindow.argtypes = [ctypes.c_void_p]
+    user32.IsIconic.argtypes = [ctypes.c_void_p]
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+    user32.BringWindowToTop.argtypes = [ctypes.c_void_p]
+    user32.GetWindowTextLengthW.argtypes = [ctypes.c_void_p]
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_size_t]
+    _WINDOW_API_READY = True
+
+
+def foreground_window():
+    """Handle of the window that has the keyboard focus."""
+    try:
+        _window_api()
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def focus_window_handle(hwnd):
+    """Bring a window to the front by its handle."""
+    try:
+        _window_api()
+        hwnd = int(hwnd or 0)
+        if not hwnd or not user32.IsWindow(hwnd):
+            return False
+        user32.ShowWindow(hwnd, 9 if user32.IsIconic(hwnd) else 5)
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, _KEYEVENTF_KEYUP, 0)
+        user32.SetForegroundWindow(hwnd)
+        user32.BringWindowToTop(hwnd)
+        return int(user32.GetForegroundWindow() or 0) == hwnd
+    except Exception:
+        return False
+
+
+def list_windows():
+    """Return [(hwnd, title)] for visible windows with a title."""
+    result = []
+    try:
+        _window_api()
+        EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def callback(hwnd, _lparam):
+            try:
+                if user32.IsWindowVisible(hwnd):
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buf, length + 1)
+                        title = buf.value.strip()
+                        if title and title != "Clicker":
+                            result.append((int(hwnd), title))
+            except Exception:
+                pass
+            return True
+
+        user32.EnumWindows.argtypes = [EnumProc, ctypes.c_void_p]
+        user32.EnumWindows(EnumProc(callback), None)
+    except Exception:
+        pass
+    return result
+
+
+def close_window_handle(hwnd):
+    try:
+        _window_api()
+        hwnd = int(hwnd or 0)
+        if hwnd and user32.IsWindow(hwnd):
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def lock_screen():
+    try:
+        return bool(user32.LockWorkStation())
+    except Exception:
+        return False
+
+
+_UI_SCRIPT = r"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+$fg = [System.Windows.Automation.AutomationElement]::FocusedElement
+if ($fg -eq $null) { exit 0 }
+$win = $fg
+$sr = $root.Current.BoundingRectangle
+for ($i = 0; $i -lt 12; $i++) {
+  $p = $walker.GetParent($win)
+  if ($p -eq $null) { break }
+  $pr = $p.Current.BoundingRectangle
+  if ($pr.Width -ge $sr.Width - 2 -and $pr.Height -ge $sr.Height - 2) { break }
+  $win = $p
+}
+$wr = $win.Current.BoundingRectangle
+$types = @('Button','Hyperlink','Edit','MenuItem','TabItem','CheckBox','RadioButton','ComboBox','ListItem','SplitButton')
+$all = $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+$list = New-Object System.Collections.ArrayList
+$count = 0
+foreach ($el in $all) {
+  $count++
+  if ($count -gt 3000) { break }
+  $ct = $el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+  if ($types -notcontains $ct) { continue }
+  if ($el.Current.IsOffscreen) { continue }
+  $name = $el.Current.Name
+  if ([string]::IsNullOrWhiteSpace($name)) { continue }
+  $r = $el.Current.BoundingRectangle
+  if ($r.IsEmpty -or $r.Width -lt 8 -or $r.Height -lt 8) { continue }
+  if ($r.Right -lt $wr.Left -or $r.Left -gt $wr.Right -or $r.Bottom -lt $wr.Top -or $r.Top -gt $wr.Bottom) { continue }
+  [void]$list.Add([pscustomobject]@{name=$name; type=$ct; x=[math]::Round($r.Left); y=[math]::Round($r.Top); w=[math]::Round($r.Width); h=[math]::Round($r.Height)})
+  if ($list.Count -ge 80) { break }
+}
+if ($list.Count -gt 0) { $list | ConvertTo-Json -Compress }
+"""
+
+
+def list_controls(limit=40, timeout=15):
+    """Read clickable controls of the active window (Windows UI Automation). Returns dicts in screen pixels."""
+    handle = None
+    try:
+        handle, path = tempfile.mkstemp(prefix="clicker_ui_", suffix=".ps1")
+        os.write(handle, _UI_SCRIPT.encode("utf-8"))
+        os.close(handle)
+        handle = None
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path],
+            capture_output=True, text=True, timeout=timeout, creationflags=CREATE_NO_WINDOW,
+        )
+        raw = (res.stdout or "").strip()
+        if not raw:
+            return []
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = [data]
+        out = []
+        for item in data:
+            try:
+                name = str(item.get("name", "")).strip()
+                w = float(item.get("w", 0))
+                h = float(item.get("h", 0))
+                x = float(item.get("x", 0))
+                y = float(item.get("y", 0))
+            except Exception:
+                continue
+            if not name or w < 8 or h < 8:
+                continue
+            out.append({"name": name[:60], "type": str(item.get("type", "Control")),
+                        "x": x + w / 2.0, "y": y + h / 2.0, "w": w, "h": h})
+        out.sort(key=lambda c: (round(c["y"] / 34.0), c["x"]))
+        seen = set()
+        unique = []
+        for c in out:
+            key = (c["name"].lower(), round(c["x"] / 12.0), round(c["y"] / 12.0))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(c)
+        return unique[:limit]
+    except Exception:
+        return []
+    finally:
+        if handle is not None:
+            try:
+                os.close(handle)
+            except OSError:
+                pass
+        try:
+            if "path" in locals():
+                os.remove(path)
+        except OSError:
+            pass

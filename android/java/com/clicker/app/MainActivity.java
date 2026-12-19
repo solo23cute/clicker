@@ -1,0 +1,725 @@
+package com.clicker.app;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Clicker for Android: a small shell that opens your PC's Clicker page on the same Wi-Fi.
+ * It uses the same memory, history, personas, voices and colors as the PC program, and adds
+ * native Android speech input and speech output so voice and the in-app Call mode work.
+ */
+public class MainActivity extends Activity {
+    private static final int REQ_LISTEN = 77;
+
+    private WebView web;
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
+    private volatile boolean ttsFailed = false;
+    private volatile String currentUtteranceId = null;
+    private boolean listening = false;
+    private String pendingSpeak = null;
+    private WindowManager overlayWindow;
+    private LinearLayout overlayRoot;
+    private LinearLayout overlayPanel;
+    private TextView overlayStatus;
+    private LinearLayout overlayContent;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#04121f"));
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(this, "ClickerAndroid");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                // The PC uses a self-signed certificate on your own Wi-Fi network.
+                if (error != null && isLocalUrl(error.getUrl())) {
+                    handler.proceed();
+                } else {
+                    handler.cancel();
+                }
+            }
+        });
+        setContentView(web);
+
+        tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(int status) {
+                if (status != TextToSpeech.SUCCESS) {
+                    ttsFailed = true;
+                    pendingSpeak = null;
+                    speakFinished();
+                    return;
+                }
+                ttsReady = true;
+                int result = tts.setLanguage(Locale.UK);
+                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.US);
+                }
+                tts.setSpeechRate(0.95f);
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override
+                    public void onStart(String id) {
+                    }
+
+                    @Override
+                    public void onDone(String id) {
+                        speakFinishedFor(id);
+                    }
+
+                    @Override
+                    public void onError(String id) {
+                        speakFinishedFor(id);
+                    }
+
+                    @Override
+                    public void onStop(String id, boolean interrupted) {
+                        speakFinishedFor(id);
+                    }
+                });
+                String waiting = pendingSpeak;
+                pendingSpeak = null;
+                if (waiting != null) {
+                    doSpeak(waiting);
+                }
+            }
+        });
+
+        String url = prefs().getString("server", "");
+        if (url.isEmpty()) {
+            web.loadUrl("file:///android_asset/setup.html");
+        } else {
+            web.loadUrl(url);
+        }
+    }
+
+    private static boolean isLocalUrl(String url) {
+        try {
+            String host = new URI(url).getHost();
+            if (host == null) {
+                return false;
+            }
+            host = host.toLowerCase(Locale.US);
+            if (host.equals("localhost") || host.endsWith(".local")) {
+                return true;
+            }
+            String[] parts = host.split("\\.");
+            if (parts.length != 4) {
+                return false;
+            }
+            int first = Integer.parseInt(parts[0]);
+            int second = Integer.parseInt(parts[1]);
+            for (int i = 0; i < 4; i++) {
+                int part = Integer.parseInt(parts[i]);
+                if (part < 0 || part > 255) {
+                    return false;
+                }
+            }
+            return first == 10 || first == 127
+                    || (first == 192 && second == 168)
+                    || (first == 172 && second >= 16 && second <= 31);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("clicker", Context.MODE_PRIVATE);
+    }
+
+    private void speakFinished() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    web.evaluateJavascript("window.clickerSpokeDone && window.clickerSpokeDone()", null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void speakFinishedFor(String id) {
+        if (id != null && id.equals(currentUtteranceId)) {
+            currentUtteranceId = null;
+            speakFinished();
+        }
+    }
+
+    private void jsCall(final String script) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    web.evaluateJavascript(script, null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private void doSpeak(String text) {
+        String id = "c" + System.nanoTime();
+        currentUtteranceId = null;
+        tts.stop();
+        currentUtteranceId = id;
+        int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
+        if (result == TextToSpeech.ERROR) {
+            speakFinishedFor(id);
+        }
+    }
+
+    @JavascriptInterface
+    public void speak(final String text) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (text == null || text.trim().isEmpty()) {
+                    pendingSpeak = null;
+                    speakFinished();
+                    return;
+                }
+                if (!ttsReady) {
+                    if (ttsFailed) {
+                        speakFinished();
+                    } else {
+                        pendingSpeak = text;
+                    }
+                    return;
+                }
+                doSpeak(text);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void stopSpeak() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                pendingSpeak = null;
+                currentUtteranceId = null;
+                if (ttsReady) {
+                    tts.stop();
+                }
+                try {
+                    web.evaluateJavascript("window.clickerSpokeDone && window.clickerSpokeDone()", null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void listen() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (listening) {
+                    jsCall("window.clickerListenStopped && window.clickerListenStopped()");
+                    return;
+                }
+                try {
+                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB");
+                    intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                    listening = true;
+                    startActivityForResult(intent, REQ_LISTEN);
+                } catch (Exception exc) {
+                    listening = false;
+                    jsCall("window.clickerListenError && window.clickerListenError("
+                            + JSONObject.quote("Speech recognition is not available on this phone. Type your message instead.") + ")");
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void stopListen() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (listening) {
+                    listening = false;
+                    try {
+                        finishActivity(REQ_LISTEN);
+                    } catch (Exception ignored) {
+                    }
+                }
+                try {
+                    web.evaluateJavascript("window.clickerListenStopped && window.clickerListenStopped()", null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void connect(final String url) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                String link = url == null ? "" : url.trim();
+                if (link.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Paste your Clicker link first.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!link.startsWith("http://") && !link.startsWith("https://")) {
+                    link = "https://" + link;
+                }
+                prefs().edit().putString("server", link).apply();
+                web.loadUrl(link);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void changeServer() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                prefs().edit().remove("server").apply();
+                web.loadUrl("file:///android_asset/setup.html");
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String getServer() {
+        return prefs().getString("server", "");
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @JavascriptInterface
+    public String phoneControlInfo() {
+        try {
+            JSONObject out = new JSONObject();
+            out.put("enabled", ClickerAccessibilityService.isReady());
+            out.put("overlay", Settings.canDrawOverlays(this));
+            return out.toString();
+        } catch (Exception exc) {
+            return "{\"enabled\":false,\"overlay\":false}";
+        }
+    }
+
+    @JavascriptInterface
+    public void openPhoneControlSettings() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Exception exc) {
+                    Toast.makeText(MainActivity.this, "Open Android Settings > Accessibility.", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void openOverlaySettings() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception exc) {
+                    Toast.makeText(MainActivity.this, "Allow Display over other apps for Clicker in Android Settings.", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private List<ResolveInfo> launchableApps() {
+        Intent intent = new Intent(Intent.ACTION_MAIN, null);
+        intent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> apps = getPackageManager().queryIntentActivities(intent, 0);
+        Collections.sort(apps, new Comparator<ResolveInfo>() {
+            @Override
+            public int compare(ResolveInfo a, ResolveInfo b) {
+                String la = String.valueOf(a.loadLabel(getPackageManager())).toLowerCase(Locale.US);
+                String lb = String.valueOf(b.loadLabel(getPackageManager())).toLowerCase(Locale.US);
+                return la.compareTo(lb);
+            }
+        });
+        return apps;
+    }
+
+    @JavascriptInterface
+    public String listApps() {
+        JSONArray out = new JSONArray();
+        Set<String> seen = new HashSet<String>();
+        try {
+            for (ResolveInfo ri : launchableApps()) {
+                String pkg = ri.activityInfo.packageName;
+                if (!seen.add(pkg)) {
+                    continue;
+                }
+                JSONObject item = new JSONObject();
+                item.put("package", pkg);
+                item.put("name", String.valueOf(ri.loadLabel(getPackageManager())));
+                out.put(item);
+            }
+        } catch (Exception ignored) {
+        }
+        return out.toString();
+    }
+
+    @JavascriptInterface
+    public boolean openApp(final String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            final Intent launch = getPackageManager().getLaunchIntentForPackage(pkg.trim());
+            if (launch == null) {
+                return false;
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        startActivity(launch);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            return true;
+        } catch (Exception exc) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public String showPhoneBubble() {
+        if (!Settings.canDrawOverlays(this)) {
+            openOverlaySettings();
+            return "overlay";
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                showOverlayBubble();
+            }
+        });
+        return "shown";
+    }
+
+    @JavascriptInterface
+    public String readScreen() {
+        return ClickerAccessibilityService.screenJson();
+    }
+
+    @JavascriptInterface
+    public boolean tap(double x, double y) {
+        return ClickerAccessibilityService.tap(x, y);
+    }
+
+    @JavascriptInterface
+    public boolean swipe(double x1, double y1, double x2, double y2, long ms) {
+        return ClickerAccessibilityService.swipe(x1, y1, x2, y2, ms);
+    }
+
+    @JavascriptInterface
+    public boolean phoneBack() {
+        return ClickerAccessibilityService.back();
+    }
+
+    @JavascriptInterface
+    public boolean phoneHome() {
+        return ClickerAccessibilityService.home();
+    }
+
+    private Button overlayButton(String label, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(12);
+        button.setTextColor(Color.WHITE);
+        button.setBackgroundColor(Color.parseColor("#0e7490"));
+        button.setPadding(dp(8), 0, dp(8), 0);
+        button.setMinimumWidth(0);
+        button.setMinimumHeight(dp(36));
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private TextView overlayText(String value) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextColor(Color.parseColor("#e6fbff"));
+        view.setTextSize(12);
+        view.setPadding(dp(2), dp(4), dp(2), dp(4));
+        return view;
+    }
+
+    private void showOverlayBubble() {
+        if (overlayRoot != null) {
+            overlayPanel.setVisibility(View.VISIBLE);
+            fillOverlay("read");
+            return;
+        }
+        overlayWindow = (WindowManager) getSystemService(WINDOW_SERVICE);
+        overlayRoot = new LinearLayout(this);
+        overlayRoot.setOrientation(LinearLayout.VERTICAL);
+        TextView bubble = new TextView(this);
+        bubble.setText("Clicker");
+        bubble.setTextColor(Color.WHITE);
+        bubble.setTextSize(14);
+        bubble.setGravity(Gravity.CENTER);
+        bubble.setPadding(dp(18), dp(12), dp(18), dp(12));
+        bubble.setBackgroundColor(Color.parseColor("#0e7490"));
+        bubble.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (overlayPanel.getVisibility() == View.VISIBLE) {
+                    overlayPanel.setVisibility(View.GONE);
+                } else {
+                    overlayPanel.setVisibility(View.VISIBLE);
+                    fillOverlay("read");
+                }
+            }
+        });
+        overlayRoot.addView(bubble);
+        overlayPanel = new LinearLayout(this);
+        overlayPanel.setOrientation(LinearLayout.VERTICAL);
+        overlayPanel.setBackgroundColor(Color.parseColor("#f204121f"));
+        overlayPanel.setPadding(dp(10), dp(8), dp(10), dp(8));
+        overlayPanel.setVisibility(View.GONE);
+        overlayStatus = new TextView(this);
+        overlayStatus.setTextColor(Color.parseColor("#a5f3fc"));
+        overlayStatus.setTextSize(12);
+        overlayStatus.setPadding(0, 0, 0, dp(4));
+        overlayPanel.addView(overlayStatus);
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.addView(overlayButton("Read", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fillOverlay("read");
+            }
+        }));
+        row1.addView(overlayButton("Apps", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fillOverlay("apps");
+            }
+        }));
+        row1.addView(overlayButton("Back", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClickerAccessibilityService.back();
+            }
+        }));
+        row1.addView(overlayButton("Home", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClickerAccessibilityService.home();
+            }
+        }));
+        overlayPanel.addView(row1);
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.addView(overlayButton("Settings", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openPhoneControlSettings();
+            }
+        }));
+        row2.addView(overlayButton("Hide", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                overlayPanel.setVisibility(View.GONE);
+            }
+        }));
+        overlayPanel.addView(row2);
+        ScrollView scroll = new ScrollView(this);
+        overlayContent = new LinearLayout(this);
+        overlayContent.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(overlayContent);
+        overlayPanel.addView(scroll, new LinearLayout.LayoutParams(dp(290), dp(380)));
+        overlayRoot.addView(overlayPanel);
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.x = dp(8);
+        params.y = dp(150);
+        try {
+            overlayWindow.addView(overlayRoot, params);
+        } catch (Exception exc) {
+            overlayRoot = null;
+            Toast.makeText(this, "Could not show the bubble. Allow Display over other apps for Clicker.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void fillOverlay(String mode) {
+        if (overlayContent == null) {
+            return;
+        }
+        overlayContent.removeAllViews();
+        if (!ClickerAccessibilityService.isReady()) {
+            overlayStatus.setText("Phone control is off. Tap Settings, then turn on Clicker phone control in Accessibility.");
+            overlayContent.addView(overlayText("Android needs you to allow Accessibility once. Then Clicker can open any app and tap its buttons."));
+            return;
+        }
+        if ("apps".equals(mode)) {
+            overlayStatus.setText("Open any app on this phone:");
+            for (final ResolveInfo ri : launchableApps()) {
+                final String pkg = ri.activityInfo.packageName;
+                overlayContent.addView(overlayButton(String.valueOf(ri.loadLabel(getPackageManager())), new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openApp(pkg);
+                        overlayPanel.setVisibility(View.GONE);
+                    }
+                }));
+            }
+            return;
+        }
+        overlayStatus.setText("Read screen. Tap a button below to tap it in the app.");
+        try {
+            JSONObject data = new JSONObject(ClickerAccessibilityService.screenJson());
+            if (!data.optBoolean("ok", false)) {
+                overlayContent.addView(overlayText(data.optString("error", "Could not read the screen.")));
+                return;
+            }
+            String text = data.optString("text", "");
+            overlayContent.addView(overlayText(text.isEmpty()
+                    ? "No readable text on this screen. Games drawn with pictures need touch controls or a human player."
+                    : text));
+            JSONArray items = data.optJSONArray("items");
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    final double x = item.optDouble("x", 0);
+                    final double y = item.optDouble("y", 0);
+                    String label = item.optString("text", "?");
+                    overlayContent.addView(overlayButton("Tap: " + label, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            ClickerAccessibilityService.tap(x, y);
+                            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    fillOverlay("read");
+                                }
+                            }, 600);
+                        }
+                    }));
+                }
+            }
+        } catch (Exception exc) {
+            overlayContent.addView(overlayText("Could not read the screen."));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_LISTEN) {
+            return;
+        }
+        listening = false;
+        String text = "";
+        if (resultCode == RESULT_OK && data != null) {
+            ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (results != null && !results.isEmpty() && results.get(0) != null) {
+                text = results.get(0);
+            }
+        }
+        if (!text.trim().isEmpty()) {
+            jsCall("window.clickerHeard && window.clickerHeard(" + JSONObject.quote(text) + ")");
+        } else {
+            jsCall("window.clickerListenStopped && window.clickerListenStopped()");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        listening = false;
+        currentUtteranceId = null;
+        ttsReady = false;
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+        }
+        if (overlayRoot != null && overlayWindow != null) {
+            try {
+                overlayWindow.removeView(overlayRoot);
+            } catch (Exception ignored) {
+            }
+            overlayRoot = null;
+        }
+        if (web != null) {
+            web.destroy();
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}

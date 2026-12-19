@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="canonical" href="https://solo23cute.github.io/clicker/ios.html">
+<title>Download Clicker for Android, iPhone and Mac</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:20px;font-family:'Segoe UI',system-ui,Arial,sans-serif;
+background:radial-gradient(circle at 50% -10%,#0e4a63 0,transparent 55%),#030a14;color:#e6fbff;min-height:100vh}
+main{max-width:860px;margin:auto}h1{color:#22d3ee;font-size:28px;margin:6px 0}h2{color:#22d3ee;font-size:20px;margin-top:0}
+p,li{color:#c7f4ff;line-height:1.55}.card{background:#0b1f33;border:1px solid rgba(34,211,238,.35);border-radius:18px;padding:18px;margin:14px 0}
+.row{display:flex;flex-wrap:wrap;gap:16px;align-items:center}.qr{background:#fff;padding:10px;border-radius:12px;display:inline-block}
+.qr img{display:block;width:190px;height:190px;image-rendering:pixelated}.btn{display:inline-block;background:#0e7490;color:#fff;
+border-radius:999px;padding:12px 18px;font-weight:700;text-decoration:none;margin:6px 8px 6px 0}.btn.alt{background:#164e63}
+code{background:#04121f;padding:2px 6px;border-radius:6px;color:#a5f3fc}.small{color:#7dd3fc;font-size:14px}
+.badge{display:inline-block;background:#164e63;border:1px solid rgba(34,211,238,.4);border-radius:999px;padding:4px 10px;font-size:12px;color:#a5f3fc;margin-right:6px}
+</style></head><body><main>
+<h1>Clicker downloads</h1>
+<p>Clicker is a free AI buddy. Use it on Windows, on Android with the APK, on iPhone and iPad as a web app, or run the source on a Mac.</p>
+
+<div class="card"><h2>Android: download Clicker.apk</h2>
+<div class="row"><div class="qr"><img src="qr-android.png" alt="QR code for the Clicker Android APK"></div>
+<div><p><b>Scan this QR code with your Android phone camera</b> to download <code>Clicker.apk</code>.</p>
+<p>Or tap <a class="btn" href="https://github.com/solo23cute/clicker/raw/main/downloads/Clicker.apk">Download Clicker.apk</a></p>
+<p class="small">Open the downloaded file and allow install from this source when Android asks. Then open Clicker, paste your PC phone link and code, and connect on the same Wi-Fi. The phone page has an <b>Install Android app</b> button too.</p></div></div></div>
+
+<div class="card"><h2>iPhone and iPad: use Clicker from a QR code</h2>
+<div class="row"><div class="qr"><img src="qr-ios.png" alt="QR code for Clicker on iPhone and iPad"></div>
+<div><p><b>Scan this QR code with your iPhone or iPad camera.</b> It opens the Clicker iPhone page in Safari.</p>
+<p>On that page, tap <b>Share</b>, then <b>Add to Home Screen</b>. Paste your PC phone link once, and the Clicker icon opens your PC from the Home Screen.</p>
+<p><a class="btn" href="ios.html">Open the iPhone and iPad page</a></p>
+<p class="small">There is no App Store download. Apple needs a paid developer account and Mac to sign a native iOS app, so Clicker on iPhone uses Safari's Home Screen web app. Start Clicker on your Windows PC or Mac and keep both devices on the same Wi-Fi. In the PC Clicker window, the phone QR code opens the real Clicker page directly; on iPhone tap Share > Add to Home Screen there too.</p></div></div></div>
+
+<div class="card"><h2 id="mac">Mac: run Clicker from GitHub</h2>
+<p>Download the source from GitHub and run it on macOS:</p>
+<ol><li>Download the <a href="https://github.com/solo23cute/clicker/archive/refs/heads/main.zip">Clicker source zip</a>, or run <code>git clone https://github.com/solo23cute/clicker.git</code>.</li>
+<li>Unzip it and open Terminal in the Clicker folder.</li>
+<li>Run <code>chmod +x run_mac.command</code> and then <code>./run_mac.command</code>.</li></ol>
+<p>The Mac launcher chats with AI, starts the phone server with QR codes, and builds games and projects. Mouse and keyboard control of the computer is a Windows feature and is not in the Mac launcher yet.</p>
+<p><a class="btn" href="https://github.com/solo23cute/clicker#run-clicker-on-mac-from-github">Mac steps in the repository</a></p></div>
+
+<div class="card"><h2>Windows and source</h2>
+<p><a class="btn" href="https://github.com/solo23cute/clicker">Open the Clicker repo on GitHub</a>
+<a class="btn alt" href="https://github.com/solo23cute/clicker/archive/refs/heads/main.zip">Download source zip</a></p>
+<p class="small">Build the Windows app with <code>python make_exe.py</code> and the Android APK with <code>python make_apk.py</code>.</p></div>
+</main></body></html>

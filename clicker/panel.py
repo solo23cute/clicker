@@ -1,0 +1,467 @@
+"""The Clicker panel: recent activity, reminders and scheduled tasks, memory."""
+
+import os
+import tkinter as tk
+from tkinter import messagebox
+
+from . import memory, streamer
+
+BG = "#04121f"
+PANEL = "#0b1f33"
+TEXT = "#e6fbff"
+BLUE = "#0e7490"
+ACCENT = "#22d3ee"
+GOLD = "#f5c15c"
+
+
+def apply_theme(pal=None):
+    """Use a theme palette for the next panel window that opens."""
+    global BG, PANEL, TEXT, BLUE, ACCENT, GOLD
+    if pal is None:
+        from . import theme
+        pal = theme.palette()
+    BG = pal.get("dark", BG)
+    PANEL = pal.get("panel", PANEL)
+    TEXT = "#e6fbff"
+    BLUE = pal.get("ring", BLUE)
+    ACCENT = pal.get("core", ACCENT)
+    GOLD = pal.get("gold", GOLD)
+
+ACCENT_CHOICES = ("blue #22d3ee", "green #22c55e", "pink #f472b6", "violet #a855f7", "orange #fb923c", "teal #14b8a6")
+GAME_CHOICES = ("platformer", "shooter", "3d_collect", "breakout", "runner", "memory")
+ART_CHOICES = ("poster", "card", "landing", "logo")
+
+
+class PanelWindow:
+    """A window with Home, Reminders and Memory pages, like the Roamies panel."""
+
+    def __init__(self, app):
+        self.app = app
+        self.reminders = []
+        self.facts = []
+        self.skills = []
+        self.win = tk.Toplevel(app.root)
+        self.win.title("Clicker Panel")
+        self.win.configure(bg=BG)
+        self.win.geometry("680x660")
+        self.win.minsize(560, 500)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+
+        header = tk.Frame(self.win, bg=BG)
+        header.pack(fill="x", padx=14, pady=(12, 4))
+        tk.Label(header, text="C L I C K E R", bg=BG, fg=ACCENT, font=("Segoe UI", -20, "bold")).pack(side="left")
+        self._btn(header, "Quit", app.quit_app).pack(side="right", padx=3)
+        self._btn(header, "Settings", lambda: app.open_settings()).pack(side="right", padx=3)
+        self._btn(header, "Ask Clicker", app.open_bar).pack(side="right", padx=3)
+
+        tk.Frame(self.win, bg=ACCENT, height=2).pack(fill="x", padx=16, pady=(4, 4))
+        tk.Label(self.win, text="Jarvis-style console: what you did, what it remembers, and what is planned.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=16)
+
+        tabs = tk.Frame(self.win, bg=BG)
+        tabs.pack(fill="x", padx=14, pady=(8, 0))
+        self.tab_buttons = {}
+        for name in ("Home", "Reminders", "Memory", "Skills", "Create", "Stream"):
+            button = tk.Button(
+                tabs, text=name, command=lambda n=name: self.show_tab(n), bg=PANEL, fg=TEXT,
+                activebackground="#22d3ee", activeforeground="#ffffff", relief="flat", bd=0,
+                font=("Segoe UI", -12, "bold"), padx=14, pady=6, cursor="hand2", highlightthickness=0,
+            )
+            button.pack(side="left", padx=(0, 6))
+            self.tab_buttons[name] = button
+
+        self.content = tk.Frame(self.win, bg=BG)
+        self.content.pack(fill="both", expand=True, padx=14, pady=10)
+
+        # Home page
+        self.home_page = tk.Frame(self.content, bg=BG)
+        self.home_text = tk.Text(self.home_page, bg=PANEL, fg=TEXT, relief="flat", wrap="word",
+                                 font=("Segoe UI", -11), highlightthickness=0, padx=10, pady=8)
+        self.home_text.pack(fill="both", expand=True)
+
+        # Reminders page
+        self.rem_page = tk.Frame(self.content, bg=BG)
+        self.rem_list = tk.Listbox(self.rem_page, bg=PANEL, fg=TEXT, relief="flat",
+                                   font=("Segoe UI", -11), selectbackground="#22d3ee",
+                                   highlightthickness=0, activestyle="none")
+        self.rem_list.pack(fill="both", expand=True)
+        row = tk.Frame(self.rem_page, bg=BG)
+        row.pack(fill="x", pady=(8, 0))
+        tk.Label(row, text='Set a daily task that Clicker does by itself, or ask Clicker: "Every weekday at 8, sum up my tasks".',
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=390, justify="left").pack(side="left")
+        self._btn(row, "Delete", self.delete_reminder).pack(side="right", padx=2)
+        self._btn(row, "Done", self.done_reminder).pack(side="right", padx=2)
+        self._btn(row, "Result", self.show_reminder_result).pack(side="right", padx=2)
+        self._btn(row, "Run now", self.run_reminder).pack(side="right", padx=2)
+        self._btn(row, "New task", self.new_reminder).pack(side="right", padx=2)
+
+        # Memory page
+        self.mem_page = tk.Frame(self.content, bg=BG)
+        self.mem_list = tk.Listbox(self.mem_page, bg=PANEL, fg=TEXT, relief="flat",
+                                   font=("Segoe UI", -11), selectbackground="#22d3ee",
+                                   highlightthickness=0, activestyle="none")
+        self.mem_list.pack(fill="both", expand=True)
+        row2 = tk.Frame(self.mem_page, bg=BG)
+        row2.pack(fill="x", pady=(8, 0))
+        tk.Label(row2, text="Things you asked Clicker to remember. Select one and click Forget to remove it.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=430, justify="left").pack(side="left")
+        self._btn(row2, "Forget", self.forget_fact).pack(side="right", padx=2)
+
+        # Skills page
+        self.skills_page = tk.Frame(self.content, bg=BG)
+        self.skills_list = tk.Listbox(self.skills_page, bg=PANEL, fg=TEXT, relief="flat",
+                                      font=("Segoe UI", -11), selectbackground="#22d3ee",
+                                      highlightthickness=0, activestyle="none")
+        self.skills_list.pack(fill="both", expand=True)
+        row3 = tk.Frame(self.skills_page, bg=BG)
+        row3.pack(fill="x", pady=(8, 0))
+        tk.Label(row3, text='Teach Clicker a workflow: "Remember how to do this: open Notepad, type a note, save it on the Desktop".',
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=430, justify="left").pack(side="left")
+        self._btn(row3, "Delete", self.delete_skill).pack(side="right", padx=2)
+
+        self.create_page = self._build_create_page()
+
+        # Stream page
+        self.stream_page = tk.Frame(self.content, bg=BG)
+        self.stream_text = tk.Text(self.stream_page, bg=PANEL, fg=TEXT, relief="flat", wrap="word",
+                                   font=("Segoe UI", -11), highlightthickness=0, padx=10, pady=8)
+        self.stream_text.pack(fill="both", expand=True)
+        srow = tk.Frame(self.stream_page, bg=BG)
+        srow.pack(fill="x", pady=(8, 0))
+        tk.Label(srow, text='Tell Clicker your channel numbers in chat, then tap a button.',
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=250, justify="left").pack(side="left")
+        self._btn(srow, "Ideas", lambda: self.app.submit_from_panel(
+            "Give me stream content ideas that fit my streamer profile. Use streamer_coach with action ideas, then add your own ideas.")).pack(side="right", padx=2)
+        self._btn(srow, "Quality tips", lambda: self.app.submit_from_panel(
+            "Give me stream quality tips for OBS, bitrate, mic, camera and overlays to improve my stream. Use streamer_coach with action quality and tailor it to my profile.")).pack(side="right", padx=2)
+        self._btn(srow, "Coach me", lambda: self.app.submit_from_panel(
+            "Stream check: who am I as a streamer? Use streamer_coach with action review, be honest about my popularity, and give me a 7-day plan.")).pack(side="right", padx=2)
+
+        self.show_tab("Home")
+        self.refresh()
+
+    def _safe_name(self, title, fallback):
+        safe = "".join(ch for ch in title if ch.isalnum() or ch in " -_").strip().replace(" ", "_")
+        return safe or fallback
+
+    def _build_create_page(self):
+        page = tk.Frame(self.content, bg=BG)
+        tk.Label(page, text="Game Studio", bg=BG, fg=TEXT, font=("Segoe UI", -15, "bold")).pack(anchor="w")
+        tk.Label(page, text="Pick a kind and name it, or write your idea exactly as you dream it. Clicker builds the game, opens it, zips it and shares it to your phone.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=620, justify="left").pack(anchor="w", pady=(0, 6))
+        row = tk.Frame(page, bg=BG)
+        row.pack(fill="x", pady=3)
+        tk.Label(row, text="Kind", bg=BG, fg=TEXT, font=("Segoe UI", -11), width=7, anchor="w").pack(side="left")
+        self.game_kind = tk.StringVar(value=GAME_CHOICES[0])
+        tk.OptionMenu(row, self.game_kind, *GAME_CHOICES).pack(side="left")
+        tk.Label(row, text="Title", bg=BG, fg=TEXT, font=("Segoe UI", -11)).pack(side="left", padx=(10, 4))
+        self.game_title = tk.StringVar(value="")
+        tk.Entry(row, textvariable=self.game_title, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True)
+        tk.Label(row, text="Color", bg=BG, fg=TEXT, font=("Segoe UI", -11)).pack(side="left", padx=(10, 4))
+        self.game_accent = tk.StringVar(value=ACCENT_CHOICES[0])
+        tk.OptionMenu(row, self.game_accent, *ACCENT_CHOICES).pack(side="left")
+        row2 = tk.Frame(page, bg=BG)
+        row2.pack(fill="x", pady=3)
+        tk.Label(row2, text="Your dream", bg=BG, fg=TEXT, font=("Segoe UI", -11), width=10, anchor="w").pack(side="left")
+        self.game_idea = tk.StringVar(value="")
+        tk.Entry(row2, textvariable=self.game_idea, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True)
+        tk.Button(page, text="Make my game", command=self.make_game_click, bg="#0e7490", fg="#ffffff",
+                  activebackground="#22d3ee", activeforeground="#ffffff", relief="flat", bd=0,
+                  font=("Segoe UI", -12, "bold"), padx=16, pady=7, cursor="hand2", highlightthickness=0).pack(anchor="w", pady=(6, 12))
+
+        tk.Frame(page, bg="#12324d", height=1).pack(fill="x", pady=(2, 10))
+        tk.Label(page, text="Art and Design Studio", bg=BG, fg=TEXT, font=("Segoe UI", -15, "bold")).pack(anchor="w")
+        tk.Label(page, text="Posters, cards, one-page websites and logos. Add a line of text, and Clicker makes it, opens it and zips it.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=620, justify="left").pack(anchor="w", pady=(0, 6))
+        row3 = tk.Frame(page, bg=BG)
+        row3.pack(fill="x", pady=3)
+        tk.Label(row3, text="Kind", bg=BG, fg=TEXT, font=("Segoe UI", -11), width=7, anchor="w").pack(side="left")
+        self.art_kind = tk.StringVar(value=ART_CHOICES[0])
+        tk.OptionMenu(row3, self.art_kind, *ART_CHOICES).pack(side="left")
+        tk.Label(row3, text="Title", bg=BG, fg=TEXT, font=("Segoe UI", -11)).pack(side="left", padx=(10, 4))
+        self.art_title = tk.StringVar(value="")
+        tk.Entry(row3, textvariable=self.art_title, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True)
+        tk.Label(row3, text="Color", bg=BG, fg=TEXT, font=("Segoe UI", -11)).pack(side="left", padx=(10, 4))
+        self.art_accent = tk.StringVar(value=ACCENT_CHOICES[0])
+        tk.OptionMenu(row3, self.art_accent, *ACCENT_CHOICES).pack(side="left")
+        row4 = tk.Frame(page, bg=BG)
+        row4.pack(fill="x", pady=3)
+        tk.Label(row4, text="Subtitle", bg=BG, fg=TEXT, font=("Segoe UI", -11), width=10, anchor="w").pack(side="left")
+        self.art_sub = tk.StringVar(value="")
+        tk.Entry(row4, textvariable=self.art_sub, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True)
+        tk.Button(page, text="Make my art", command=self.make_art_click, bg="#0e7490", fg="#ffffff",
+                  activebackground="#22d3ee", activeforeground="#ffffff", relief="flat", bd=0,
+                  font=("Segoe UI", -12, "bold"), padx=16, pady=7, cursor="hand2", highlightthickness=0).pack(anchor="w", pady=(6, 8))
+
+        tk.Frame(page, bg="#12324d", height=1).pack(fill="x", pady=(2, 8))
+        tk.Label(page, text="Make it better", bg=BG, fg=TEXT, font=("Segoe UI", -15, "bold")).pack(anchor="w")
+        row5 = tk.Frame(page, bg=BG)
+        row5.pack(fill="x", pady=3)
+        tk.Label(row5, text="Folder", bg=BG, fg=TEXT, font=("Segoe UI", -11), width=7, anchor="w").pack(side="left")
+        self.improve_folder = tk.StringVar(value=self._latest_folder(self._games_dir()))
+        tk.Entry(row5, textvariable=self.improve_folder, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat",
+                 font=("Segoe UI", -11)).pack(side="left", fill="x", expand=True)
+        tk.Button(row5, text="Improve it", command=self.improve_click, bg="#0e7490", fg="#ffffff",
+                  activebackground="#22d3ee", activeforeground="#ffffff", relief="flat", bd=0,
+                  font=("Segoe UI", -11, "bold"), padx=12, pady=5, cursor="hand2", highlightthickness=0).pack(side="left", padx=(8, 0))
+        return page
+
+    def _games_dir(self):
+        return os.path.join(os.path.expanduser("~"), "Documents", "ClickerGames")
+
+    def _latest_folder(self, base):
+        try:
+            items = [os.path.join(base, n) for n in os.listdir(base) if os.path.isdir(os.path.join(base, n))]
+            items.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+            return items[0] if items else ""
+        except Exception:
+            return ""
+
+    def improve_click(self):
+        folder = self.improve_folder.get().strip()
+        if not folder:
+            folder = self._latest_folder(self._games_dir()) or self._latest_folder(
+                os.path.join(os.path.expanduser("~"), "Documents", "ClickerDesigns"))
+        if not folder:
+            self.app.submit_from_panel("Nothing to improve yet. Make a game or art in the Create tab first, then click Improve it.")
+            return
+        prompt = (
+            'Improve the game or design in the folder %s. First look at the files with project_overview and read_file, then make it better in every way that fits its dream. '
+            'If it is a game: make levels richer and fairer, improve art, colors and feel, add sounds or particles or polish, export it for PC and phones with export_game, check it with test_project, open it, zip it and share_folder it. '
+            'If it is art or a design: restyle it with stronger layout, type and colors, regenerate images with sharper prompts if that helps, then open it and zip it. '
+            'Say clearly what you improved and give the share link.'
+        ) % folder
+        self.app.submit_from_panel(prompt)
+
+    def make_game_click(self):
+        kind = self.game_kind.get()
+        title = self.game_title.get().strip() or "My Game"
+        idea = self.game_idea.get().strip()
+        accent = self.game_accent.get().split()[-1]
+        folder = os.path.join(os.path.expanduser("~"), "Documents", "ClickerGames", self._safe_name(title, "MyGame"))
+        prompt = (
+            'Make a complete, beautiful %s game called "%s" in %s with accent color %s. Use make_game with kind %s, title "%s" and accent %s. '
+            'Then make a logo image for the game with create_image and put it inside the game folder, improve or add levels in levels.js so it is fun and looks polished, '
+            'open it in the browser, zip_folder it, and share_folder it so I can play on my phone. '
+            'If my idea below clearly fits another kind or a custom game, pick the best one instead. '
+        ) % (kind.replace("_", " "), title, folder, accent, kind, title, accent)
+        if idea:
+            prompt += "My idea, exactly as I dream it: %s. Theme the title, colors, levels, art, sounds and rules to match this dream. " % idea
+        prompt += "Check that the game works before you finish, then tell me the share link and the zip path."
+        self.app.submit_from_panel(prompt)
+
+    def make_art_click(self):
+        kind = self.art_kind.get()
+        title = self.art_title.get().strip() or "My Design"
+        subtitle = self.art_sub.get().strip() or "Made with Clicker"
+        accent = self.art_accent.get().split()[-1]
+        folder = os.path.join(os.path.expanduser("~"), "Documents", "ClickerDesigns", self._safe_name(title, "MyDesign"))
+        prompt = (
+            'Make a beautiful %s design called "%s" with subtitle "%s" and accent color %s in %s. '
+            'Use make_design with kind %s, title "%s", subtitle "%s", accent %s. Add art with create_image if it makes it look better, '
+            'open it in the browser, zip_folder it, and tell me where the files are.'
+        ) % (kind, title, subtitle, accent, folder, kind, title, subtitle, accent)
+        self.app.submit_from_panel(prompt)
+
+    def _btn(self, parent, text, command):
+        return tk.Button(parent, text=text, command=command, bg=PANEL, fg=TEXT,
+                         activebackground="#22d3ee", activeforeground="#ffffff", relief="flat",
+                         bd=0, font=("Segoe UI", -11), padx=10, pady=5, cursor="hand2",
+                         highlightthickness=0)
+
+    def show_tab(self, name):
+        for page in (self.home_page, self.rem_page, self.mem_page, self.skills_page, self.create_page, self.stream_page):
+            page.pack_forget()
+        pages = {"Home": self.home_page, "Reminders": self.rem_page, "Memory": self.mem_page,
+                 "Skills": self.skills_page, "Create": self.create_page, "Stream": self.stream_page}
+        pages.get(name, self.home_page).pack(fill="both", expand=True)
+        for key, button in self.tab_buttons.items():
+            button.config(bg=BLUE if key == name else PANEL)
+
+    def refresh(self):
+        try:
+            snap = memory.get_store().snapshot()
+        except Exception:
+            return
+        lines = []
+        for item in reversed(snap.get("history", [])[-40:]):
+            when = (item.get("time") or "").replace("T", " ")[:16]
+            question = item.get("question", "")
+            answer = item.get("answer", "")
+            lines.append("%s  You: %s" % (when, question))
+            if answer:
+                lines.append("              Clicker: %s" % answer)
+            lines.append("")
+        header = []
+        phone = getattr(self.app, "phone", None)
+        if phone is not None:
+            link = getattr(phone, "secure_url", "") or getattr(phone, "url", "")
+            if link:
+                header = ["Phone (same Wi-Fi): " + link, ""]
+        body = "\n".join(header + lines).strip() or "Nothing here yet. Press the hotkey and ask Clicker something."
+        self.home_text.config(state="normal")
+        self.home_text.delete("1.0", "end")
+        self.home_text.insert("1.0", body)
+        self.home_text.config(state="disabled")
+
+        self.reminders = [r for r in snap.get("reminders", []) if not r.get("done")]
+        self.reminders.sort(key=lambda r: r.get("due", ""))
+        self.rem_list.delete(0, "end")
+        for r in self.reminders:
+            due = (r.get("due") or "").replace("T", " ")[:16]
+            kind = "Task" if r.get("kind") == "routine" else "Reminder"
+            repeat = r.get("repeat") or "none"
+            extra = "" if repeat == "none" else "  (repeats: %s)" % repeat
+            if r.get("kind") == "routine" and r.get("runs"):
+                last = str(r.get("last_result", "")).replace("\n", " ").strip()[:70]
+                extra += "  |  ran %dx" % int(r.get("runs", 0) or 0)
+                if last:
+                    extra += ": " + last
+            self.rem_list.insert("end", "%s  [%s] %s%s" % (due, kind, r.get("text", ""), extra))
+        if not self.reminders:
+            self.rem_list.insert("end", "No reminders or scheduled tasks yet.")
+
+        self.facts = list(snap.get("facts", []))
+        self.mem_list.delete(0, "end")
+        for fact in self.facts:
+            self.mem_list.insert("end", fact.get("text", ""))
+        if not self.facts:
+            self.mem_list.insert("end", "Nothing remembered yet.")
+
+        self.skills = list(snap.get("skills", []))
+        self.skills_list.delete(0, "end")
+        for skill in self.skills:
+            steps = " ".join((skill.get("steps") or "").split())
+            self.skills_list.insert("end", "%s  -  %s" % (skill.get("name", ""), steps[:120]))
+        if not self.skills:
+            self.skills_list.insert("end", "No skills saved yet.")
+
+        try:
+            stream_text = streamer.panel_text()
+        except Exception:
+            stream_text = ""
+        self.stream_text.config(state="normal")
+        self.stream_text.delete("1.0", "end")
+        self.stream_text.insert("1.0", stream_text)
+        self.stream_text.config(state="disabled")
+
+    def run_reminder(self):
+        selection = self.rem_list.curselection()
+        if not selection or selection[0] >= len(self.reminders):
+            return
+        item = self.reminders[selection[0]]
+        if item.get("kind") != "routine":
+            messagebox.showinfo("Clicker task", "That is a reminder, not a scheduled task.", parent=self.win)
+            return
+        self.app.post(lambda e=dict(item): self.app.start_routine(e))
+        messagebox.showinfo("Clicker task", "Clicker is starting that task now.", parent=self.win)
+
+    def new_reminder(self):
+        store = memory.get_store()
+        top = tk.Toplevel(self.win)
+        top.title("New scheduled task")
+        top.configure(bg=BG)
+        top.geometry("440x430")
+        tk.Label(top, text="New scheduled task", bg=BG, fg=ACCENT, font=("Segoe UI", -15, "bold")).pack(anchor="w", padx=14, pady=(12, 6))
+        tk.Label(top, text="Task name", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        title_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=title_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 8))
+        tk.Label(top, text="What should Clicker do?", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        prompt_box = tk.Text(top, height=4, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", wrap="word", font=("Segoe UI", -11))
+        prompt_box.pack(fill="x", padx=14, pady=(2, 8))
+        prompt_box.insert("1.0", "Check my schedule and reminders, then give me a short plan for today.")
+        row_time = tk.Frame(top, bg=BG)
+        row_time.pack(fill="x", padx=14, pady=(0, 8))
+        tk.Label(row_time, text="Time", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(side="left")
+        time_var = tk.StringVar(value="09:00")
+        tk.Entry(row_time, textvariable=time_var, width=8, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(side="left", padx=(6, 14))
+        tk.Label(row_time, text="Repeat", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(side="left")
+        repeat_var = tk.StringVar(value="daily")
+        tk.OptionMenu(row_time, repeat_var, "daily", "weekdays", "weekly", "none").pack(side="left", padx=6)
+        tk.Label(top, text="Start date (optional, YYYY-MM-DD)", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10)).pack(anchor="w", padx=14)
+        date_var = tk.StringVar(value="")
+        tk.Entry(top, textvariable=date_var, bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat", font=("Segoe UI", -11)).pack(fill="x", padx=14, pady=(2, 6))
+        tk.Label(top, text="Clicker must be open to run it. A missed task runs when Clicker opens next.", bg=BG, fg="#7dd3fc", font=("Segoe UI", -9), wraplength=400, justify="left").pack(anchor="w", padx=14, pady=(0, 8))
+        row_btn = tk.Frame(top, bg=BG)
+        row_btn.pack(fill="x", padx=14, pady=(2, 8))
+
+        def save_task():
+            title = title_var.get().strip()
+            prompt = prompt_box.get("1.0", "end").strip()
+            if not title and not prompt:
+                messagebox.showerror("Clicker task", "Give the task a name or say what Clicker should do.", parent=top)
+                return
+            try:
+                due = memory.next_scheduled_due(time_var.get(), repeat_var.get(), date_var.get().strip())
+            except Exception as exc:
+                messagebox.showerror("Clicker task", str(exc), parent=top)
+                return
+            store.add_reminder(title or prompt[:80], due.isoformat(), repeat_var.get(),
+                               kind="routine", prompt=prompt or title)
+            top.destroy()
+            self.refresh()
+
+        self._btn(row_btn, "Save task", save_task).pack(side="right", padx=2)
+        self._btn(row_btn, "Cancel", top.destroy).pack(side="right", padx=2)
+
+    def done_reminder(self):
+        selection = self.rem_list.curselection()
+        if not selection or selection[0] >= len(self.reminders):
+            return
+        memory.get_store().complete_reminder(self.reminders[selection[0]]["id"])
+        self.refresh()
+
+    def show_reminder_result(self):
+        selection = self.rem_list.curselection()
+        if not selection or selection[0] >= len(self.reminders):
+            return
+        item = self.reminders[selection[0]]
+        title = item.get("text", "Task")
+        result = item.get("last_result") or ""
+        if not result:
+            messagebox.showinfo("Clicker task", "No result yet for: " + title, parent=self.win)
+            return
+        when = str(item.get("last_run", "")).replace("T", " ")[:16]
+        body = "%s\nRan %dx, last at %s\n\n%s" % (
+            title, int(item.get("runs", 0) or 0), when or "unknown time", result[:4000])
+        messagebox.showinfo("Clicker task result", body, parent=self.win)
+
+    def delete_reminder(self):
+        selection = self.rem_list.curselection()
+        if not selection or selection[0] >= len(self.reminders):
+            return
+        memory.get_store().delete_reminder(self.reminders[selection[0]]["id"])
+        self.refresh()
+
+    def forget_fact(self):
+        selection = self.mem_list.curselection()
+        if not selection or selection[0] >= len(self.facts):
+            return
+        memory.get_store().forget_fact_at(selection[0])
+        self.refresh()
+
+    def delete_skill(self):
+        selection = self.skills_list.curselection()
+        if not selection or selection[0] >= len(self.skills):
+            return
+        memory.get_store().delete_skill(self.skills[selection[0]].get("name", ""))
+        self.refresh()
+
+    def lift(self):
+        try:
+            self.win.deiconify()
+            self.win.lift()
+            self.win.focus_force()
+        except Exception:
+            pass
+
+    def close(self):
+        self.app.panel_win = None
+        try:
+            self.win.destroy()
+        except Exception:
+            pass

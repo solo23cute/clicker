@@ -1,0 +1,6 @@
+pillow>=10.0
+sounddevice>=0.4.6
+numpy>=1.26
+pystray>=0.19
+qrcode>=7.4
+edge-tts>=7.0

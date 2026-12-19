@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Clicker setup</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:'Segoe UI',system-ui,Arial,sans-serif;background:radial-gradient(circle at 50% -10%,#0e4a63 0,transparent 55%),#030a14;color:#e6fbff}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:14px}
+.orb{width:120px;height:120px;border-radius:50%;background:radial-gradient(circle,#a5f3fc 0,#22d3ee 30%,#0e7490 68%,#04121f 100%);box-shadow:0 0 30px rgba(34,211,238,.7)}
+h1{font-size:22px;margin:6px 0 0;letter-spacing:2px;color:#22d3ee}
+p{margin:0;max-width:420px;line-height:1.5;color:#a5f3fc;font-size:14px}
+input{width:100%;max-width:420px;background:#0b1f33;border:1px solid rgba(34,211,238,.35);color:#e6fbff;border-radius:14px;padding:13px 14px;font-size:15px;outline:none}
+button{background:linear-gradient(135deg,#0e7490,#22d3ee);color:#04121f;border:0;border-radius:999px;padding:13px 30px;font-size:16px;font-weight:800;cursor:pointer;margin-top:4px}
+small{color:#7dd3fc;max-width:420px;line-height:1.45}
+.steps{text-align:left;max-width:420px;background:rgba(11,31,51,.75);border:1px solid rgba(34,211,238,.22);border-radius:14px;padding:12px 16px;font-size:13px;line-height:1.55;color:#d9f6fd}
+</style>
+</head>
+<body>
+<div class="orb"></div>
+<h1>CLICKER</h1>
+<p>Your Jarvis-style PC buddy. Open Clicker on your PC and make sure this phone is on the same Wi-Fi.</p>
+<div class="steps">
+1. On your PC, open the tray icon and click <b>Copy phone link</b>.<br>
+2. Paste the link below, for example <b>https://10.0.0.243:8766/?code=ABCDEF</b>.<br>
+3. Tap Connect. The phone and PC share the same memory, history, voices and colors.
+</div>
+<input id="link" placeholder="https://192.168.1.20:8766/?code=ABCDEF" autocomplete="off" autocapitalize="off">
+<button id="go">Connect</button>
+<small>In this app, voice calls and voice input work on either link. In a phone browser they need the secure https link. If the PC is off you can start it with Wake-on-LAN in the phone page.</small>
+<script>
+document.getElementById('go').addEventListener('click', function(){
+  var link = document.getElementById('link').value.trim();
+  if(!link){ return; }
+  if(window.ClickerAndroid){ window.ClickerAndroid.connect(link); }
+  else { document.getElementById('link').value = 'Open this page in the Clicker app.'; }
+});
+document.getElementById('link').addEventListener('keydown', function(e){ if(e.key === 'Enter'){ document.getElementById('go').click(); } });
+</script>
+</body>
+</html>

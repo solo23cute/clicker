@@ -1,0 +1,2008 @@
+"""Clicker main app: hotkeys, ask bar, desktop pet, agent tasks, reminders and panel."""
+
+import base64
+import ctypes
+import os
+import queue
+import sys
+import urllib.parse
+import threading
+import time
+import traceback
+import webbrowser
+import tkinter as tk
+from tkinter import messagebox
+
+from . import agent, ai, autonomy, automation, localcmd, memory, theme, tutorial
+from .bridge import LocalBridge
+from .config import (
+    PROVIDERS,
+    config_path,
+    load_config,
+    provider_info,
+    save_config,
+)
+from .hotkey import HotkeyThread, parse_hotkey
+from . import overlay as overlay_mod
+from .overlay import LiveBar, Overlay
+from . import panel as panel_mod
+from .panel import PanelWindow
+from .personas import (EDGE_VOICE_CHOICES, EDGE_VOICE_LABELS, PERSONAS, PERSONA_LABELS, edge_voice,
+                       persona_key, persona_name, voice_prefer)
+from .phone import PhoneServer, apk_path, install_link, make_code, qr_png
+from .share import stop_shares
+from .pet import DesktopPet
+from .prompt import speech_text, split_response
+from .screen import (
+    capture_jpeg,
+    cursor_pos,
+    monitor_for_point,
+    set_dpi_aware,
+    virtual_screen,
+)
+from .tray import start_tray
+from .voice import Recorder, Speaker
+from .wake import WakeListener
+
+_INSTANCE_HANDLE = None
+
+
+def _single_instance_guard(name="Local\\ClickerDesktopApp", notify=True):
+    """Keep one copy of Clicker running so windows, hotkeys and ports do not fight."""
+    global _INSTANCE_HANDLE
+    if os.name != "nt":
+        return True
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.GetLastError.restype = ctypes.c_uint32
+        handle = kernel32.CreateMutexW(None, False, str(name))
+        if not handle:
+            return True
+        if kernel32.GetLastError() == 183:
+            if notify:
+                try:
+                    ctypes.windll.user32.MessageBoxW(
+                        None,
+                        "Clicker is already running.\n\nLook for the Clicker orb on your screen or the "
+                        "Clicker icon in the system tray.\nPress Ctrl+Alt+Space to open the ask bar.",
+                        "Clicker", 0x40)
+                except Exception:
+                    pass
+            return False
+        _INSTANCE_HANDLE = handle
+        return True
+    except Exception:
+        return True
+
+
+def _write_crash_log():
+    """Save details if Clicker hits a problem, then tell the user where they are."""
+    text = traceback.format_exc()
+    folder = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Clicker")
+    path = os.path.join(folder, "crash.log")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n--- %s ---\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except Exception:
+        pass
+    try:
+        if os.name == "nt":
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                "Clicker hit a problem and closed.\n\nDetails were saved in %s" % path,
+                "Clicker", 0x10)
+    except Exception:
+        pass
+    return path
+
+
+BAR_W = 800
+BAR_H = 96
+
+HANDS_FREE_SILENCE = 1.1   # quiet seconds after speech before Hands-free sends the turn
+HANDS_FREE_MIN_VOICE = 0.15  # speech seconds needed before Hands-free counts a turn
+HANDS_FREE_WAIT = 12.0     # all-quiet seconds before Hands-free starts listening again
+HANDS_FREE_MAX = 45.0      # longest single turn in Hands-free mode
+
+BG = "#04121f"
+PANEL = "#0b1f33"
+FIELD = "#0b1f33"
+TEXT = "#e6fbff"
+MUTED = "#7dd3fc"
+ERROR = "#fca5a5"
+ACCENT = "#22d3ee"
+ACCENT_DARK = "#0e7490"
+GOLD = "#f5c15c"
+
+
+class InputBar:
+    """Small always-on-top bar next to the mouse where the user types or talks."""
+
+    def __init__(self, app):
+        self.app = app
+        self.visible = False
+        self.recording = False
+        self.record_mode = "ask"
+        self.hands_free = False
+        self.wake_turn = False
+        self._loop_job = None
+        self.pal = None
+        self.buttons = {}
+        self.win = tk.Toplevel(app.root)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.configure(bg="#22d3ee")
+        self.outer = tk.Frame(self.win, bg=BG)
+        self.outer.pack(fill="both", expand=True, padx=2, pady=2)
+        self.status = tk.Label(
+            self.outer, text="Ask %s about your screen" % persona_name(app.cfg), bg=BG, fg=MUTED,
+            font=("Segoe UI", -12), anchor="w",
+        )
+        self.status.pack(fill="x", padx=12, pady=(8, 2))
+        row = self.row = tk.Frame(self.outer, bg=BG)
+        row.pack(fill="x", padx=10, pady=(0, 10))
+        self.entry = tk.Entry(
+            row, bg=FIELD, fg=TEXT, insertbackground=TEXT, relief="flat",
+            font=("Segoe UI", -15), highlightthickness=0, disabledbackground="#081a2b",
+            disabledforeground="#64748b",
+        )
+        self.entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(2, 8))
+        self.talk_btn = self._button(row, "Talk", self.toggle_talk, accent=True)
+        self.hands_free_btn = self._button(row, "Hands-free", self.toggle_hands_free)
+        self.copy_btn = self._button(row, "Copy", app.copy_answer)
+        self.gear_btn = self._button(row, "Settings", lambda: app.open_settings())
+        self.stop_btn = self._button(row, "Stop", app.close_all)
+        self.entry.bind("<Return>", lambda _e: app.submit())
+        self.win.bind("<Escape>", lambda _e: app.close_all())
+        self.win.protocol("WM_DELETE_WINDOW", app.close_all)
+        self.apply_theme(theme.palette(app.cfg))
+
+    def apply_theme(self, pal):
+        """Recolor the ask bar to match the chosen Jarvis color."""
+        self.pal = pal
+        self.win.configure(bg=pal["core"])
+        self.outer.configure(bg=pal["dark"])
+        self.status.configure(bg=pal["dark"], fg=pal["bright"])
+        self.row.configure(bg=pal["dark"])
+        self.entry.configure(bg=pal["panel"], fg="#e6fbff", insertbackground=pal["bright"],
+                            disabledbackground=pal["dark"])
+        for name, button in self.buttons.items():
+            if name == "Talk" or (name == "Hands-free" and self.hands_free):
+                button.configure(bg=pal["ring"], fg="#04121f", activebackground=pal["core"],
+                                 activeforeground=pal["dark"])
+            else:
+                button.configure(bg=pal["panel"], fg="#e6fbff", activebackground=pal["ring"],
+                                 activeforeground="#e6fbff")
+
+    def _button(self, parent, text, command, accent=False):
+        button = tk.Button(
+            parent, text=text, command=command,
+            bg="#0e7490" if accent else PANEL, fg=TEXT,
+            activebackground="#22d3ee", activeforeground="#04121f",
+            disabledforeground="#64748b", relief="flat", bd=0,
+            font=("Segoe UI", -12), padx=9, pady=6, cursor="hand2",
+            highlightthickness=0,
+        )
+        button.pack(side="left", padx=3)
+        self.buttons[text] = button
+        return button
+
+    def show(self):
+        cx, cy = cursor_pos()
+        mx, my, mw, mh = monitor_for_point(cx, cy)
+        x = max(mx + 8, min(cx - 120, mx + mw - BAR_W - 8))
+        y = cy + 26
+        if y + BAR_H > my + mh - 8:
+            y = cy - BAR_H - 26
+        y = max(my + 8, min(y, my + mh - BAR_H - 8))
+        self.win.geometry("%dx%d+%d+%d" % (BAR_W, BAR_H, int(x), int(y)))
+        self.visible = True
+        self.win.deiconify()
+        self.win.lift()
+        self.win.attributes("-topmost", True)
+        self.win.update_idletasks()
+        self.win.focus_force()
+        self.focus_entry()
+        if not self.app.busy and not self.recording:
+            self.set_status("Ask %s anything. Type, click Talk, or turn on Hands-free. Hover the orb for its state."
+                            % persona_name(self.app.cfg))
+
+    def hide(self):
+        self.recording = False
+        self.hands_free = False
+        self.wake_turn = False
+        self._cancel_loop_tick()
+        self.talk_btn.config(text="Talk")
+        self.hands_free_btn.config(text="Hands-free")
+        self.visible = False
+        self.win.withdraw()
+        if self.pal:
+            self.apply_theme(self.pal)
+
+    def get_text(self):
+        return self.entry.get()
+
+    def clear_text(self):
+        self.entry.delete(0, "end")
+
+    def set_status(self, text, error=False):
+        self.status.config(text=text, fg=ERROR if error else MUTED)
+
+    def set_error(self, text):
+        self.set_status(text, error=True)
+
+    def focus_entry(self):
+        try:
+            self.entry.focus_force()
+        except Exception:
+            pass
+
+    def set_enabled(self, enabled):
+        state = "normal" if enabled else "disabled"
+        self.entry.config(state=state)
+        self.talk_btn.config(state=state)
+        self.copy_btn.config(state=state)
+
+    def set_busy(self, busy):
+        self.set_enabled(not busy)
+
+    def toggle_talk(self):
+        if self.recording:
+            self.stop_talk()
+        else:
+            self.start_talk()
+
+    def toggle_hands_free(self):
+        """Turn continuous talk on or off. When on, Clicker listens again after each answer."""
+        if self.hands_free:
+            self.stop_hands_free("Hands-free is off. Type your message, or click Talk.")
+            return
+        self.hands_free = True
+        self.hands_free_btn.config(text="Hands-free: ON")
+        self.apply_theme(theme.palette(self.app.cfg))
+        if self.app.busy:
+            self.set_status("Hands-free is on. I will listen when this answer is done.")
+        elif self.recording:
+            self.set_status("Listening\u2026 speak now. I send your message when you pause.")
+            self._schedule_loop_tick()
+        else:
+            self.start_talk()
+
+    def stop_hands_free(self, note=None):
+        """Turn Hands-free off and drop any recording that is still open."""
+        self.hands_free = False
+        self.wake_turn = False
+        self._cancel_loop_tick()
+        if self.recording:
+            self.recording = False
+            self.talk_btn.config(text="Talk")
+            try:
+                self.app.recorder.cancel()
+            except Exception:
+                pass
+            self.app.set_pet("idle")
+        self.hands_free_btn.config(text="Hands-free")
+        self.apply_theme(theme.palette(self.app.cfg))
+        if note:
+            self.set_status(note)
+
+    def _cancel_loop_tick(self):
+        job = self._loop_job
+        self._loop_job = None
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except Exception:
+                pass
+
+    def _schedule_loop_tick(self, delay=100):
+        self._cancel_loop_tick()
+        try:
+            self._loop_job = self.win.after(delay, self._hands_free_tick)
+        except Exception:
+            self._loop_job = None
+
+    def _hands_free_tick(self):
+        """While Hands-free or a wake turn listens, stop the turn when the speaker pauses."""
+        self._loop_job = None
+        if not self.recording or not self.visible:
+            return
+        if not (self.hands_free or self.wake_turn):
+            return
+        if self.record_mode != "ask":
+            return
+        rec = self.app.recorder
+        now = time.time()
+        started = float(getattr(rec, "started_at", now) or now)
+        loud_at = float(getattr(rec, "last_loud_at", 0.0) or 0.0)
+        loud_secs = float(getattr(rec, "loud_seconds", 0.0) or 0.0)
+        elapsed = now - started
+        if loud_secs >= HANDS_FREE_MIN_VOICE and loud_at and (now - loud_at) >= HANDS_FREE_SILENCE:
+            self.stop_talk()
+            return
+        if loud_secs < HANDS_FREE_MIN_VOICE and elapsed >= HANDS_FREE_WAIT:
+            self.recording = False
+            self.talk_btn.config(text="Talk")
+            self.wake_turn = False
+            try:
+                rec.cancel()
+            except Exception:
+                pass
+            self.app.set_pet("idle")
+            if self.hands_free:
+                self.set_status("I did not hear you. Listening again\u2026")
+                self._schedule_retry()
+            elif getattr(self.app, "tutorial_step", None):
+                self.set_status("I did not hear you. Try again, or type your answer.")
+            else:
+                self.set_status("I did not hear you. Say \"Hey Clicker\" again.")
+            return
+        if elapsed >= HANDS_FREE_MAX:
+            self.stop_talk()
+            return
+        self._schedule_loop_tick()
+
+    def _schedule_retry(self, delay=600):
+        self._cancel_loop_tick()
+        try:
+            self._loop_job = self.win.after(delay, self._hands_free_retry)
+        except Exception:
+            self._loop_job = None
+
+    def _hands_free_retry(self):
+        self._loop_job = None
+        if not self.hands_free or not self.visible or self.app.busy or self.recording:
+            return
+        self.start_talk()
+
+    def start_talk(self, mode="ask", wake=False):
+        if self.app.busy or self.recording:
+            return
+        try:
+            self.app.recorder.start()
+        except Exception as exc:
+            self.set_error("Cannot use the microphone: %s" % exc)
+            self.app.set_pet("idle")
+            if self.hands_free:
+                self.stop_hands_free()
+            return
+        self.recording = True
+        self.record_mode = mode
+        self.wake_turn = bool(wake and mode == "ask")
+        self.talk_btn.config(text="\u25a0 Stop")
+        if mode == "dictate":
+            self.set_status("Listening for dictation\u2026 press the dictation hotkey again to stop.")
+        elif self.wake_turn and not self.hands_free:
+            self.set_status("Listening\u2026 say your question, then pause.")
+        elif self.hands_free:
+            self.set_status("Listening\u2026 speak now. I send your message when you pause.")
+        else:
+            self.set_status("Listening\u2026 click Stop when you finish.")
+        self.app.set_pet("listening")
+        if mode == "ask" and (self.hands_free or self.wake_turn):
+            self._schedule_loop_tick()
+
+    def stop_talk(self):
+        if not self.recording:
+            return
+        self.recording = False
+        was_wake = self.wake_turn
+        self.wake_turn = False
+        self._cancel_loop_tick()
+        self.talk_btn.config(text="Talk")
+        try:
+            wav = self.app.recorder.stop()
+        except Exception as exc:
+            self.set_error("Recording failed: %s" % exc)
+            self.app.set_pet("idle")
+            if self.hands_free:
+                self.stop_hands_free()
+            return
+        if len(wav) < 8000:
+            self.set_status("That recording was too short. Try again.")
+            self.app.set_pet("idle")
+            if was_wake and not self.hands_free:
+                self.set_status("I did not hear you. Say \"Hey Clicker\" again.")
+            elif self.hands_free:
+                self.set_status("I did not hear enough. Listening again\u2026")
+                self._schedule_retry()
+            return
+        self.set_status("Turning speech into text\u2026")
+        self.app.set_pet("thinking")
+        self.set_enabled(False)
+        cfg = dict(self.app.cfg)
+        mode = self.record_mode
+        self.app.run_bg(
+            lambda: ai.transcribe(wav, cfg),
+            lambda text, m=mode: self.got_transcript(text, m),
+            lambda msg: self.failed_transcript(msg),
+        )
+
+    def got_transcript(self, text, mode="ask"):
+        self.set_enabled(True)
+        if mode == "dictate":
+            self.app.finish_dictation(text)
+            return
+        self.clear_text()
+        self.entry.insert(0, text)
+        self.app.submit(text)
+
+    def failed_transcript(self, message):
+        if getattr(self, "hands_free", False):
+            self.stop_hands_free()
+        if not self.app.busy:
+            self.set_enabled(True)
+        self.app.set_pet("idle")
+        self.set_error("Problem: " + message)
+        self.focus_entry()
+
+
+class SettingsWindow:
+    """Edit provider, key, model, hotkeys, safety switches and the pet."""
+
+    def __init__(self, app, first_run=False, note=""):
+        self.app = app
+        self.first_run = first_run
+        cfg = app.cfg
+        self.win = tk.Toplevel(app.root)
+        self.win.title("Clicker Settings")
+        self.win.configure(bg=BG)
+        self.win.attributes("-topmost", True)
+        self.win.geometry("620x910")
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.label_to_key = {info["label"]: key for key, info in PROVIDERS.items()}
+        self.key_to_label = {key: info["label"] for key, info in PROVIDERS.items()}
+
+        tk.Label(self.win, text="Clicker Settings", bg=BG, fg=TEXT,
+                 font=("Segoe UI", -20, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
+        tk.Label(
+            self.win,
+            text="Clicker uses your own free AI key. Google Gemini has a free plan and no card is needed. "
+                 "Images are made for free with Pollinations and need no key.",
+            bg=BG, fg="#9fd8ea", font=("Segoe UI", -10), wraplength=580, justify="left",
+        ).pack(anchor="w", padx=16, pady=(0, 4))
+        if note:
+            tk.Label(self.win, text=note, bg=BG, fg=ERROR, font=("Segoe UI", -10),
+                     wraplength=580, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
+
+        form = tk.Frame(self.win, bg=BG)
+        form.pack(fill="x", padx=16, pady=2)
+        form.columnconfigure(1, weight=1)
+
+        self.provider_var = tk.StringVar(value=self.key_to_label.get(cfg.get("provider"), PROVIDERS["gemini"]["label"]))
+        self.persona_var = tk.StringVar(value=PERSONAS[persona_key(cfg)]["label"])
+        saved_voice = str(cfg.get("voice") or "auto").strip().lower()
+        self.voice_var = tk.StringVar(value=EDGE_VOICE_CHOICES.get(saved_voice, EDGE_VOICE_CHOICES["auto"]))
+        self.accent_var = tk.StringVar(value=theme.PALETTE_CHOICES[theme.key_for(cfg)])
+        self.key_var = tk.StringVar(value=cfg.get("api_key", ""))
+        self.url_var = tk.StringVar(value=cfg.get("base_url", ""))
+        self.model_var = tk.StringVar(value=cfg.get("model", ""))
+        self.hotkey_var = tk.StringVar(value=cfg.get("hotkey", "ctrl+alt+space"))
+        self.voice_hotkey_var = tk.StringVar(value=cfg.get("voice_hotkey", "ctrl+alt+v"))
+        self.dictate_var = tk.StringVar(value=cfg.get("dictate_hotkey", "ctrl+alt+d"))
+        self.pause_var = tk.StringVar(value=cfg.get("pause_hotkey", "ctrl+alt+p"))
+        self.custom_var = tk.StringVar(value=cfg.get("custom_instructions", ""))
+        self.speak_var = tk.BooleanVar(value=bool(cfg.get("speak", True)))
+        self.wake_var = tk.BooleanVar(value=bool(cfg.get("wake_word", False)))
+        self.uncensored_var = tk.BooleanVar(value=bool(cfg.get("uncensored", False)))
+        self.control_var = tk.BooleanVar(value=bool(cfg.get("allow_control", True)))
+        self.files_var = tk.BooleanVar(value=bool(cfg.get("allow_files", True)))
+        self.commands_var = tk.BooleanVar(value=bool(cfg.get("allow_commands", True)))
+        self.ask_cmd_var = tk.BooleanVar(value=bool(cfg.get("ask_commands", True)))
+        self.pet_var = tk.BooleanVar(value=bool(cfg.get("show_pet", True)))
+
+        row = 0
+        self._label(form, "Provider", row)
+        menu = tk.OptionMenu(form, self.provider_var, *self.key_to_label.values(), command=self.provider_changed)
+        self._style(menu, bg=PANEL)
+        menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
+
+        self.hint = tk.Label(form, text="", bg=BG, fg="#9fd8ea", font=("Segoe UI", -10),
+                             wraplength=430, justify="left", anchor="w")
+        self.hint.grid(row=row, column=1, sticky="w", padx=6)
+        self.key_link = tk.Button(self.hint, text="Open key page", command=self.open_key_page,
+                                  bg=PANEL, fg=TEXT, activebackground="#22d3ee",
+                                  activeforeground="#04121f", relief="flat", bd=0,
+                                  font=("Segoe UI", -10), padx=8, pady=2, cursor="hand2",
+                                  highlightthickness=0)
+        row += 1
+
+        self.key_entry = self._entry(form, "API key", row, self.key_var, show="\u2022")
+        row += 1
+        self._entry(form, "API address", row, self.url_var)
+        row += 1
+        self._entry(form, "Model", row, self.model_var)
+        row += 1
+        self._label(form, "Assistant", row)
+        persona_menu = tk.OptionMenu(form, self.persona_var, *[info["label"] for info in PERSONAS.values()])
+        self._style(persona_menu, bg=PANEL)
+        persona_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
+        self._label(form, "Voice", row)
+        voice_menu = tk.OptionMenu(form, self.voice_var, *EDGE_VOICE_CHOICES.values())
+        self._style(voice_menu, bg=PANEL)
+        voice_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
+        self._label(form, "Color", row)
+        accent_menu = tk.OptionMenu(form, self.accent_var, *theme.PALETTE_CHOICES.values())
+        self._style(accent_menu, bg=PANEL)
+        accent_menu.grid(row=row, column=1, sticky="ew", pady=3, padx=6)
+        row += 1
+        self._entry(form, "Ask hotkey", row, self.hotkey_var)
+        row += 1
+        self._entry(form, "Voice hotkey", row, self.voice_hotkey_var)
+        row += 1
+        self._entry(form, "Dictate hotkey", row, self.dictate_var)
+        row += 1
+        self._entry(form, "Pause hotkey", row, self.pause_var)
+        row += 1
+        self._entry(form, "Custom rules", row, self.custom_var)
+        row += 1
+
+        checks = [
+            ("Read answers out loud", self.speak_var),
+            ("Say \"Hey Clicker\" to start talking (wake word)", self.wake_var),
+            ("Uncensored mode (fewer refusals, mature themes, strong language)", self.uncensored_var),
+            ("Show the desktop pet beside the mouse", self.pet_var),
+            ("Let Clicker use the mouse and keyboard", self.control_var),
+            ("Let Clicker read and write files", self.files_var),
+            ("Let Clicker run PowerShell commands", self.commands_var),
+            ("Ask me before Clicker runs a command", self.ask_cmd_var),
+        ]
+        for text, var in checks:
+            self._label(form, "", row)
+            tk.Checkbutton(form, text=text, variable=var, bg=BG, fg=TEXT, selectcolor=PANEL,
+                           activebackground=BG, activeforeground=TEXT, font=("Segoe UI", -11),
+                           anchor="w", highlightthickness=0).grid(row=row, column=1, sticky="w", pady=1, padx=6)
+            row += 1
+        self._label(form, "", row)
+        tk.Label(form, text="Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters. "
+                            "For a free local model pick the Ollama abliterated choice: it supports screen vision and PC tools. "
+                            "Voice input still needs Gemini. The app keeps its hard limits on serious harm.",
+                 bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
+                 anchor="w").grid(row=row, column=1, sticky="w", padx=6, pady=2)
+        row += 1
+
+        self.error_label = tk.Label(self.win, text="", bg=BG, fg=ERROR, font=("Segoe UI", -10),
+                                    wraplength=580, justify="left")
+        self.error_label.pack(anchor="w", padx=16, pady=(4, 0))
+
+        buttons = tk.Frame(self.win, bg=BG)
+        buttons.pack(fill="x", padx=16, pady=(6, 12), side="bottom")
+        tk.Button(buttons, text="Welcome tutorial", command=self.replay_tutorial, bg=PANEL, fg=TEXT,
+                  activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
+                  bd=0, font=("Segoe UI", -12), padx=14, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="left")
+        tk.Button(buttons, text="Save", command=self.save, bg="#0e7490", fg=TEXT,
+                  activebackground="#22d3ee", activeforeground="#04121f", relief="flat",
+                  bd=0, font=("Segoe UI", -13, "bold"), padx=18, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="right")
+        tk.Button(buttons, text="Cancel", command=self.close, bg=PANEL, fg=TEXT,
+                  activebackground="#12324d", activeforeground="#e6fbff", relief="flat",
+                  bd=0, font=("Segoe UI", -13), padx=14, pady=7, cursor="hand2",
+                  highlightthickness=0).pack(side="right", padx=8)
+
+        self.provider_changed(self.provider_var.get())
+        self.win.update_idletasks()
+        try:
+            self.win.focus_force()
+        except Exception:
+            pass
+
+    def _label(self, parent, text, row):
+        tk.Label(parent, text=text, bg=BG, fg="#9fd8ea", font=("Segoe UI", -12),
+                 anchor="w").grid(row=row, column=0, sticky="w", pady=3)
+
+    def _entry(self, parent, label, row, var, show=None):
+        self._label(parent, label, row)
+        entry = tk.Entry(parent, textvariable=var, bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                         relief="flat", font=("Segoe UI", -12), highlightthickness=0)
+        if show:
+            entry.config(show=show)
+        entry.grid(row=row, column=1, sticky="ew", pady=3, padx=6, ipady=4)
+        return entry
+
+    def _style(self, widget, bg):
+        widget.config(bg=bg, fg=TEXT, activebackground="#12324d", activeforeground=TEXT,
+                      relief="flat", bd=0, highlightthickness=0, font=("Segoe UI", -12))
+        widget["menu"].config(bg=PANEL, fg=TEXT, activebackground="#22d3ee",
+                              activeforeground="#04121f", font=("Segoe UI", -11))
+        return widget
+
+    def provider_changed(self, _label=None):
+        key = self.label_to_key.get(self.provider_var.get(), "gemini")
+        info = PROVIDERS[key]
+        self.url_var.set(info["base_url"])
+        self.model_var.set(info["model"])
+        if info["needs_key"]:
+            self.hint.config(text="Get a free key: %s" % info["key_url"])
+            self.key_link.pack(side="left")
+        else:
+            if key == "ollama_uncensored":
+                self.hint.config(text="No key is needed. Install Ollama 0.40.5 or newer, then run: "
+                                       "ollama pull abliterant/qwen3.5-rana:9b (about 6.5 GB). This free local abliterated "
+                                       "model sees the screen and uses PC tools. Voice input still needs Gemini.")
+                self.uncensored_var.set(True)
+            else:
+                self.hint.config(text="No key is needed. Start Ollama first, then ask. Voice input needs Gemini.")
+            self.key_link.pack_forget()
+
+    def open_key_page(self):
+        key = self.label_to_key.get(self.provider_var.get(), "gemini")
+        url = PROVIDERS[key].get("key_url")
+        if url:
+            webbrowser.open(url)
+
+    def error(self, text):
+        self.error_label.config(text=text)
+
+    def save(self):
+        key = self.label_to_key.get(self.provider_var.get(), "gemini")
+        info = PROVIDERS[key]
+        cfg = dict(self.app.cfg)
+        cfg.update({
+            "provider": key,
+            "api_key": self.key_var.get().strip(),
+            "base_url": self.url_var.get().strip(),
+            "model": self.model_var.get().strip(),
+            "hotkey": (self.hotkey_var.get().strip().lower() or "ctrl+alt+space"),
+            "voice_hotkey": self.voice_hotkey_var.get().strip().lower(),
+            "dictate_hotkey": self.dictate_var.get().strip().lower(),
+            "pause_hotkey": self.pause_var.get().strip().lower(),
+            "persona": PERSONA_LABELS.get(self.persona_var.get(), "jarvis"),
+            "voice": EDGE_VOICE_LABELS.get(self.voice_var.get(), "auto"),
+            "accent": theme.PALETTE_LABELS.get(self.accent_var.get(), theme.DEFAULT),
+            "custom_instructions": self.custom_var.get().strip(),
+            "speak": bool(self.speak_var.get()),
+            "wake_word": bool(self.wake_var.get()),
+            "uncensored": bool(self.uncensored_var.get()),
+            "allow_control": bool(self.control_var.get()),
+            "allow_files": bool(self.files_var.get()),
+            "allow_commands": bool(self.commands_var.get()),
+            "ask_commands": bool(self.ask_cmd_var.get()),
+            "show_pet": bool(self.pet_var.get()),
+        })
+        if not cfg["base_url"]:
+            self.error("Add the API address.")
+            return
+        if not cfg["model"]:
+            self.error("Add a model name.")
+            return
+        if info["needs_key"] and not cfg["api_key"]:
+            self.error("Paste your API key first. It is free for Gemini.")
+            return
+        try:
+            parse_hotkey(cfg["hotkey"])
+        except ValueError as exc:
+            self.error(str(exc))
+            return
+        for field, label in (("voice_hotkey", "Voice hotkey"), ("dictate_hotkey", "Dictate hotkey"), ("pause_hotkey", "Pause hotkey")):
+            if cfg[field]:
+                try:
+                    parse_hotkey(cfg[field])
+                except ValueError as exc:
+                    self.error(label + ": " + str(exc))
+                    return
+        problem = self.app.apply_config(cfg)
+        if problem:
+            self.error(problem)
+            return
+        first = self.first_run
+        self.app._replay_tutorial = bool(getattr(self, "replay", False))
+        self.close()
+        self.app.after_settings_saved(first)
+
+    def replay_tutorial(self):
+        """Save the settings and run the welcome chat again."""
+        self.replay = True
+        self.save()
+
+    def close(self):
+        self.app.settings_win = None
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
+        hook = getattr(self.app, "_maybe_show_first_phone_link", None)
+        if hook is not None:
+            try:
+                self.app.root.after(250, hook)
+            except Exception:
+                pass
+
+
+def phone_link_info(app):
+    """Return the current phone link, code and a text block with both (for copy and show)."""
+    phone = getattr(app, "phone", None)
+    link = ""
+    code = ""
+    if phone is not None:
+        link = getattr(phone, "secure_url", "") or getattr(phone, "url", "") or ""
+        code = str(getattr(phone, "code", "") or "")
+    if link and not code:
+        try:
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+            code = (query.get("code") or [""])[0]
+        except Exception:
+            code = ""
+    both = ""
+    if link:
+        both = "Clicker phone link: %s\nCode: %s" % (link, code or "(none)")
+    install = install_link(link, code) if link else ""
+    apk_ready = bool(apk_path())
+    if both and install and apk_ready:
+        both += "\nInstall the Android app: %s" % install
+    return {"on": bool(link), "link": link, "code": code, "both": both,
+            "install": install, "apk": apk_ready}
+
+
+class PhoneLinkWindow:
+    """Small window that shows and copies the phone link and code (Clicker.exe has no console)."""
+
+    def __init__(self, app, copy=True):
+        self.app = app
+        self.info = phone_link_info(app)
+        self.win = tk.Toplevel(app.root)
+        self.win.title("Clicker on your phone")
+        self.win.configure(bg=BG)
+        self.win.attributes("-topmost", True)
+        self.win.geometry("1040x480")
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.status_var = tk.StringVar(value="")
+        tk.Label(self.win, text="Use Clicker on your phone", bg=BG, fg=TEXT,
+                 font=("Segoe UI", -20, "bold")).pack(anchor="w", padx=18, pady=(16, 4))
+        if not self.info["on"]:
+            tk.Label(self.win, text="Phone remote is off. Turn the phone port on in Settings, then open this again from the Clicker tray icon.",
+                     bg=BG, fg=ERROR, font=("Segoe UI", -11), wraplength=620, justify="left").pack(anchor="w", padx=18, pady=8)
+        else:
+            tk.Label(self.win, text="Open this link on your phone on the same Wi-Fi. The code is already inside the link. "
+                                    "If Chrome warns about the certificate, tap Advanced, then Continue. "
+                                    "On iPhone or iPad, scan the phone QR code with the camera, open the link in Safari, "
+                                    "then tap Share > Add to Home Screen. On Android, scan the Android app QR code to "
+                                    "download and install Clicker.apk, or use the phone QR code for the web app.",
+                     bg=BG, fg=MUTED, font=("Segoe UI", -10), wraplength=620, justify="left").pack(anchor="w", padx=18, pady=(0, 10))
+            tk.Label(self.win, text="Phone link", bg=BG, fg=TEXT, font=("Segoe UI", -10, "bold")).pack(anchor="w", padx=18)
+            tk.Label(self.win, text=self.info["link"], bg=PANEL, fg=TEXT, font=("Consolas", -10),
+                     wraplength=620, justify="left", anchor="w", padx=8, pady=6).pack(anchor="w", fill="x", padx=18, pady=(2, 8))
+            tk.Button(self.win, text="Copy link", command=self.copy_link, bg=ACCENT_DARK, fg="#ffffff",
+                      activebackground=ACCENT, activeforeground=BG, relief="flat", padx=12, pady=4,
+                      font=("Segoe UI", -10, "bold"), cursor="hand2").pack(anchor="w", padx=18)
+            tk.Label(self.win, text="Code", bg=BG, fg=TEXT, font=("Segoe UI", -10, "bold")).pack(anchor="w", padx=18, pady=(12, 0))
+            tk.Label(self.win, text=self.info["code"] or "(none)", bg=BG, fg=ACCENT,
+                     font=("Consolas", -28, "bold")).pack(anchor="w", padx=18)
+            row = tk.Frame(self.win, bg=BG)
+            row.pack(anchor="w", padx=18, pady=12)
+            button_list = [("Copy code", self.copy_code), ("Copy link and code", self.copy_all)]
+            if self.info.get("apk") and self.info.get("install"):
+                button_list.append(("Copy app link", self.copy_install))
+            button_list.append(("Close", self.close))
+            for text, command in button_list:
+                tk.Button(row, text=text, command=command, bg=PANEL, fg=TEXT, activebackground=ACCENT_DARK,
+                          activeforeground="#ffffff", relief="flat", padx=12, pady=5,
+                          font=("Segoe UI", -10, "bold"), cursor="hand2").pack(side="left", padx=(0, 8))
+            self.qr_photo = None
+            self.qr_photos = []
+            side = tk.Frame(self.win, bg=BG)
+            side.place(relx=1.0, x=-14, y=42, anchor="ne")
+            qr_row = tk.Frame(side, bg=BG)
+            qr_row.pack()
+            for data, title, caption in (
+                (qr_png(self.info["link"], box_size=3), "Clicker web app for iPhone and Android", "iPhone: Safari > Share > Add to Home Screen"),
+                (qr_png(self.info["install"], box_size=3) if self.info.get("install") else b"", "Android app (Clicker.apk)", "Downloads and installs the app"),
+            ):
+                if not data:
+                    continue
+                box = tk.Frame(qr_row, bg=BG)
+                box.pack(side="left", padx=5)
+                tk.Label(box, text=title, bg=BG, fg=TEXT, font=("Segoe UI", -9, "bold"),
+                         wraplength=150, justify="center").pack()
+                photo = tk.PhotoImage(data=base64.b64encode(data).decode("ascii"))
+                self.qr_photos.append(photo)
+                if self.qr_photo is None:
+                    self.qr_photo = photo
+                tk.Label(box, image=photo, bg="white", bd=0).pack(pady=4)
+                tk.Label(box, text=caption, bg=BG, fg=MUTED, font=("Segoe UI", -8),
+                         wraplength=150, justify="center").pack()
+            tk.Label(self.win, textvariable=self.status_var, bg=BG, fg=GOLD,
+                     font=("Segoe UI", -10)).pack(anchor="w", padx=18, pady=(10, 0))
+            tk.Label(self.win, text="You can open this window again any time from the Clicker tray icon: Show phone link and code.",
+                     bg=BG, fg=MUTED, font=("Segoe UI", -9), wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(10, 0))
+        if copy and self.info["on"]:
+            self.copy_all()
+
+    def _copy(self, text):
+        try:
+            self.win.clipboard_clear()
+            self.win.clipboard_append(text)
+            self.win.update()
+        except Exception:
+            pass
+        try:
+            self.app.last_phone_clipboard = text
+        except Exception:
+            pass
+
+    def copy_link(self):
+        self._copy(self.info["link"])
+        self.status_var.set("Link copied.")
+
+    def copy_code(self):
+        self._copy(self.info["code"])
+        self.status_var.set("Code copied.")
+
+    def copy_all(self):
+        self._copy(self.info["both"])
+        self.status_var.set("Link and code copied. Paste them anywhere.")
+
+    def copy_install(self):
+        self._copy(self.info.get("install", ""))
+        self.status_var.set("App download link copied. Open it on your Android phone.")
+
+    def close(self):
+        try:
+            self.app.phone_win = None
+        except Exception:
+            pass
+        try:
+            self.win.destroy()
+        except Exception:
+            pass
+
+
+class _Hooks:
+    """Bridge between the agent worker thread and the app."""
+
+    def __init__(self, app):
+        self.app = app
+        self.store = getattr(app, "store", None) or memory.get_store()
+
+    def cancelled(self):
+        return self.app.cancel_event.is_set()
+
+    def capture(self):
+        return capture_jpeg(int(self.app.cfg.get("max_image_width", 1280)))
+
+    def hide_ui(self):
+        self.app.ui(self.app.hide_for_action)
+
+    def paused(self):
+        return self.app.pause_event.is_set()
+
+    def annotate(self, marks):
+        self.app.ui(lambda m=marks: self.app.show_marks(m))
+
+    def status(self, text):
+        self.app.ui(lambda t=text: self.app.show_status(t))
+
+    def narrate(self, text):
+        text = (text or "").strip()
+        if not text:
+            return
+        print("Clicker:", text)
+        self.app.post(lambda: self.app.set_pet("working"))
+        self.app.post(lambda t=text: self.app.livebar.show(t))
+        if self.app.cfg.get("speak", True):
+            self.app.speaker.speak(text, float(self.app.cfg.get("speech_rate", 1.0)),
+                                   prefer=voice_prefer(self.app.cfg), edge_voice=edge_voice(self.app.cfg))
+
+    def confirm(self, message):
+        def ask():
+            parent = self.app.bar.win if self.app.bar.visible else self.app.root
+            return bool(messagebox.askyesno("Clicker asks", message, parent=parent))
+        return bool(self.app.ui(ask))
+
+
+def _record_turn(app, question, text, kind, routine_id=None):
+    """Save one finished reply, count one talk, and wake a phone that is waiting for it."""
+    app.last_answer = text
+    app._notify_remote(text)
+    app.history.append({"role": "user", "content": question})
+    app.history.append({"role": "assistant", "content": text})
+    app.history = app.history[-20:]
+    try:
+        app.store.add_history(question, text, kind=kind)
+        if routine_id:
+            app.store.record_reminder_result(routine_id, text)
+        app.store.bump_talks()
+    except Exception:
+        traceback.print_exc()
+
+
+class ClickerApp:
+    def __init__(self, root):
+        self.root = root
+        self.cfg = load_config()
+        self.q = queue.Queue()
+        self.busy = False
+        self.closed_by_user = False
+        self.restore_bar = True
+        self.cancel_event = threading.Event()
+        self.history = []
+        self.last_answer = ""
+        self._hotkey_error = None
+        self._speech_gen = 0
+        self.wake_listener = None
+        self.hotkeys = []
+        self.hotkey_thread = None
+        self.settings_win = None
+        self.panel_win = None
+        self.tray_icon = None
+        self.bridge = None
+        self.phone = None
+        self.phone_win = None
+        self._phone_intro_pending = False
+        self.store = memory.get_store()
+        self.tutorial_step = None
+        self._replay_tutorial = False
+        self._tutorial_wake_turned = False
+        self._mission_id = ""
+        self._mission_errors = 0
+        self._routine_queue = []
+        self._remote_waiter = None
+        self._reply_speaker = None
+        self.dictate_target = 0
+        theme.set_accent(self.cfg)
+        overlay_mod.apply_theme(theme.palette())
+        panel_mod.apply_theme(theme.palette())
+        self.overlay = Overlay(root)
+        self.overlay.speaker = persona_name(self.cfg)
+        self.livebar = LiveBar(root)
+        self.livebar.speaker = persona_name(self.cfg)
+        self.pause_event = threading.Event()
+        self.pet = DesktopPet(root, enabled=bool(self.cfg.get("show_pet", True)))
+        self.recorder = Recorder()
+        self.speaker = Speaker()
+        self.bar = InputBar(self)
+        try:
+            import base64
+            import io
+            from . import phone as phone_mod
+            data = phone_mod.icon_png(64)
+            if data:
+                self._icon_photo = tk.PhotoImage(data=base64.b64encode(data).decode("ascii"))
+                root.iconphoto(True, self._icon_photo)
+        except Exception:
+            pass
+        self.root.after(40, self.poll)
+
+    # --- threading helpers ---
+    def post(self, fn):
+        self.q.put(fn)
+
+    def poll(self):
+        try:
+            while True:
+                fn = self.q.get_nowait()
+                try:
+                    fn()
+                except Exception:
+                    traceback.print_exc()
+        except queue.Empty:
+            pass
+        self.root.after(40, self.poll)
+
+    def ui(self, fn, timeout=10.0):
+        """Run fn on the Tk main thread and wait for its result."""
+        if threading.current_thread() is threading.main_thread():
+            return fn()
+        done = threading.Event()
+        box = {}
+        def runner():
+            try:
+                box["value"] = fn()
+            except Exception as exc:
+                box["error"] = exc
+            finally:
+                done.set()
+        self.post(runner)
+        done.wait(timeout=timeout)
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def run_bg(self, work, on_ok, on_err=None):
+        def runner():
+            try:
+                result = work()
+            except Exception as exc:
+                message = str(exc) or exc.__class__.__name__
+                if on_err:
+                    self.post(lambda m=message: on_err(m))
+                else:
+                    self.post(lambda m=message: self.bar.set_error("Problem: " + m))
+            else:
+                self.post(lambda r=result: on_ok(r))
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    # --- startup ---
+    def start(self):
+        print("Clicker is running. Version %s" % __import__("clicker").__version__)
+        print("Press %s to open the ask bar." % self.cfg["hotkey"])
+        if self.cfg.get("voice_hotkey"):
+            print("Press %s to start or stop talking." % self.cfg["voice_hotkey"])
+        if self.cfg.get("dictate_hotkey"):
+            print("Press %s to dictate text into any app." % self.cfg["dictate_hotkey"])
+        if self.cfg.get("pause_hotkey"):
+            print("While Clicker works, press %s to pause and continue." % self.cfg["pause_hotkey"])
+        if self.cfg.get("wake_word"):
+            print("Wake word is on. Say \"Hey Clicker\" to talk.")
+        print("Settings: %s" % config_path())
+        print("Memory:   %s" % memory.memory_path())
+        print("Close this window to quit.")
+        self.restart_hotkeys()
+        self.restart_wake_listener()
+        self.bridge = LocalBridge(self)
+        self.bridge.start()
+        try:
+            phone_port = int(self.cfg.get("phone_port", 8765) or 0)
+        except (TypeError, ValueError):
+            phone_port = 8765
+        if phone_port > 0:
+            code = (self.cfg.get("phone_code") or "").strip().upper() or make_code()
+            if code != self.cfg.get("phone_code"):
+                self.cfg["phone_code"] = code
+                try:
+                    save_config(self.cfg)
+                except OSError:
+                    pass
+            try:
+                phone_https = int(self.cfg.get("phone_https_port", 8766) or 0)
+            except (TypeError, ValueError):
+                phone_https = 8766
+            self.phone = PhoneServer(self, port=phone_port, code=code, https_port=phone_https)
+            self.phone.start()
+        self.tray_icon = start_tray(self)
+        self.root.after(1000, self.scheduler_tick)
+        self._phone_intro_pending = not bool(self.cfg.get("phone_link_shown"))
+        needs_key = provider_info(self.cfg)["needs_key"] and not self.cfg.get("api_key", "").strip()
+        if needs_key or self._hotkey_error:
+            self.open_settings(first_run=True, note=self._hotkey_error or "")
+        else:
+            self.root.after(1200, self._maybe_show_first_phone_link)
+            self.root.after(1800, self._maybe_start_tutorial)
+            self.root.after(3500, self._maybe_resume_mission)
+        self.root.mainloop()
+
+    def restart_hotkeys(self):
+        for thread in self.hotkeys:
+            thread.stop()
+        for thread in self.hotkeys:
+            thread.join(timeout=0.6)
+        self.hotkeys = []
+        main_error = None
+        specs = [
+            (1, self.cfg.get("hotkey"), self.on_hotkey, "Hotkey", True),
+            (2, self.cfg.get("voice_hotkey"), self.on_voice_hotkey, "Voice hotkey", False),
+            (3, self.cfg.get("dictate_hotkey"), self.on_dictate_hotkey, "Dictate hotkey", False),
+            (4, self.cfg.get("pause_hotkey"), self.on_pause_hotkey, "Pause hotkey", False),
+        ]
+        used = set()
+        for hotkey_id, key, callback, label, is_main in specs:
+            hk = (key or "").strip().lower()
+            if not hk:
+                if is_main:
+                    main_error = "The ask hotkey is empty."
+                continue
+            if hk in used:
+                if is_main:
+                    main_error = "The ask hotkey is also used by another Clicker hotkey."
+                continue
+            used.add(hk)
+            thread = HotkeyThread(hk, lambda cb=callback: self.post(cb), hotkey_id=hotkey_id)
+            thread.start()
+            thread.ready.wait(timeout=2.0)
+            if thread.error:
+                print("%s problem: %s" % (label, thread.error))
+                if is_main:
+                    main_error = thread.error
+            else:
+                self.hotkeys.append(thread)
+        self.hotkey_thread = self.hotkeys[0] if (self.hotkeys and main_error is None) else None
+        self._hotkey_error = main_error
+        return main_error
+
+    # --- wake word ("Hey Clicker") ---
+    def restart_wake_listener(self):
+        old = getattr(self, "wake_listener", None)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+        self.wake_listener = None
+        if not self.cfg.get("wake_word"):
+            return
+        listener = WakeListener(self._wake_transcribe, self._wake_paused, self._wake_heard)
+        self.wake_listener = listener
+        listener.start()
+
+    def _wake_transcribe(self, wav):
+        return ai.transcribe(wav, dict(self.cfg))
+
+    def _wake_paused(self):
+        try:
+            if self.busy or self.bar.recording:
+                return True
+            if getattr(self, "settings_win", None) is not None:
+                return True
+            if getattr(self, "tutorial_step", None):
+                return True
+            if self.speaker.is_active():
+                return True
+        except Exception:
+            return False
+        return False
+
+    def _wake_heard(self, rest):
+        self.post(lambda r=rest: self._on_wake(r))
+
+    def _on_wake(self, rest):
+        if not self.cfg.get("wake_word"):
+            return
+        if self.busy or self.bar.recording:
+            return
+        if getattr(self, "settings_win", None) is not None:
+            return
+        rest = (rest or "").strip()
+        self.closed_by_user = False
+        if not self.bar.visible:
+            self.bar.show()
+        if rest:
+            self.bar.set_status("Wake word heard. Asking\u2026")
+            self.submit(rest)
+        else:
+            self.bar.start_talk(wake=True)
+
+    def apply_config(self, cfg):
+        old_hotkey = self.cfg.get("hotkey")
+        old_voice = self.cfg.get("voice_hotkey")
+        old_dictate = self.cfg.get("dictate_hotkey")
+        old_pause = self.cfg.get("pause_hotkey")
+        try:
+            save_config(cfg)
+        except OSError as exc:
+            return "Could not save the settings: %s" % exc
+        self.cfg = cfg
+        pal = theme.set_accent(cfg)
+        overlay_mod.apply_theme(pal)
+        panel_mod.apply_theme(pal)
+        self.bar.apply_theme(pal)
+        if self.panel_win is not None:
+            try:
+                self.panel_win.close()
+            except Exception:
+                pass
+        self.pet.set_enabled(bool(cfg.get("show_pet", True)))
+        self.overlay.speaker = persona_name(cfg)
+        self.livebar.speaker = persona_name(cfg)
+        if (cfg.get("hotkey") != old_hotkey or cfg.get("voice_hotkey") != old_voice
+                or cfg.get("dictate_hotkey") != old_dictate or cfg.get("pause_hotkey") != old_pause):
+            problem = self.restart_hotkeys()
+            if problem:
+                return problem
+        starter = getattr(self, "restart_wake_listener", None)
+        if starter is not None:
+            starter()
+        return None
+
+    def after_settings_saved(self, first_run):
+        replay = bool(getattr(self, "_replay_tutorial", False))
+        self._replay_tutorial = False
+        self.bar.show()
+        if first_run:
+            self.bar.set_status("You are ready. Let us do a quick welcome chat.")
+        else:
+            self.bar.set_status("Settings saved.")
+        self.root.after(250, self._maybe_show_first_phone_link)
+        if first_run or replay or tutorial.tutorial_pending(self.store):
+            self.root.after(1100, lambda f=replay: self.start_tutorial(force=f))
+        else:
+            self.root.after(1500, self._maybe_resume_mission)
+
+    # --- welcome tutorial ---
+    def _maybe_start_tutorial(self):
+        if getattr(self, "tutorial_step", None):
+            return
+        if tutorial.tutorial_pending(self.store):
+            self.start_tutorial()
+
+    def start_tutorial(self, force=False):
+        """Run the short welcome chat: ask the name and plans, keep voice on, listen in the background."""
+        if force:
+            tutorial.reset(self.store)
+        step = tutorial.first_step(self.store, force=force)
+        if not step:
+            return
+        cfg = dict(self.cfg)
+        changed = False
+        if not cfg.get("speak", True):
+            cfg["speak"] = True
+            changed = True
+        if ai.can_transcribe(cfg) and not cfg.get("wake_word"):
+            cfg["wake_word"] = True
+            self._tutorial_wake_turned = True
+            changed = True
+        if changed:
+            try:
+                save_config(cfg)
+            except OSError:
+                pass
+            self.cfg = cfg
+            self.restart_wake_listener()
+        if step == "done":
+            tutorial.finish(self.store)
+            self.tutorial_step = None
+            self._say_tutorial_done()
+            return
+        self.tutorial_step = step
+        self._ask_tutorial(step)
+
+    def _ask_tutorial(self, step):
+        profile = self.store.profile()
+        words = tutorial.question(step, name=profile.get("name", ""), speaker=persona_name(self.cfg),
+                                  wake_ready=ai.can_transcribe(self.cfg))
+        self.bar.show()
+        self.bar.set_status("Welcome chat: answer by typing or talking. Press Esc to skip.")
+        self.overlay.show(words, [])
+        self.speak_text(words, with_pet=True, on_done=self._tutorial_listen)
+
+    def _skip_tutorial(self):
+        """Close the welcome chat for good so it does not reopen every time Clicker starts."""
+        if not getattr(self, "tutorial_step", None):
+            return
+        try:
+            tutorial.finish(self.store)
+        except Exception:
+            pass
+        self.tutorial_step = None
+        if getattr(self, "_tutorial_wake_turned", False):
+            self._tutorial_wake_turned = False
+            try:
+                cfg = dict(getattr(self, "cfg", {}) or {})
+                cfg["wake_word"] = False
+                save_config(cfg)
+                self.cfg = cfg
+                starter = getattr(self, "restart_wake_listener", None)
+                if starter is not None:
+                    starter()
+            except Exception:
+                pass
+
+    def _tutorial_listen(self):
+        if not getattr(self, "tutorial_step", None):
+            return
+        if self.busy or not self.bar.visible or self.bar.recording:
+            return
+        self.bar.start_talk(wake=True)
+
+    def _say_tutorial_done(self):
+        profile = self.store.profile()
+        words = tutorial.question("done", name=profile.get("name", ""), speaker=persona_name(self.cfg),
+                                  wake_ready=ai.can_transcribe(self.cfg))
+        self.bar.show()
+        self.bar.clear_text()
+        self.bar.set_status("Welcome chat done. Ask me anything, or say \"Hey Clicker\".")
+        self.overlay.show(words, [])
+        self.speak_text(words, with_pet=True)
+        if self.panel_win is not None:
+            self.panel_win.refresh()
+
+    def _tutorial_answer(self, text):
+        step = getattr(self, "tutorial_step", None)
+        if step == "name":
+            tutorial.save_answer(self.store, "name", text)
+            self.tutorial_step = "plans"
+            self.bar.clear_text()
+            self._ask_tutorial("plans")
+        elif step == "plans":
+            tutorial.save_answer(self.store, "plans", text)
+            tutorial.finish(self.store)
+            self.tutorial_step = None
+            self._tutorial_wake_turned = False
+            self._say_tutorial_done()
+            try:
+                self.root.after(1500, self._maybe_resume_mission)
+            except Exception:
+                pass
+        else:
+            self.tutorial_step = None
+
+    def _maybe_show_first_phone_link(self):
+        """First run: show and copy the phone link and code once, so new users do not need logs."""
+        if not self._phone_intro_pending:
+            return
+        self._phone_intro_pending = False
+        try:
+            self.cfg["phone_link_shown"] = True
+            save_config(self.cfg)
+        except Exception:
+            pass
+        if getattr(self, "phone", None) is None:
+            return
+        self.show_phone_link(copy=True)
+
+    # --- windows ---
+    def open_settings(self, first_run=False, note=""):
+        if self.settings_win is not None:
+            try:
+                self.settings_win.win.lift()
+                self.settings_win.win.focus_force()
+            except Exception:
+                pass
+            return
+        self.bar.hide()
+        self.overlay.hide()
+        self.settings_win = SettingsWindow(self, first_run=first_run, note=note)
+
+    def show_phone_link(self, copy=True):
+        """Show the phone link and code in a window and copy them to the clipboard."""
+        info = phone_link_info(self)
+        if not info["on"]:
+            self.livebar.show("Phone remote is off.")
+            if not self.busy:
+                self.root.after(4000, self.livebar.hide)
+        elif copy:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(info["both"])
+            except Exception:
+                pass
+            self.livebar.show("Phone link and code copied.")
+            if not self.busy:
+                self.root.after(9000, self.livebar.hide)
+        try:
+            self.bar.hide()
+        except Exception:
+            pass
+        win = getattr(self, "phone_win", None)
+        if win is not None:
+            try:
+                win.win.lift()
+                win.win.focus_force()
+                return info
+            except Exception:
+                self.phone_win = None
+        self.phone_win = PhoneLinkWindow(self, copy=copy)
+        return info
+
+    def copy_phone_link(self):
+        """Copy the phone link and code, and show them in a window (useful when Clicker.exe has no console)."""
+        return self.show_phone_link(copy=True)
+
+    def open_panel(self):
+        if self.panel_win is not None:
+            self.panel_win.lift()
+            return
+        self.panel_win = PanelWindow(self)
+
+    def open_bar(self):
+        self.bar.show()
+
+    def quit_app(self):
+        self.closed_by_user = True
+        self.cancel_event.set()
+        self.pet.alive = False
+        try:
+            self.recorder.cancel()
+            self.speaker.stop()
+        except Exception:
+            pass
+        for thread in self.hotkeys:
+            thread.stop()
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
+        if self.phone is not None:
+            try:
+                self.phone.stop()
+            except Exception:
+                pass
+        if self.bridge is not None:
+            try:
+                self.bridge.stop()
+            except Exception:
+                pass
+        try:
+            stop_shares()
+            self.livebar.hide()
+        except Exception:
+            pass
+        try:
+            self.root.quit()
+            self.root.destroy()
+        except Exception:
+            pass
+
+    # --- desktop pet ---
+    def set_pet(self, state):
+        try:
+            self.pet.set_state(state)
+        except Exception:
+            pass
+
+    def speak_text(self, text, with_pet=True, speaker=None, on_done=None):
+        spoken = speech_text(text)
+        if not spoken or not self.cfg.get("speak", True):
+            if on_done is not None:
+                self.root.after(250, on_done)
+            return
+        voice = speaker or self.speaker
+        if on_done is not None:
+            def finished():
+                try:
+                    self.post(on_done)
+                except Exception:
+                    pass
+            voice.speak(spoken, float(self.cfg.get("speech_rate", 1.0)),
+                        prefer=voice_prefer(self.cfg), edge_voice=edge_voice(self.cfg), on_done=finished)
+        else:
+            voice.speak(spoken, float(self.cfg.get("speech_rate", 1.0)),
+                        prefer=voice_prefer(self.cfg), edge_voice=edge_voice(self.cfg))
+        if with_pet:
+            self._speech_gen += 1
+            gen = self._speech_gen
+            self.set_pet("speaking")
+            ms = int(min(14000, max(1500, 500 + 55 * len(spoken))))
+            self.root.after(ms, lambda: self.set_pet("idle") if gen == self._speech_gen else None)
+
+    # --- hotkeys ---
+    def on_hotkey(self):
+        if self.busy:
+            self.cancel_running()
+            return
+        if self.bar.recording:
+            self.bar.stop_talk()
+            return
+        if self.bar.visible or self.overlay.visible:
+            self.close_all()
+        else:
+            self.bar.show()
+
+    def on_voice_hotkey(self):
+        if self.busy:
+            return
+        if self.bar.recording:
+            self.bar.stop_talk()
+        elif self.bar.visible:
+            self.bar.start_talk()
+        else:
+            self.bar.show()
+            self.bar.start_talk()
+
+    def on_dictate_hotkey(self):
+        if self.busy:
+            return
+        if self.bar.recording:
+            self.bar.stop_talk()
+            return
+        self.dictate_target = automation.foreground_window()
+        self.bar.show()
+        self.bar.start_talk(mode="dictate")
+
+    def finish_dictation(self, text):
+        text = (text or "").strip()
+        self.bar.hide()
+        self.overlay.hide()
+        if not text:
+            self.set_pet("idle")
+            return
+        target = self.dictate_target
+        self.dictate_target = 0
+
+        def work():
+            time.sleep(0.15)
+            automation.focus_window_handle(target)
+            time.sleep(0.12)
+            automation.type_text(text)
+            return text
+
+        def done(typed):
+            self.set_pet("idle")
+            self.last_answer = typed
+            try:
+                self.store.add_history("Dictation", typed, kind="dictation")
+            except Exception:
+                pass
+            self.overlay.show("Typed: " + typed, [])
+            self._speech_gen += 1
+            gen = self._speech_gen
+            self.root.after(3000, lambda: self.overlay.hide() if gen == self._speech_gen else None)
+
+        def failed(message):
+            self.set_pet("idle")
+            self.bar.show()
+            self.bar.set_error("Dictation problem: " + message)
+
+        self.run_bg(work, done, failed)
+
+    def request_from_bridge(self, text):
+        text = (text or "").strip()
+        if not text or self.busy:
+            return
+        self.bar.show()
+        self.submit(text)
+
+    def submit_from_panel(self, prompt):
+        prompt = (prompt or "").strip()
+        if not prompt:
+            return
+        if self.busy:
+            self.livebar.show("Still working on the last task. Try again in a moment.")
+            return
+        self.bar.show()
+        self.submit(prompt)
+
+    def _notify_remote(self, text):
+        waiter = self._remote_waiter
+        self._remote_waiter = None
+        if waiter is not None:
+            waiter["text"] = text
+            self._reply_speaker = waiter.get("speaker")
+            waiter["event"].set()
+
+    def remote_ask(self, text, timeout=300, speaker=None):
+        """Ask Clicker from the phone and wait for the answer. Safe to call from a worker thread.
+
+        speaker: the app's speaker (or a test double) used to read the reply aloud.
+        """
+        text = (text or "").strip()
+        if not text:
+            return "Say or type something first."
+        waiter = {"event": threading.Event(), "text": None, "speaker": speaker}
+
+        def begin():
+            if self.busy:
+                waiter["text"] = "Clicker is still busy with another task. Try again in a moment."
+                waiter["event"].set()
+                return
+            self._remote_waiter = waiter
+            self.bar.show()
+            self.submit(text)
+
+        self.ui(begin)
+        waiter["event"].wait(timeout)
+        return waiter["text"] or "Clicker is still working on it. Ask again in a little while for the answer."
+
+    def on_pause_hotkey(self):
+        if not self.busy:
+            return
+        if self.pause_event.is_set():
+            self.pause_event.clear()
+            self.set_pet("working")
+            self.livebar.show("Working\u2026")
+        else:
+            self.pause_event.set()
+            self.speaker.stop()
+            self.set_pet("idle")
+            self.livebar.show("Paused. %s continues. %s stops." % (
+                self.cfg.get("pause_hotkey", "ctrl+alt+p"), self.cfg.get("hotkey", "ctrl+alt+space")))
+
+    def cancel_running(self):
+        if not self.busy:
+            return
+        self.cancel_event.set()
+        self.pause_event.clear()
+        self.speaker.stop()
+        self.set_pet("idle")
+        if self.bar.visible:
+            self.bar.set_status("Stopping\u2026")
+
+    def close_all(self):
+        self.closed_by_user = True
+        if getattr(self, "tutorial_step", None):
+            self._skip_tutorial()
+        if self.busy:
+            self.cancel_event.set()
+        self.pause_event.clear()
+        if getattr(self.bar, "hands_free", False):
+            self.bar.stop_hands_free()
+        self.recorder.cancel()
+        self.speaker.stop()
+        self.set_pet("idle")
+        self.livebar.hide()
+        self.bar.hide()
+        self.overlay.clear_marks()
+        self.overlay.hide()
+
+    # --- tasks ---
+    def hide_for_action(self):
+        self.bar.hide()
+        if self.overlay.marks:
+            self.overlay.show_marks(self.overlay.marks)
+        else:
+            self.overlay.hide()
+        self.set_pet("working")
+
+    def show_status(self, text):
+        if self.bar.visible:
+            self.bar.set_status(text)
+        if self.busy:
+            self.livebar.show(text)
+
+    def show_marks(self, marks):
+        self.overlay.show_marks(marks)
+        self.set_pet("working")
+
+    def submit(self, text=None):
+        if self.busy:
+            return
+        question = (text if text is not None else self.bar.get_text()).strip()
+        if not question:
+            self.bar.set_status("Type a question, or click Talk.")
+            return
+        if getattr(self, "tutorial_step", None):
+            self._tutorial_answer(question)
+            return
+        try:
+            local = localcmd.try_local(question, self.cfg, annotate=self.show_marks)
+        except Exception:
+            local = None
+        if local:
+            self._finish_local(question, local)
+            return
+        self.start_task(question, prompt_bar=True, kind="ask")
+
+    def _finish_local(self, question, text):
+        _record_turn(self, question, text, "local")
+        self.overlay.show(text, [])
+        self.bar.set_busy(False)
+        self.bar.clear_text()
+        self.bar.set_status("Done. Ask another, or press Esc to close.")
+        if self.bar.visible:
+            self.bar.focus_entry()
+        self.speak_text(text, with_pet=True, speaker=self._reply_speaker,
+                        on_done=getattr(self, "_hands_free_after_answer", None))
+        self._reply_speaker = None
+        if self.panel_win is not None:
+            self.panel_win.refresh()
+
+    def _hands_free_after_answer(self):
+        """Start listening again when Hands-free is on, so the user can keep talking."""
+        bar = self.bar
+        if not getattr(bar, "hands_free", False):
+            return
+        if self.closed_by_user or not getattr(bar, "visible", False):
+            return
+        if self.busy or getattr(bar, "recording", False):
+            return
+        bar.start_talk()
+
+    def start_task(self, question, prompt_bar=True, kind="ask", routine_id=None):
+        self.busy = True
+        self.closed_by_user = False
+        self.restore_bar = self.bar.visible or prompt_bar
+        self.cancel_event.clear()
+        self.bar.set_busy(True)
+        self.bar.set_status("Thinking\u2026")
+        self.set_pet("thinking")
+        self.speaker.stop()
+        self.pause_event.clear()
+        self.overlay.clear_marks()
+        self.livebar.show("Thinking\u2026")
+        history = list(self.history)
+        cfg = dict(self.cfg)
+        hooks = _Hooks(self)
+        task_kind = kind
+
+        def work():
+            try:
+                return ("ok", agent.run(question, cfg, history, hooks))
+            except agent.Cancelled:
+                return ("cancelled", None)
+
+        self.run_bg(work, lambda result: self.finish_task(question, result, task_kind, routine_id),
+                    lambda message: self.fail_answer(message, routine_id, task_kind))
+
+    def finish_task(self, question, result, kind="ask", routine_id=None):
+        status, raw = result
+        self.busy = False
+        self.cancel_event.clear()
+        self.pause_event.clear()
+        self.livebar.hide()
+        if status == "cancelled":
+            if getattr(self.bar, "hands_free", False):
+                self.bar.stop_hands_free()
+            self.set_pet("idle")
+            self.speaker.stop()
+            self._notify_remote("Stopped.")
+            if routine_id:
+                try:
+                    self.store.record_reminder_result(routine_id, "Stopped before the task finished.")
+                except Exception:
+                    pass
+            if not self.closed_by_user and self.restore_bar:
+                self.bar.show()
+                self.bar.set_busy(False)
+                self.bar.clear_text()
+                self.bar.set_status("Stopped.")
+                self.bar.focus_entry()
+            if kind == "mission":
+                self._mission_cancelled()
+            self._next_routine()
+            return
+        mission_state = None
+        if kind == "mission":
+            mission_state, raw = autonomy.parse_result(raw)
+        text, points = split_response(raw)
+        _record_turn(self, question, text, kind, routine_id)
+        self.overlay.show(text, points)
+        if not self.closed_by_user and (self.restore_bar or self.bar.visible):
+            self.bar.show()
+        self.bar.set_busy(False)
+        self.bar.clear_text()
+        self.bar.set_status("Ask a follow-up, or press Esc to close.")
+        if self.bar.visible:
+            self.bar.focus_entry()
+        self.speak_text(text, with_pet=True, speaker=self._reply_speaker,
+                        on_done=getattr(self, "_hands_free_after_answer", None))
+        self._reply_speaker = None
+        if self.panel_win is not None:
+            self.panel_win.refresh()
+        if kind == "mission":
+            self._mission_round_done(mission_state, text)
+        self._next_routine()
+
+    def fail_answer(self, message, routine_id=None, kind=None):
+        if getattr(self.bar, "hands_free", False):
+            self.bar.stop_hands_free()
+        self.busy = False
+        self.cancel_event.clear()
+        self.pause_event.clear()
+        self.livebar.hide()
+        self.set_pet("idle")
+        self._notify_remote("Problem: " + message)
+        if routine_id:
+            try:
+                self.store.record_reminder_result(routine_id, "Task failed: " + str(message))
+            except Exception:
+                pass
+            if self.panel_win is not None:
+                self.panel_win.refresh()
+        if kind == "mission":
+            self._mission_round_failed(message)
+        if self.closed_by_user:
+            self._next_routine()
+            return
+        self.bar.show()
+        self.bar.set_busy(False)
+        self.bar.set_error("Problem: " + message)
+        self.bar.focus_entry()
+        self._next_routine()
+
+    # --- self-running missions ---
+    def _maybe_resume_mission(self):
+        if getattr(self, "_mission_id", ""):
+            return
+        if getattr(self, "tutorial_step", None) or getattr(self, "settings_win", None) is not None:
+            try:
+                self.root.after(2000, self._maybe_resume_mission)
+            except Exception:
+                pass
+            return
+        entry = autonomy.active_mission()
+        if entry is not None:
+            self.begin_mission(entry["id"])
+
+    def begin_mission(self, mission_id):
+        """Start or resume one saved mission. It works round by round until done, blocked or stopped."""
+        entry = autonomy.get(mission_id)
+        if not entry:
+            return "No mission has that id."
+        if entry.get("status") in ("done", "stopped", "blocked"):
+            return "Mission %s is %s. Start a new mission or resume a paused one." % (mission_id, entry.get("status"))
+        if entry.get("status") == "paused":
+            autonomy.update(mission_id, status="active")
+        self._mission_id = mission_id
+        self._mission_errors = 0
+        self._mission_tick()
+        return "Mission %s is running." % mission_id
+
+    def stop_mission(self, mission_id=""):
+        mid = str(mission_id or getattr(self, "_mission_id", "") or "").strip()
+        if not mid:
+            return "No mission to stop."
+        entry = autonomy.set_status(mid, "stopped", "Stopped by the user.")
+        if not entry:
+            return "No mission has that id."
+        if getattr(self, "_mission_id", "") == mid:
+            self._mission_id = ""
+            self._mission_errors = 0
+            if getattr(self, "busy", False):
+                self.cancel_running()
+        return "Stopped mission %s." % mid
+
+    def _mission_tick(self):
+        mid = getattr(self, "_mission_id", "")
+        if not mid:
+            return
+        entry = autonomy.get(mid)
+        if not entry or entry.get("status") != "active":
+            self._mission_id = ""
+            return
+        if getattr(self, "closed_by_user", False):
+            self._mission_cancelled()
+            return
+        if getattr(self, "busy", False) or getattr(self, "tutorial_step", None) or getattr(self, "settings_win", None) is not None:
+            try:
+                self.root.after(1500, self._mission_tick)
+            except Exception:
+                pass
+            return
+        entry = autonomy.mark_round(mid) or entry
+        prompt = autonomy.next_prompt(entry)
+        try:
+            self.bar.set_status("Mission %s: round %d. Press Esc to pause." % (mid, int(entry.get("round", 0))))
+        except Exception:
+            pass
+        self.start_task(prompt, prompt_bar=False, kind="mission")
+
+    def _mission_cancelled(self):
+        mid = getattr(self, "_mission_id", "")
+        if not mid:
+            return
+        autonomy.set_status(mid, "paused", "Paused by the user.")
+        self._mission_id = ""
+        self._mission_errors = 0
+        try:
+            self.bar.set_status("Mission %s paused. Ask Clicker to resume the mission." % mid)
+        except Exception:
+            pass
+
+    def _mission_round_done(self, state, text):
+        mid = getattr(self, "_mission_id", "")
+        if not mid:
+            return
+        entry = autonomy.get(mid)
+        if not entry:
+            self._mission_id = ""
+            return
+        summary = str(text or "").strip()[:2000]
+        if state == "done":
+            autonomy.set_status(mid, "done", summary)
+            self._mission_id = ""
+            self._mission_errors = 0
+            try:
+                self.bar.set_status("Mission %s done. Ask another, or say \"Hey Clicker\"." % mid)
+            except Exception:
+                pass
+        elif state == "blocked":
+            autonomy.set_status(mid, "blocked", summary)
+            self._mission_id = ""
+            self._mission_errors = 0
+            try:
+                self.bar.set_status("Mission %s needs you. Read the message." % mid)
+            except Exception:
+                pass
+        else:
+            self._mission_errors = 0
+            autonomy.update(mid, last_result=summary[:1500])
+            try:
+                self.bar.set_status("Mission %s: round %d done. Next round starts soon. Press Esc to pause." % (
+                    mid, int(entry.get("round", 0) or 0)))
+            except Exception:
+                pass
+            try:
+                self.root.after(1800, self._mission_tick)
+            except Exception:
+                pass
+
+    def _mission_round_failed(self, message):
+        mid = getattr(self, "_mission_id", "")
+        if not mid:
+            return
+        entry = autonomy.get(mid)
+        if not entry:
+            self._mission_id = ""
+            return
+        errors = int(getattr(self, "_mission_errors", 0) or 0) + 1
+        self._mission_errors = errors
+        if errors >= 3:
+            autonomy.set_status(mid, "blocked", "Stopped after 3 errors in a row: " + str(message)[:1500])
+            self._mission_id = ""
+            self._mission_errors = 0
+            try:
+                self.bar.set_status("Mission %s blocked after 3 errors. Read the message." % mid)
+            except Exception:
+                pass
+        else:
+            autonomy.update(mid, last_result="Error: " + str(message)[:1500], errors=errors)
+            try:
+                self.bar.set_status("Mission %s hit a problem. Trying again in a few seconds (%d of 3)." % (mid, errors))
+            except Exception:
+                pass
+            try:
+                self.root.after(3000, self._mission_tick)
+            except Exception:
+                pass
+
+    # --- reminders and routines ---
+    def scheduler_tick(self):
+        try:
+            fired = self.store.due_reminders()
+            for entry in fired:
+                if entry.get("kind") == "routine":
+                    self.post(lambda e=entry: self.start_routine(e))
+                else:
+                    self.post(lambda e=entry: self.notify_reminder(e))
+            if self.panel_win is not None and fired:
+                self.panel_win.refresh()
+        except Exception:
+            traceback.print_exc()
+        try:
+            self.root.after(1000, self.scheduler_tick)
+        except Exception:
+            pass
+
+    def notify_reminder(self, entry):
+        text = "Reminder: " + entry.get("text", "")
+        self.last_answer = text
+        try:
+            self.store.add_history("Reminder: " + entry.get("text", ""), "", kind="reminder")
+        except Exception:
+            pass
+        self.overlay.show(text, [])
+        self.speak_text(text, with_pet=True)
+        if self.panel_win is not None:
+            self.panel_win.refresh()
+
+    def start_routine(self, entry):
+        if self.busy:
+            self._routine_queue.append(entry)
+            return
+        prompt = (entry.get("prompt") or entry.get("text") or "").strip()
+        if not prompt:
+            return
+        print("Clicker task:", prompt)
+        self.start_task(prompt, prompt_bar=False, kind="routine", routine_id=entry.get("id", ""))
+
+    def _next_routine(self):
+        """Start the next queued scheduled task when Clicker is free."""
+        if self.busy:
+            return
+        while self._routine_queue and not self.busy:
+            entry = self._routine_queue.pop(0)
+            self.start_routine(entry)
+
+    def copy_answer(self):
+        if not self.last_answer:
+            self.bar.set_status("Nothing to copy yet.")
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.last_answer)
+            self.root.update_idletasks()
+            self.bar.set_status("Copied the answer to the clipboard.")
+        except Exception:
+            self.bar.set_error("Could not copy the answer.")
+
+
+def main():
+    if not _single_instance_guard():
+        return 0
+    try:
+        set_dpi_aware()
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.iconify()
+        except Exception:
+            pass
+        app = ClickerApp(root)
+        app.start()
+        return 0
+    except Exception:
+        _write_crash_log()
+        traceback.print_exc()
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
