@@ -93,6 +93,6 @@ def question(step, name="", speaker="Clicker", wake_ready=True):
         listen = ("I will keep listening in the background. Say \"Hey Clicker\" or \"Hey Jarvis\" "
                   "whenever you need help with a project, a program, or anything at all.")
     else:
-        listen = ("Add a free Gemini key in Settings and turn on the wake word, and I will listen "
-                  "in the background. For now, ask me anything by typing or clicking Talk.")
+        listen = ("Install offline Whisper or add a free Gemini key in Settings, then turn on the wake word, "
+                  "and I will listen in the background. For now, ask me anything by typing or clicking Talk.")
     return "Thanks, %s! I am ready. %s" % (who, listen)

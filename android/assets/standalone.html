@@ -223,7 +223,7 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
   var $ = function(id){ return document.getElementById(id); };
   var PROVIDERS = {
     free: {label:'Clicker Free (no key, online)', base:'https://text.pollinations.ai/openai', model:'openai-fast', needsKey:false,
-      hint:'No key needed. Clicker Free uses a free online AI service. It can be busy. For stronger models pick Freebuff AI, ChatGPT, Gemini or Any AI.'},
+      hint:'No key needed. Clicker Free uses free online AI services and tries another when one is busy. For stronger models pick Freebuff AI, ChatGPT, Gemini or Any AI.'},
     freebuff: {label:'Freebuff AI (free API key)', base:'https://api.freebuff.page/v1', model:'deepseek/deepseek-v4-flash-fast', needsKey:true,
       keyUrl:'https://freebuff.com/account/api', hint:'Free API key from Freebuff. Freebuff is plain chat on the phone. Get a key at freebuff.com/account/api.'},
     openai: {label:'ChatGPT / OpenAI (paid API key)', base:'https://api.openai.com/v1', model:'gpt-4.1-mini', needsKey:true,
@@ -604,8 +604,23 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     var thinking = addMessage('assistant', 'Thinking...');
     var reqId = 'r' + (++reqSeq);
     activeReqId = reqId;
-    pending[reqId] = {thinking:thinking, jthinking: jvis ? jAdd('work', 'Clicker is thinking...') : null};
     var messages = [{role:'system', content:SYSTEM_PROMPT}].concat(history.slice(-10));
+    var freeBackups = [];
+    var freeMessages = messages;
+    if (cfg.provider === 'free') {
+      freeBackups = [
+        {base:'https://ai-gateway.kilo.ai/api/v1', model:'upstage/solar-mini-4-5-free'},
+        {base:'https://ai-gateway.kilo.ai/api/v1', model:'kilo-auto/free'},
+        {base:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', model:'gpt-oss-20b'},
+        {base:'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1', model:'Qwen3.5-9B'}
+      ];
+      freeMessages = [{role:'system', content:'You are Clicker, a friendly, honest AI assistant. Answer in simple, clear language and keep answers short unless asked for detail.'}]
+        .concat(messages.filter(function(m){ return m.role !== 'system'; }).slice(-5).map(function(m){
+          return {role:m.role, content:String(m.content || '').slice(0, 1200)};
+        }));
+    }
+    pending[reqId] = {thinking:thinking, jthinking: jvis ? jAdd('work', 'Clicker is thinking...') : null,
+                      freeBackups:freeBackups, freeMessages:freeMessages, freeIndex:-1};
     var payload = {model: cfg.model, messages: messages};
     setBusy(true);
     try {
@@ -636,6 +651,25 @@ h3{font-size:13px;color:var(--core);margin:16px 0 4px;letter-spacing:.5px}
     try { result = JSON.parse(resultText); } catch(e){ result = null; }
     if (!result || !result.ok || !String(result.text || '').trim()) {
       var errText = (result && result.error) ? result.error : 'The AI service sent an empty or broken reply. Try again.';
+      if (item.freeBackups && item.freeBackups.length && item.freeIndex + 1 < item.freeBackups.length) {
+        item.freeIndex += 1;
+        var target = item.freeBackups[item.freeIndex];
+        var retryId = 'r' + (++reqSeq);
+        activeReqId = retryId;
+        pending[retryId] = item;
+        item.thinking.textContent = 'Thinking...';
+        setBusy(true);
+        try {
+          A.aiPost(chatUrl(target.base), '', JSON.stringify({model:target.model, messages:item.freeMessages}), retryId);
+        } catch(e) {
+          delete pending[retryId];
+          item.thinking.textContent = errText;
+          if (jVisible()) { jAdd('note', errText); jSetState('ready'); }
+          setBusy(false);
+        }
+        scrollChat();
+        return;
+      }
       item.thinking.textContent = errText;
       if (jVisible()) { jAdd('note', errText); jSetState('ready'); }
       scrollChat();

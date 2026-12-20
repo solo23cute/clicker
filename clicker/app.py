@@ -23,6 +23,7 @@ from .config import (
     load_config,
     provider_info,
     save_config,
+    use_free,
 )
 from .hotkey import HotkeyThread, parse_hotkey
 from .jarvis import JarvisWindow
@@ -914,7 +915,7 @@ class SettingsWindow:
             row += 1
         self._label(form, "", row)
         tk.Label(form, text="Real-time voice keeps listening so you can talk over Jarvis. Clear actions like open, click or type start before you finish; say stop to stop speech and the task. "
-                            "It uses your existing voice input (Gemini key or offline Whisper) and screen tools. "
+                            "It uses your existing voice input (Windows Speech, offline Whisper or a Gemini key) and screen tools. "
                             "Uncensored mode lets Clicker speak freely for an adult. Gemini still has Google filters.",
                  bg=BG, fg="#9fd8ea", font=("Segoe UI", -9), wraplength=430, justify="left",
                  anchor="w").grid(row=row, column=1, sticky="w", padx=6, pady=2)
@@ -1028,18 +1029,18 @@ class SettingsWindow:
                 self.hint.config(text="Use your Google account through the official Antigravity CLI (agy) or Gemini CLI. Press AI Accounts to sign in with Google, "
                                        "check the account, and pick a good model for your PC or phone. No API key is needed.")
             elif key == "free":
-                self.hint.config(text="No key is needed. Clicker Free uses a free online AI service (about one reply every 45 seconds when busy). "
-                                       "For unlimited free chats with PC tools, pick Ollama on this PC. Voice input needs Gemini.")
+                self.hint.config(text="No key is needed. Clicker Free uses free online AI services and tries another when one is busy. "
+                                       "For unlimited free chats with PC tools, pick Ollama on this PC. Voice input works offline on Windows with no key.")
             elif key == "ollama_uncensored":
                 self.hint.config(text="No key is needed. Install Ollama 0.40.5 or newer, then run: "
                                        "ollama pull abliterant/qwen3.5-rana:9b (about 6.5 GB). This free local abliterated "
-                                       "model sees the screen and uses PC tools. Voice input still needs Gemini.")
+                                       "model sees the screen and uses PC tools. Voice input works offline on Windows with no key.")
                 self.uncensored_var.set(True)
             elif key == "custom":
                 self.hint.config(text="Use any AI with an OpenAI-compatible API. Add its base URL (often ending in /v1) "
                                        "and model name, plus a key if the service needs one. PC tools work only if that model supports them.")
             else:
-                self.hint.config(text="No key is needed. Start Ollama first, then ask. Voice input needs Gemini.")
+                self.hint.config(text="No key is needed. Start Ollama first, then ask. Voice input works offline on Windows with no key.")
             self.key_link.pack_forget()
         if key in ("gemini_cli", "chatgpt"):
             self.key_link.pack_forget()
@@ -1411,18 +1412,11 @@ class _Hooks:
         print("Clicker:", text)
         self.app.post(lambda: self.app.set_pet("working"))
         self.app.post(lambda t=text: self.app.livebar.show(t))
-        if hasattr(self.app, "speak_narration"):
-            # Check and queue narration on the main thread, in order after streaming text.
-            try:
-                self.app.post(lambda t=text: self.app.speak_narration(t))
-            except Exception:
-                pass
-            return
-        if self.app.cfg.get("speak", True):
-            edge_id, vrate, vpitch = voice_settings(self.app.cfg)
-            extra = {"pitch": vpitch} if vpitch else {}
-            self.app.speaker.speak(text, vrate, prefer=voice_prefer(self.app.cfg),
-                                   edge_voice=edge_id, **extra)
+        # Check and queue narration on the main thread, in order after streaming text.
+        try:
+            self.app.post(lambda t=text: self.app.speak_narration(t))
+        except Exception:
+            pass
 
     def confirm(self, message):
         def ask():
@@ -1472,7 +1466,6 @@ class ClickerApp:
         self.mini_jarvis = None
         self._stream_text = ""
         self._early_spoken = ""
-        self._early_token = 0
         self._speech_queue = []
         self._speech_epoch = 0
         self._speech_running = False
@@ -1617,8 +1610,13 @@ class ClickerApp:
         self.tray_icon = start_tray(self)
         self.root.after(1000, self.scheduler_tick)
         self._phone_intro_pending = not bool(self.cfg.get("phone_link_shown"))
-        needs_key = provider_info(self.cfg)["needs_key"] and not self.cfg.get("api_key", "").strip()
-        if needs_key or self._hotkey_error:
+        if provider_info(self.cfg)["needs_key"] and not self.cfg.get("api_key", "").strip():
+            use_free(self.cfg)
+            try:
+                save_config(self.cfg)
+            except OSError:
+                pass
+        if self._hotkey_error:
             self.open_settings(first_run=True, note=self._hotkey_error or "")
         else:
             self.root.after(1200, self._maybe_show_first_phone_link)
@@ -1770,8 +1768,8 @@ class ClickerApp:
                     save_config(self.cfg)
                 except Exception:
                     pass
-            msg = ("Real-time voice needs voice input. Add a Google Gemini key in Settings, "
-                   "or install offline Whisper (pip install faster-whisper).")
+            msg = ("Real-time voice needs voice input. On Windows, install offline Whisper "
+                   "(pip install faster-whisper) or add a Google Gemini key in Settings.")
             if not quiet:
                 self.show_status(msg)
                 try:
@@ -2301,7 +2299,7 @@ class ClickerApp:
 
     def _queue_speech(self, text, on_done=None, speaker=None):
         """Play speech pieces one after another so streamed speech is never cut off or repeated."""
-        text = str(text or "").strip()
+        text = speech_text(str(text or ""))
         if not text and on_done is None:
             return
         if not hasattr(self, "_speech_queue"):
@@ -2322,17 +2320,7 @@ class ClickerApp:
             text, on_done, speaker, item_epoch = queue.pop(0)
             if item_epoch != epoch:
                 continue
-            if not text:
-                self._speech_running = False
-                if on_done is not None:
-                    try:
-                        self.post(on_done)
-                    except Exception:
-                        pass
-                if getattr(self, "_speech_epoch", 0) != epoch:
-                    return
-                continue
-            if not self.cfg.get("speak", True):
+            if not text or not self.cfg.get("speak", True):
                 self._speech_running = False
                 if on_done is not None:
                     try:
@@ -2374,6 +2362,11 @@ class ClickerApp:
             except Exception:
                 pass
             return
+        if not self._speech_running and not queue:
+            try:
+                self.set_pet("idle")
+            except Exception:
+                pass
 
     def _speech_item_done(self, epoch, on_done=None):
         if epoch != getattr(self, "_speech_epoch", 0):
@@ -2391,24 +2384,38 @@ class ClickerApp:
                 except Exception:
                     pass
 
+    @staticmethod
+    def _unspoken_speech(text, early):
+        """Return the part of text left after the sentence already spoken early."""
+        spoken = speech_text(text)
+        done = speech_text(early)
+        if not spoken or not done:
+            return spoken
+        if done.startswith(spoken):
+            return ""
+        if spoken.startswith(done):
+            return spoken[len(done):].strip()
+        if len(spoken) <= len(done):
+            return ""
+        # The first sentence changed a little while streaming. Skip past it without dropping the tail.
+        cut = len(done)
+        while cut < len(spoken) and not spoken[cut].isspace() and spoken[cut - 1] not in ".!?":
+            cut += 1
+        return spoken[cut:].strip()
+
     def speak_narration(self, text):
         """Queue a working note without repeating the first sentence already spoken while streaming."""
         text = (text or "").strip()
         if not text:
             return
         early = str(getattr(self, "_early_spoken", "") or "").strip()
-        early_sp = speech_text(early)
-        narration_sp = speech_text(text) or text
         if early:
             self._early_spoken = ""
         if not self.cfg.get("speak", True):
             return
-        if early_sp and (narration_sp.startswith(early_sp) or early_sp.startswith(narration_sp)):
-            rest = narration_sp[len(early_sp):].strip() if narration_sp.startswith(early_sp) else ""
-            if rest:
-                self._queue_speech(rest)
-            return
-        self._queue_speech(narration_sp)
+        rest = self._unspoken_speech(text, early)
+        if rest:
+            self._queue_speech(rest)
 
     def stream_text(self, text):
         """Show reply text in the Jarvis screen while the model is still writing it."""
@@ -2420,16 +2427,15 @@ class ClickerApp:
                 pass
         if (self._stream_text and self.busy and self.cfg.get("speak", True)
                 and not getattr(self, "_early_spoken", "")):
-            chunk = self._first_sentence(self._stream_text)
+            chunk = speech_text(self._first_sentence(self._stream_text))
             if chunk:
                 self._early_spoken = chunk
-                self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
-                try:
-                    self._queue_speech(chunk)
-                    if getattr(self, "jarvis_win", None) is not None:
+                self._queue_speech(chunk)
+                if getattr(self, "jarvis_win", None) is not None:
+                    try:
                         self.jarvis_win.show_status("Speaking...")
-                except Exception:
-                    pass
+                    except Exception:
+                        pass
 
     @staticmethod
     def _first_sentence(text):
@@ -2437,41 +2443,31 @@ class ClickerApp:
         text = " ".join(str(text or "").split())
         if len(text) < 12:
             return ""
-        for mark in (". ", "! ", "? ", ".", "!", "?"):
-            idx = text.find(mark)
-            if 0 <= idx < 220:
-                end = idx + (len(mark) if mark.endswith(" ") else len(mark))
-                chunk = text[:end].strip()
-                if len(chunk) >= 12:
-                    return chunk
+        for i, ch in enumerate(text[:220]):
+            if ch in ".!?" and (i + 1 == len(text) or text[i + 1] == " "):
+                chunk = text[:i + 1].strip()
+                return chunk if len(chunk) >= 12 else ""
         return ""
 
     def _speak_after_early(self, text, early, on_done=None, speaker=None):
         """Queue the rest of a reply after the early first sentence, so each part is spoken once."""
         spoken = speech_text(text)
-        early_sp = speech_text(early)
-        if early_sp and spoken.startswith(early_sp):
-            rest = spoken[len(early_sp):].strip()
-        elif early_sp and early_sp.startswith(spoken):
-            rest = ""
-        else:
-            rest = spoken
-        if not spoken or not self.cfg.get("speak", True):
-            self.set_pet("idle")
-            if on_done is not None:
+        if spoken:
+            self._last_spoken_text = spoken
+            listener = getattr(self, "realtime_voice", None)
+            if listener is not None:
                 try:
-                    self.root.after(200, on_done)
+                    listener.set_spoken(spoken)
                 except Exception:
                     pass
-            return
-        self._last_spoken_text = spoken
-        listener = getattr(self, "realtime_voice", None)
-        if listener is not None:
+        rest = self._unspoken_speech(text, early) if self.cfg.get("speak", True) else ""
+        if rest or on_done is not None:
+            self._queue_speech(rest, on_done=on_done, speaker=speaker)
+        elif not getattr(self, "_speech_running", False) and not getattr(self, "_speech_queue", None):
             try:
-                listener.set_spoken(spoken)
+                self.set_pet("idle")
             except Exception:
                 pass
-        self._queue_speech(rest, on_done=on_done, speaker=speaker)
 
     def jarvis_ask(self, text):
         """Ask from the Jarvis screen without showing the small ask bar. Talk or type over Jarvis to interrupt."""
@@ -2760,7 +2756,6 @@ class ClickerApp:
             return
         self.cancel_event.set()
         self.pause_event.clear()
-        self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
         self._early_spoken = ""
         self.speaker.stop()
         self._reset_speech_queue()
@@ -2861,7 +2856,6 @@ class ClickerApp:
     def start_task(self, question, prompt_bar=True, kind="ask", routine_id=None):
         self.busy = True
         self._early_spoken = ""
-        self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
         self.closed_by_user = False
         self.restore_bar = self.bar.visible or prompt_bar
         self.cancel_event.clear()
@@ -2897,16 +2891,14 @@ class ClickerApp:
         self.cancel_event.clear()
         self.pause_event.clear()
         self.livebar.hide()
-        if hasattr(self, "stream_text"):
-            self.stream_text("")
+        self.stream_text("")
         if status == "cancelled":
             if getattr(self.bar, "hands_free", False):
                 self.bar.stop_hands_free()
             self.set_pet("idle")
             self.speaker.stop()
-            if hasattr(self, "_reset_speech_queue"):
-                self._reset_speech_queue()
-                self._early_spoken = ""
+            self._reset_speech_queue()
+            self._early_spoken = ""
             if getattr(self, "jarvis_win", None) is not None:
                 self.jarvis_win.set_busy(False)
                 self.jarvis_win.show_status("Stopped.")
@@ -2950,15 +2942,8 @@ class ClickerApp:
             self.bar.focus_entry()
         early = getattr(self, "_early_spoken", "") or ""
         self._early_spoken = ""
-        if hasattr(self, "_speak_after_early"):
-            try:
-                self._speak_after_early(text, early, on_done=getattr(self, "_hands_free_after_answer", None),
-                                        speaker=self._reply_speaker)
-            except TypeError:
-                self._speak_after_early(text, early, on_done=getattr(self, "_hands_free_after_answer", None))
-        else:
-            self.speak_text(text, with_pet=True, speaker=self._reply_speaker,
-                            on_done=getattr(self, "_hands_free_after_answer", None))
+        self._speak_after_early(text, early, on_done=getattr(self, "_hands_free_after_answer", None),
+                                speaker=self._reply_speaker)
         self._reply_speaker = None
         if self.panel_win is not None:
             self.panel_win.refresh()
@@ -2971,16 +2956,13 @@ class ClickerApp:
             self._next_realtime()
 
     def fail_answer(self, message, routine_id=None, kind=None):
-        if hasattr(self, "stream_text"):
-            self.stream_text("")
+        self.stream_text("")
         self._early_spoken = ""
-        self._early_token = int(getattr(self, "_early_token", 0) or 0) + 1
-        if hasattr(self, "_reset_speech_queue"):
-            self._reset_speech_queue()
-            try:
-                self.speaker.stop()
-            except Exception:
-                pass
+        self._reset_speech_queue()
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
         if getattr(self.bar, "hands_free", False):
             self.bar.stop_hands_free()
         self.busy = False

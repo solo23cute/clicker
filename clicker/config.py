@@ -11,6 +11,7 @@ PROVIDERS = {
         "model": "openai-fast",
         "needs_key": False,
         "key_url": "",
+        "note": "No key needed. Clicker Free uses free online AI services and tries another when one is busy. Voice input works offline on Windows with no key. For unlimited free chats with PC tools, pick Ollama on this PC.",
     },
     "freebuff": {
         "label": "Freebuff AI (free API key)",
@@ -20,7 +21,7 @@ PROVIDERS = {
         "key_url": "https://freebuff.com/account/api",
         "key_hint": "Get a free Freebuff API key",
         "key_error": "Paste your free Freebuff API key first.",
-        "note": "Freebuff AI is OpenAI-compatible and chats fast in text. Simple PC actions like playing games, opening apps, screenshots and music still run right away on the PC. For full PC tools, screen vision and voice input, use Ollama on this PC or Google Gemini.",
+        "note": "Freebuff AI is OpenAI-compatible and chats fast in text. Simple PC actions like playing games, opening apps, screenshots and music still run right away on the PC. For full PC tools and screen vision, use Ollama on this PC or Google Gemini.",
         "plain_chat": True,
     },
     "chatgpt": {
@@ -220,6 +221,16 @@ def default_config(provider="free"):
     }
 
 
+def use_free(cfg):
+    """Switch a config to Clicker Free, the online provider that needs no key."""
+    preset = PROVIDERS["free"]
+    cfg["provider"] = "free"
+    cfg["api_key"] = ""
+    cfg["base_url"] = preset["base_url"]
+    cfg["model"] = preset["model"]
+    return cfg
+
+
 def load_config():
     cfg = default_config()
     saved = {}
@@ -256,6 +267,22 @@ def load_config():
             if env_key:
                 cfg["api_key"] = env_key
                 break
+    provider = str(cfg.get("provider") or "free").strip().lower()
+    preset = PROVIDERS.get(provider)
+    if preset is None:
+        use_free(cfg)
+    else:
+        cfg["provider"] = provider
+        if not str(cfg.get("base_url") or "").strip() and preset.get("base_url"):
+            cfg["base_url"] = preset["base_url"]
+        if not str(cfg.get("model") or "").strip() and preset.get("model"):
+            cfg["model"] = preset["model"]
+        if preset.get("needs_key") and not str(cfg.get("api_key") or "").strip():
+            # A key is never required: without one, Clicker uses its free online provider.
+            use_free(cfg)
+        elif provider == "custom" and not (str(cfg.get("base_url") or "").strip()
+                                           and str(cfg.get("model") or "").strip()):
+            use_free(cfg)
     return cfg
 
 

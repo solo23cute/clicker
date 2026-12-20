@@ -19,6 +19,13 @@ class AIError(Exception):
     """An error the user can read."""
 
 
+# Extra free online chat services used when Clicker Free is busy. No key is needed.
+FREE_FALLBACKS = (
+    ("https://ai-gateway.kilo.ai/api/v1", ("upstage/solar-mini-4-5-free", "kilo-auto/free")),
+    ("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", ("gpt-oss-20b", "Qwen3.5-9B")),
+)
+
+
 def _friendly_error(code, body, url=""):
     snippet = " ".join((body or "").split())[:220]
     if code in (401, 403):
@@ -30,7 +37,7 @@ def _friendly_error(code, body, url=""):
         return (
             "Clicker Free is taking a short pause: the free online service allows one reply every 45 seconds "
             "on this network. Wait about a minute and try again, or pick Ollama on this PC in Settings "
-            "for unlimited free chats and PC tools with no key. Voice input needs Gemini."
+            "for unlimited free chats and PC tools with no key."
         )
     if code == 429:
         lower_url = str(url or "").lower()
@@ -294,15 +301,16 @@ def chat(messages, cfg, tools=None, timeout=120, on_text=None):
         payload["tools"] = tools
     streaming = bool(on_text) and bool(cfg.get("stream_replies", True))
 
-    def send(pl):
+    def send(pl, target_url=None):
+        use_url = target_url or url
         if streaming:
             try:
-                return _post_stream(url, dict(pl, stream=True), headers, timeout, on_text)
+                return _post_stream(use_url, dict(pl, stream=True), headers, timeout, on_text)
             except AIError as exc:
                 msg = str(exc).lower()
                 if ("error 400" in msg or "error 404" in msg or "error 405" in msg or "error 422" in msg
                         or "error 501" in msg or "not valid json" in msg or "stream" in msg):
-                    data_plain = _post(url, pl, headers, timeout=timeout)
+                    data_plain = _post(use_url, pl, headers, timeout=timeout)
                     if on_text:
                         try:
                             note = data_plain["choices"][0]["message"]
@@ -312,51 +320,81 @@ def chat(messages, cfg, tools=None, timeout=120, on_text=None):
                             pass
                     return data_plain
                 raise
-        return _post(url, pl, headers, timeout=timeout)
+        return _post(use_url, pl, headers, timeout=timeout)
+
+    def ask_primary():
+        try:
+            data = send(payload)
+        except AIError as exc:
+            text = str(exc).lower()
+            if "error 400" in text and "max_tokens" in text:
+                payload.pop("max_tokens", None)
+                payload["max_completion_tokens"] = max_tokens
+                data = send(payload)
+            elif free_online and "invalid model" in text:
+                # The free service sometimes renames its one anonymous model; try the other name once.
+                payload["model"] = "openai" if payload.get("model") != "openai" else "openai-fast"
+                data = send(payload)
+            elif plain_chat and "error 400" in text:
+                # Last try for plain chat: drop tools and token limits.
+                payload.pop("tools", None)
+                payload.pop("max_tokens", None)
+                data = send(payload)
+            elif plain_chat and ("error 413" in text or "payload_too_large" in text):
+                # Retry with a short system prompt and only the latest messages.
+                short = []
+                for item in clean_messages:
+                    if item.get("role") == "system":
+                        short.append({"role": "system", "content": "You are Clicker, a helpful, honest, friendly AI assistant. Answer briefly in simple language. The user chat follows."})
+                    else:
+                        short.append({"role": item.get("role"), "content": str(item.get("content") or "")[:900]})
+                payload["messages"] = short[:1] + short[1:][-4:]
+                payload.pop("tools", None)
+                payload.pop("max_tokens", None)
+                data = send(payload)
+            elif tools and "error 400" in text and ("tool" in text or "function" in text):
+                raise AIError(
+                    "This model or provider does not accept tools. "
+                    "Pick Clicker Free or Freebuff AI for plain chat, Ollama on this PC for free tools, or Google Gemini in Settings."
+                )
+            else:
+                raise
+        try:
+            message = data["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError):
+            raise AIError("The AI service sent an answer in an unexpected shape.")
+        if not isinstance(message, dict):
+            raise AIError("The AI service sent an answer in an unexpected shape.")
+        return message
+
+    if not free_online:
+        return ask_primary()
 
     try:
-        data = send(payload)
-    except AIError as exc:
-        text = str(exc).lower()
-        if "error 400" in text and "max_tokens" in text:
-            payload.pop("max_tokens", None)
-            payload["max_completion_tokens"] = max_tokens
-            data = send(payload)
-        elif free_online and "invalid model" in text:
-            # The free service sometimes renames its one anonymous model; try the other name once.
-            payload["model"] = "openai" if payload.get("model") != "openai" else "openai-fast"
-            data = send(payload)
-        elif plain_chat and "error 400" in text:
-            # Last try for plain chat: drop tools and token limits.
-            payload.pop("tools", None)
-            payload.pop("max_tokens", None)
-            data = send(payload)
-        elif plain_chat and ("error 413" in text or "payload_too_large" in text):
-            # Retry with a short system prompt and only the latest messages.
-            short = []
-            for item in clean_messages:
-                if item.get("role") == "system":
-                    short.append({"role": "system", "content": "You are Clicker, a helpful, honest, friendly AI assistant. Answer briefly in simple language. The user chat follows."})
-                else:
-                    short.append({"role": item.get("role"), "content": str(item.get("content") or "")[:900]})
-            payload["messages"] = short[:1] + short[1:][-4:]
-            payload.pop("tools", None)
-            payload.pop("max_tokens", None)
-            data = send(payload)
-        elif tools and "error 400" in text and ("tool" in text or "function" in text):
+        return ask_primary()
+    except AIError as primary_error:
+        fallback_errors = [str(primary_error)]
+        for base_url, models in FREE_FALLBACKS:
+            for fb_model in models:
+                fb_payload = {"model": fb_model, "messages": clean_messages, "max_tokens": max_tokens}
+                try:
+                    fb_data = send(fb_payload, chat_url(base_url))
+                    fb_msg = fb_data["choices"][0]["message"]
+                    if isinstance(fb_msg, dict) and _extract_text(fb_msg).strip():
+                        return fb_msg
+                    fallback_errors.append("%s returned an empty answer" % fb_model)
+                except (AIError, KeyError, IndexError, TypeError) as exc:
+                    fallback_errors.append("%s: %s" % (fb_model, str(exc)[:120]))
+        joined = " ".join(fallback_errors).lower()
+        if "free_limit" in joined or "45 seconds" in joined or "rate" in joined:
             raise AIError(
-                "This model or provider does not accept tools. "
-                "Pick Clicker Free or Freebuff AI for plain chat, Ollama on this PC for free tools, or Google Gemini in Settings."
+                "The free online AI services are busy right now. Wait about a minute and try again, "
+                "or pick Ollama on this PC in Settings for free offline chats and PC tools with no key."
             )
-        else:
-            raise
-    try:
-        message = data["choices"][0]["message"]
-    except (KeyError, IndexError, TypeError):
-        raise AIError("The AI service sent an answer in an unexpected shape.")
-    if not isinstance(message, dict):
-        raise AIError("The AI service sent an answer in an unexpected shape.")
-    return message
+        raise AIError(
+            "The free online AI services did not answer. Check your internet connection, or pick Ollama "
+            "on this PC in Settings for free offline chats and PC tools with no key. (%s)" % fallback_errors[-1][:160]
+        )
 
 
 def ask(question, image_jpeg, cfg, history=None):
@@ -382,9 +420,62 @@ def _whisper_cli():
     return shutil.which("whisper") or ""
 
 
+def _windows_speech_available():
+    """True when Windows built-in speech recognition can run here (no key needed)."""
+    if os.name != "nt":
+        return False
+    return bool(shutil.which("powershell.exe") or shutil.which("powershell"))
+
+
+def _transcribe_windows(wav_bytes, cfg=None):
+    """Turn speech into text with Windows built-in speech recognition, offline and free."""
+    ps = shutil.which("powershell.exe") or shutil.which("powershell")
+    if os.name != "nt" or not ps:
+        raise AIError("Windows Speech is not available on this PC.")
+    out_dir = tempfile.mkdtemp(prefix="clicker_stt_win_")
+    try:
+        wav_path = os.path.join(out_dir, "speech.wav")
+        with open(wav_path, "wb") as f:
+            f.write(wav_bytes)
+        script_path = os.path.join(out_dir, "listen.ps1")
+        script = (
+            "param([string]$Wav)\n"
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+            "Add-Type -AssemblyName System.Speech\n"
+            "$rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine\n"
+            "$rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))\n"
+            "$rec.SetInputToWaveFile($Wav)\n"
+            "$result = $rec.Recognize()\n"
+            "if ($result -and $result.Text) { [Console]::Out.WriteLine($result.Text) }\n"
+            "$rec.Dispose()\n"
+        )
+        with open(script_path, "w", encoding="utf-8") as f:
+            f.write(script)
+        kwargs = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "timeout": 45}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000
+        proc = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path, wav_path], **kwargs)
+        stdout = proc.stdout.decode("utf-8", "replace").strip()
+        stderr = proc.stderr.decode("utf-8", "replace").strip()
+        if proc.returncode != 0:
+            raise AIError("Windows Speech could not listen: %s" % (stderr or ("error %d" % proc.returncode))[:160])
+        text = " ".join(stdout.split())
+        if not text:
+            raise AIError("I could not understand the recording. Please try again.")
+        return text
+    except AIError:
+        raise
+    except subprocess.TimeoutExpired:
+        raise AIError("Windows Speech took too long to listen. Try again.")
+    except Exception as exc:
+        raise AIError("Windows Speech failed: %s" % str(exc)[:160])
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
 def local_stt_available(cfg=None):
-    """True when offline speech-to-text can run on this PC (faster-whisper or Whisper CLI)."""
-    return bool(_has_faster_whisper() or _whisper_cli())
+    """True when offline speech-to-text can run here (faster-whisper, Whisper CLI or Windows Speech)."""
+    return bool(_has_faster_whisper() or _whisper_cli() or _windows_speech_available())
 
 
 def transcribe_local(wav_bytes, cfg=None):
@@ -417,6 +508,8 @@ def transcribe_local(wav_bytes, cfg=None):
             if os.path.isfile(txt_path):
                 with open(txt_path, "r", encoding="utf-8", errors="replace") as f:
                     text = f.read().strip()
+        elif _windows_speech_available():
+            return _transcribe_windows(wav_bytes, cfg)
         else:
             raise AIError("Local speech-to-text is not installed. Install faster-whisper (pip install faster-whisper) or OpenAI Whisper, or add a Google Gemini key in Settings.")
         if not text:
@@ -438,7 +531,7 @@ def transcribe_local(wav_bytes, cfg=None):
 
 
 def can_transcribe(cfg):
-    """True when voice input and the wake word can use a Gemini key or offline Whisper."""
+    """True when voice input and the wake word can work via Windows Speech, offline Whisper or a Gemini key."""
     cfg = cfg or {}
     base = str(cfg.get("base_url") or "").strip()
     key = str(cfg.get("api_key") or "").strip()
@@ -500,8 +593,8 @@ def transcribe(wav_bytes, cfg):
         return transcribe_local(wav_bytes, cfg)
     if "generativelanguage.googleapis.com" not in base:
         raise AIError(
-            "Voice input works with a Google Gemini key, or offline with local Whisper. "
-            "Type your question instead, or pick Gemini in Settings, or install faster-whisper."
+            "Voice input works on Windows with built-in Windows Speech (no key), offline with local Whisper, "
+            "or with a Google Gemini key. Type your question instead, or install faster-whisper."
         )
     if not key:
         raise AIError("Add your free Gemini API key in Settings to use voice input, or install faster-whisper for offline voice input.")

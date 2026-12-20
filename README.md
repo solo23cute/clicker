@@ -11,8 +11,10 @@ Clicker brings together the common features of open-source Clicky replacements
 Skydive's ideas. Every Clicker feature is free with no subscription, no paywall
 and no paid tier. Clicker works with no key by default: **Clicker Free** gives
 free online chat with no key, and **Ollama on this PC** gives unlimited free
-chat and PC tools with no key and no internet. The free online service allows
-about one reply every 45 seconds when busy. You can also sign in to a
+chat and PC tools with no key and no internet. Clicker Free tries more than one
+free online service when one is busy; each service has its own limits. Voice
+input, the wake word and dictation also work offline on Windows with built-in
+Windows Speech and no key. You can also sign in to a
 **ChatGPT account** through Codex or a **Google Gemini account** through the
 official Antigravity CLI with **AI Accounts**, or pick **Freebuff AI**
 (free key, plain chat), **ChatGPT / OpenAI** (paid key), **Claude / Anthropic**
@@ -46,6 +48,14 @@ images, 3D, games and voices need no key.
   `python make_downloads.py`.
 
 ## Skydive, HeyClicky and Freefall features (original re-engineering)
+
+## Clicker 3.5.11: No key needed for chat or voice
+
+- **No key is ever required.** Clicker Free is the default and needs no key. If a saved provider needs a key and has none, Clicker now switches to Clicker Free on its own instead of opening Settings to ask for a key.
+- **Free online chat tries another service when one is busy.** Clicker Free tries Pollinations first, then free no-key services from Kilo AI Gateway and OVHcloud AI Endpoints. Each service has its own limits and can be busy; Clicker says so plainly when all are busy. The free online services are best for chat. For PC tools, use Ollama on this PC.
+- **Free offline voice on Windows.** Talk, dictation, the wake word and real-time voice now work on Windows with built-in Windows Speech and no key or internet. If faster-whisper, Whisper CLI or a Google Gemini key is set, Clicker still uses that first; Windows Speech is the fallback. Accuracy is lower than Gemini or Whisper, so speak clearly and keep commands short.
+- **Android standalone app.** Clicker Free in the Android app also tries the extra free no-key services when Pollinations is busy.
+- **Checked on this PC:** selfcheck passed all checks, a live no-key chat reply worked, and Windows Speech turned a spoken test recording ("open notepad please") into text with no key. The APK was rebuilt and checked for manifest version and packaging; no Android phone was connected, so it was not installed or tested on a real phone.
 
 ## Clicker 3.5.10: Streamed speech plays once in order, and Mini orb check
 
@@ -146,7 +156,7 @@ Clicker 3.4.0 adds the main features found across open-source Jarvis assistants:
 - **Music and media control.** `media` opens YouTube, Spotify or SoundCloud searches and controls play/pause, next, previous, mute and volume. Quick commands like "play music lofi hip hop", "pause music", "next song" and "volume up" work without an AI call.
 - **Deep research reports.** `deep_research` runs several web searches, opens the best pages, saves a Markdown report with source links and source text in your Clicker Projects/Research folder, and returns the path.
 - **Local Ollama control.** `local_ai` checks whether Ollama is running, lists installed and loaded models, recommends free models and pulls a model by name. Use it with Settings > Ollama for offline chat and PC tools with no key.
-- **Offline speech-to-text.** Voice input and the wake word still use Google Gemini when a key is set. If `faster-whisper` is installed (`pip install faster-whisper`) or the OpenAI Whisper command is in PATH, Clicker can turn speech into text on the PC with no internet. Pick a model with `local_stt_model` in config or `CLICKER_WHISPER_MODEL`, default `base`. Gemini remains first when configured; local Whisper is the fallback.
+- **Offline speech-to-text.** Voice input and the wake word use Google Gemini when a key is set, then local Whisper if `faster-whisper` is installed (`pip install faster-whisper`) or the OpenAI Whisper command is in PATH, then built-in Windows Speech on Windows (no key, no internet). Pick a Whisper model with `local_stt_model` in config or `CLICKER_WHISPER_MODEL`, default `base`. Windows Speech accuracy is lower than Gemini or Whisper.
 - **Open-source limits stay honest.** No app can install every feature from every Jarvis project automatically. MCP covers outside tools, plugins and skills cover saved workflows, and the limits on device status and missed calls are Android and network limits: a phone must open the Clicker page or app to report status, and Android requires Phone permission for the call log. Some phones block call logs in their system. Clicker says so plainly and never fakes those results.
 
 ## What Clicker can do
@@ -156,7 +166,8 @@ Clicker 3.4.0 adds the main features found across open-source Jarvis assistants:
 - **Welcome chat on first run.** Clicker talks with you like a friendly helper:
   it asks who you are and what your plans or projects are, saves the answers in
   memory, and uses your name and plans in later chats. It keeps voice replies on
-  and turns on background listening when a Gemini key is set. Run it again any
+  and turns on background listening when voice input is available (Windows Speech,
+  Whisper or a Gemini key). Run it again any
   time with **Welcome tutorial** in Settings.
 - **Background listening.** With the wake word on, say **Hey Clicker** or
   **Hey Jarvis**. Add the task in the same breath ("Hey Clicker, help me with my

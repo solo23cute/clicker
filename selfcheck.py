@@ -297,6 +297,23 @@ def test_ai_mock():
         finally:
             ai.local_stt_available = orig_local_avail
 
+        orig_ws_avail = ai._windows_speech_available
+        orig_has_fw = ai._has_faster_whisper
+        orig_whisper_cli = ai._whisper_cli
+        orig_win_transcribe = ai._transcribe_windows
+        ai._windows_speech_available = lambda: True
+        ai._has_faster_whisper = lambda: False
+        ai._whisper_cli = lambda: ""
+        ai._transcribe_windows = lambda wav, cfg=None: "windows words"
+        try:
+            check("windows speech offers free voice input", ai.local_stt_available({}))
+            check("windows speech transcribes without a key", ai.transcribe_local(b"RIFFwav", {}) == "windows words")
+        finally:
+            ai._windows_speech_available = orig_ws_avail
+            ai._has_faster_whisper = orig_has_fw
+            ai._whisper_cli = orig_whisper_cli
+            ai._transcribe_windows = orig_win_transcribe
+
         gcfg = dict(cfg)
         gcfg["base_url"] = "https://generativelanguage.googleapis.com/v1beta/openai/"
         original_post = ai._post
@@ -1128,6 +1145,15 @@ def test_config_roundtrip():
         config.save_config(cfg)
         again = config.load_config()
         check("config saved and loaded", again["api_key"] == "sk-saved" and again["hotkey"] == "ctrl+alt+space" and again["voice_hotkey"] == "ctrl+alt+v")
+        for provider in ("gemini", "openai", "custom", "unknown-old"):
+            config.save_config({"provider": provider, "api_key": "", "base_url": "", "model": ""})
+            fb = config.load_config()
+            check("no key falls back to free for %s" % provider,
+                  fb["provider"] == "free" and fb["api_key"] == ""
+                  and "pollinations" in fb["base_url"] and fb["model"] == config.PROVIDERS["free"]["model"], str(fb))
+        config.save_config({"provider": "gemini", "api_key": "k-test", "base_url": "", "model": ""})
+        kept = config.load_config()
+        check("provider with a key stays saved", kept["provider"] == "gemini" and kept["api_key"] == "k-test", str(kept))
     finally:
         if old is None:
             os.environ.pop("CLICKER_CONFIG", None)
@@ -1533,6 +1559,8 @@ def test_tasks():
             speaker=SimpleNamespace(stop=lambda: None), _notify_remote=lambda text: None,
             closed_by_user=False, restore_bar=False, history=[], bar=_Bar(),
             overlay=SimpleNamespace(show=lambda text, points: None), speak_text=lambda *a, **k: None,
+            stream_text=lambda text: None, _reset_speech_queue=lambda: None,
+            _speak_after_early=lambda *a, **k: None, _early_spoken="",
             _reply_speaker=None, panel_win=None, store=store, last_answer="", _routine_queue=[],
             _next_routine=lambda: None)
         app_mod.ClickerApp.finish_task(app_stub, "Read my unread Gmail for ada@example.com",
@@ -2455,7 +2483,10 @@ def test_android_wrapper():
           and all(s in java for s in ("standalone.html", "aiPost(", "doAiPost(", "getPhoneConfig",
                                       "savePhoneConfig(", "openStandalone(", "connectSaved(", "onReceivedError(",
                                       "getPhoneConfig", "friendlyAiError"))
-          and 'android:versionName="3.5.10"' in manifest)
+          and 'android:versionName="3.5.11"' in manifest)
+    check("android free chat falls back to other no-key services",
+          all(s in standalone for s in ("ai-gateway.kilo.ai", "oai.endpoints.kepler.ai.cloud.ovh.net",
+                                        "upstage/solar-mini-4-5-free", "freeBackups", "freeIndex")))
     service_path = os.path.join(base, "android", "java", "com", "clicker", "app", "ClickerAccessibilityService.java")
     service = open(service_path, encoding="utf-8").read() if os.path.isfile(service_path) else ""
     axml_path = os.path.join(base, "android", "res", "xml", "clicker_accessibility.xml")
@@ -3371,6 +3402,26 @@ def test_free_colors_voices():
     finally:
         ai._post = orig_post
 
+    fallback_urls = []
+    def fake_post_free_backup(url, payload, headers, timeout=120):
+        fallback_urls.append(url)
+        if "pollinations" in url:
+            raise ai.AIError("Clicker Free is taking a short pause: the free online service allows one reply every 45 seconds on this network.")
+        if "kilo" in url:
+            raise ai.AIError("The AI service returned error 429: busy")
+        return {"choices": [{"message": {"role": "assistant", "content": "Backup free answer"}}]}
+    ai._post = fake_post_free_backup
+    try:
+        free_cfg = config_mod.default_config()
+        fb_ans = ai.chat([{"role": "user", "content": "hi"}], free_cfg)
+        check("free chat falls back to other no-key services",
+              fb_ans.get("content") == "Backup free answer"
+              and any("pollinations" in u for u in fallback_urls)
+              and any("kilo" in u for u in fallback_urls)
+              and any("ovh" in u for u in fallback_urls), str(fallback_urls))
+    finally:
+        ai._post = orig_post
+
     fb_sent = []
     def fake_post_fb(url, payload, headers, timeout=120):
         fb_sent.append((url, payload, headers))
@@ -3724,7 +3775,7 @@ def test_phone_assistant_and_organizer():
           all(s in main_java for s in ("phoneStats", "openPhonePanel", "openAppInfo", "uninstallApp",
                                         "phoneRecents", "phoneNotifications", "phoneQuickSettings"))
           and all(s in svc_java for s in ("GLOBAL_ACTION_RECENTS", "GLOBAL_ACTION_NOTIFICATIONS", "GLOBAL_ACTION_QUICK_SETTINGS"))
-          and 'android:versionName="3.5.10"' in manifest)
+          and 'android:versionName="3.5.11"' in manifest)
     check("phone page has organizer, remote bridge and mode panel",
           all(s in page_src for s in ('id="organizeBtn"', 'id="phoneCtl"', 'id="pcStats"', 'id="pcPanels"',
                                        'id="pcSearch"', 'id="pcOrganize"', 'id="modeBtn"', 'id="modePanel"',
@@ -3852,7 +3903,7 @@ def test_assistant_voices():
                                        "clickerDeviceVoice", "Siri-style", "Gemini-style", "Google Assistant-style")))
     check("Android app lists and uses built-in phone voices",
           "listDeviceVoices" in java and "speakWithVoice" in java and "getVoices()" in java
-          and 'android:versionName="3.5.10"' in manifest)
+          and 'android:versionName="3.5.11"' in manifest)
     check("assistant-style voices and honest limits are explained",
           "Siri-style, Gemini-style and Google Assistant-style voices" in prompt.SYSTEM_PROMPT
           and "not real Apple, Google or Gemini voices" in prompt.SYSTEM_PROMPT
@@ -4326,7 +4377,7 @@ def test_personal_assistant_features():
                                         "AVATAR_SHAPES", "loadNotebook", "syncLocalMissedCalls", "missedCalls",
                                         "applyAvatar", ".orb.av-star")))
     check("Android app asks for call log permission and reads missed calls",
-          'android:versionName="3.5.10"' in manifest and 'android:versionCode="18"' in manifest
+          'android:versionName="3.5.11"' in manifest and 'android:versionCode="19"' in manifest
           and "READ_CALL_LOG" in manifest and "missedCalls()" in main_java
           and "CallLog.Calls.MISSED_TYPE" in main_java and "requestPermissions" in main_java)
     from clicker import theme as theme_mod
@@ -5452,7 +5503,8 @@ def test_jarvis_pc_mini_and_speed():
           "def _post_stream" in ai_src and "on_text=stream_cb" in agent_src
           and "_first_sentence" in app_src and "Speaking..." in jarvis_src
           and all(s in app_src for s in ("_queue_speech", "_speech_queue", "speak_narration",
-                                           "_reset_speech_queue", "_speech_item_done")))
+                                           "_reset_speech_queue", "_speech_item_done", "_unspoken_speech"))
+          and "_early_token" not in app_src)
 
     from types import SimpleNamespace
     from clicker import app as app_mod
@@ -5500,7 +5552,6 @@ def test_jarvis_pc_mini_and_speed():
         f.busy = True
         f._stream_text = ""
         f._early_spoken = ""
-        f._early_token = 0
         f._speech_queue = []
         f._speech_epoch = 0
         f._speech_running = False
@@ -5549,6 +5600,42 @@ def test_jarvis_pc_mini_and_speed():
           f2.speaker.calls == ["I will open Notepad now.", "Then I will type your note.",
                                "I finished opening Notepad now.", "Your note is saved on the screen."]
           and f2.speaker.interruptions == 0 and done2 == [1], str(f2.speaker.calls))
+
+    f2b = make_speech_app()
+    app_mod.ClickerApp.stream_text(f2b, "I will open **Notepad** now. Then I will type your note.")
+    app_mod.ClickerApp.speak_narration(f2b, "I will open Notepad now! Then I will type your note.")
+    while f2b.speaker.current is not None:
+        f2b.speaker.finish()
+    check("changed narration first sentence is not repeated and its rest still plays",
+          f2b.speaker.calls == ["I will open Notepad now.", "Then I will type your note."]
+          and f2b.speaker.interruptions == 0, str(f2b.speaker.calls))
+
+    f2c = make_speech_app()
+    done2c = []
+    app_mod.ClickerApp.stream_text(f2c, "**Open Notepad** now. Then type your note.")
+    early2c = f2c._early_spoken
+    f2c._early_spoken = ""
+    app_mod.ClickerApp._speak_after_early(f2c, "Open Notepad now! Then type your note.", early2c,
+                                         on_done=lambda: done2c.append(1))
+    while f2c.speaker.current is not None:
+        f2c.speaker.finish()
+    check("changed final first sentence is not repeated and the rest of the reply plays",
+          f2c.speaker.calls == ["Open Notepad now.", "Then type your note."]
+          and f2c.speaker.interruptions == 0 and done2c == [1], str(f2c.speaker.calls))
+
+    f2d = make_speech_app()
+    done2d = []
+    app_mod.ClickerApp.stream_text(f2d, "Only one sentence here.")
+    early2d = f2d._early_spoken
+    f2d._early_spoken = ""
+    app_mod.ClickerApp._speak_after_early(f2d, "Only one sentence here.", early2d,
+                                         on_done=lambda: done2d.append(1))
+    while f2d.speaker.current is not None:
+        f2d.speaker.finish()
+    check("single-sentence reply calls done once and returns the pet to idle",
+          f2d.speaker.calls == ["Only one sentence here."] and done2d == [1]
+          and f2d.speaker.interruptions == 0 and f2d.pet_states[-1] == "idle",
+          str((f2d.speaker.calls, done2d, f2d.pet_states)))
 
     f3 = make_speech_app()
     app_mod.ClickerApp._queue_speech(f3, "First long sentence.")
